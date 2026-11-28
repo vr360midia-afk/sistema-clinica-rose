@@ -18,6 +18,7 @@ export interface ConfiguracoesGerais {
   backupAutomatico: boolean;
   frequenciaBackup: string;
   geminiApiKey: string;
+  geminiModel?: string;
   openaiApiKey: string;
   openaiModel: string;
   openaiSystemPrompt: string;
@@ -38,6 +39,7 @@ export const defaultConfiguracoes: ConfiguracoesGerais = {
   backupAutomatico: true,
   frequenciaBackup: 'diario',
   geminiApiKey: '',
+  geminiModel: 'gemini-1.5-pro',
   openaiApiKey: '',
   openaiModel: 'gpt-4o-mini',
   openaiSystemPrompt: '',
@@ -60,6 +62,7 @@ const setLocalAiConfig = (
     openaiModel?: string;
     openaiSystemPrompt?: string;
     geminiApiKey?: string;
+    geminiModel?: string;
   }
 ) => {
   try {
@@ -109,6 +112,7 @@ export const useConfiguracoes = () => {
         backupAutomatico: Boolean(row.backup_automatico),
         frequenciaBackup: (row.frequencia_backup as string) || 'diario',
         geminiApiKey: (row.gemini_api_key as string) || localAi.geminiApiKey || '',
+        geminiModel: (row.gemini_model as string) || localAi.geminiModel || 'gemini-1.5-pro',
         openaiApiKey: (row.openai_api_key as string) || localAi.openaiApiKey || '',
         openaiModel: (row.openai_model as string) || localAi.openaiModel || 'gpt-4o-mini',
         openaiSystemPrompt: (row.openai_system_prompt as string) || localAi.openaiSystemPrompt || '',
@@ -118,6 +122,7 @@ export const useConfiguracoes = () => {
         setConfiguracoes((prev) => ({
           ...prev,
           geminiApiKey: localAi.geminiApiKey || '',
+          geminiModel: localAi.geminiModel || 'gemini-1.5-pro',
           openaiApiKey: localAi.openaiApiKey || '',
           openaiModel: localAi.openaiModel || 'gpt-4o-mini',
           openaiSystemPrompt: localAi.openaiSystemPrompt || '',
@@ -145,6 +150,7 @@ export const useConfiguracoes = () => {
         openaiModel: values.openaiModel,
         openaiSystemPrompt: values.openaiSystemPrompt,
         geminiApiKey: values.geminiApiKey,
+        geminiModel: values.geminiModel,
       });
 
       // Monta o payload inicial completo

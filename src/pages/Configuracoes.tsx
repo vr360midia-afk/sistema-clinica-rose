@@ -9,6 +9,7 @@ import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import BloqueiosManager from '@/components/configuracoes/BloqueiosManager';
 import { Switch } from '@/components/ui/switch';
+import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/hooks/use-toast';
 import { Settings, Wifi, Bell, Shield, Database, MessageSquare, UserCog, Upload, Trash2, Image as ImageIcon, Handshake, ShieldCheck, Pill, Users, Calendar, FileSignature, Bot, Sparkles, CheckCircle2, AlertCircle, Eye, EyeOff, ExternalLink, CreditCard, Megaphone, Menu } from 'lucide-react';
 import DentistasManager from '@/components/configuracoes/DentistasManager';
@@ -31,6 +32,7 @@ import BackupProgress from '@/components/common/BackupProgress';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { testarOpenAiKey } from '@/services/chatgptService';
+import { testarGeminiKey } from '@/services/geminiService';
 import ComandosWhatsappCard from '@/components/configuracoes/ComandosWhatsappCard';
 
 
@@ -59,6 +61,10 @@ const Configuracoes = () => {
   const [mostrarOpenAiKey, setMostrarOpenAiKey] = useState(false);
   const [testandoOpenAi, setTestandoOpenAi] = useState(false);
   const [statusOpenAi, setStatusOpenAi] = useState<{ ok: boolean; msg: string } | null>(null);
+
+  const [mostrarGeminiKey, setMostrarGeminiKey] = useState(false);
+  const [testandoGemini, setTestandoGemini] = useState(false);
+  const [statusGemini, setStatusGemini] = useState<{ ok: boolean; msg: string } | null>(null);
   const logoInputRef = useRef<HTMLInputElement>(null);
   const [logoLoading, setLogoLoading] = useState(false);
   const restoreInputRef = useRef<HTMLInputElement>(null);
@@ -117,6 +123,55 @@ const Configuracoes = () => {
       });
     } finally {
       setTestandoOpenAi(false);
+    }
+  };
+
+  const handleTestarGemini = async () => {
+    if (!configuracoes.geminiApiKey) {
+      toast({
+        title: 'Chave não informada',
+        description: 'Digite sua chave do Google Gemini (AIzaSy...) antes de testar.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    setTestandoGemini(true);
+    setStatusGemini(null);
+
+    try {
+      const res = await testarGeminiKey(
+        configuracoes.geminiApiKey,
+        configuracoes.geminiModel || 'gemini-1.5-pro'
+      );
+
+      if (res.success) {
+        setStatusGemini({
+          ok: true,
+          msg: res.message || `Conexão bem-sucedida com o Google Gemini (${res.model || configuracoes.geminiModel})!`,
+        });
+        toast({
+          title: 'Google Gemini Conectado!',
+          description: `API validada com sucesso com o modelo ${res.model || configuracoes.geminiModel}.`,
+        });
+      } else {
+        setStatusGemini({
+          ok: false,
+          msg: res.error || 'Falha ao conectar à API do Google Gemini.',
+        });
+        toast({
+          title: 'Falha no Teste Gemini',
+          description: res.error || 'Verifique se a chave é válida no Google AI Studio.',
+          variant: 'destructive',
+        });
+      }
+    } catch (err: any) {
+      setStatusGemini({
+        ok: false,
+        msg: err.message || 'Erro inesperado na chamada.',
+      });
+    } finally {
+      setTestandoGemini(false);
     }
   };
 
@@ -655,24 +710,102 @@ const Configuracoes = () => {
               {/* Card Google Gemini AI */}
               <Card className="border-indigo-200 dark:border-indigo-900/40 shadow-sm">
                 <CardHeader className="bg-indigo-50/50 dark:bg-indigo-950/20 py-3">
-                  <CardTitle className="flex items-center gap-2 text-indigo-700 dark:text-indigo-400 text-sm font-semibold">
-                    <Sparkles className="h-4 w-4" />
-                    Google Gemini AI (Importação & Scanner de Prontuários)
-                  </CardTitle>
+                  <div className="flex items-center justify-between">
+                    <CardTitle className="flex items-center gap-2 text-indigo-700 dark:text-indigo-400 text-sm font-semibold">
+                      <Sparkles className="h-4 w-4" />
+                      Google Gemini AI (Importação, Scanner de Prontuários & Visão Multimodal)
+                    </CardTitle>
+                    <Badge variant="outline" className="text-[11px] border-indigo-300 text-indigo-700 dark:text-indigo-300">
+                      Suporte a Gemini Pro
+                    </Badge>
+                  </div>
                 </CardHeader>
                 <CardContent className="space-y-4 pt-3">
                   <div>
                     <Label htmlFor="geminiApiKey" className="text-xs">Chave de API (Google AI Studio)</Label>
-                    <p className="text-[11px] text-muted-foreground mb-1.5">Usada alternativamente para ler prontuários em PDF/Imagens e extrair os dados automaticamente.</p>
+                    <p className="text-[11px] text-muted-foreground mb-1.5">
+                      Chave oficial gerada no Google AI Studio (inicia com <code>AIzaSy...</code> ou <code>AQ...</code>). Usada para digitalização de prontuários antigos, leitura de receitas manuais e extração automática de dados.
+                    </p>
                     <div className="flex gap-2">
                       <Input
                         id="geminiApiKey"
-                        type="password"
+                        type={mostrarGeminiKey ? 'text' : 'password'}
                         value={configuracoes.geminiApiKey || ''}
                         onChange={(e) => setConfiguracoes({ ...configuracoes, geminiApiKey: e.target.value })}
-                        placeholder="Ex: AIzaSy..."
+                        placeholder="Ex: AIzaSy... ou AQ..."
                         className="text-xs font-mono"
                       />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        className="shrink-0"
+                        onClick={() => setMostrarGeminiKey(!mostrarGeminiKey)}
+                        title={mostrarGeminiKey ? 'Ocultar chave' : 'Mostrar chave'}
+                      >
+                        {mostrarGeminiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={handleTestarGemini}
+                        disabled={testandoGemini || !configuracoes.geminiApiKey}
+                        className="shrink-0 text-xs gap-1.5 border-indigo-200 text-indigo-700 hover:bg-indigo-50 dark:hover:bg-indigo-950/40"
+                      >
+                        {testandoGemini ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Wifi className="h-3.5 w-3.5" />
+                        )}
+                        Testar Conexão
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                    <div>
+                      <Label htmlFor="geminiModel" className="text-xs">Modelo do Gemini</Label>
+                      <Select
+                        value={configuracoes.geminiModel || 'gemini-1.5-pro'}
+                        onValueChange={(val) => setConfiguracoes({ ...configuracoes, geminiModel: val })}
+                      >
+                        <SelectTrigger id="geminiModel" className="text-xs h-9 mt-1">
+                          <SelectValue placeholder="Selecione o modelo" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="gemini-1.5-pro" className="text-xs">
+                            gemini-1.5-pro (Recomendado para versão Pro - Máxima precisão e leitura profunda)
+                          </SelectItem>
+                          <SelectItem value="gemini-1.5-flash" className="text-xs">
+                            gemini-1.5-flash (Ultrarrápido e econômico)
+                          </SelectItem>
+                          <SelectItem value="gemini-2.0-flash" className="text-xs">
+                            gemini-2.0-flash (Nova geração)
+                          </SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <p className="text-[10px] text-muted-foreground mt-1">
+                        O Gemini 1.5 Pro possui janela de 2M tokens e raciocínio superior para decifrar caligrafia médica difícil em prontuários escaneados.
+                      </p>
+                    </div>
+
+                    <div className="flex flex-col justify-end">
+                      {statusGemini && (
+                        <div
+                          className={`p-2.5 rounded-lg border text-xs flex items-start gap-2 ${
+                            statusGemini.ok
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-950/30 dark:border-emerald-800 dark:text-emerald-300'
+                              : 'bg-red-50 border-red-200 text-red-800 dark:bg-red-950/30 dark:border-red-800 dark:text-red-300'
+                          }`}
+                        >
+                          {statusGemini.ok ? (
+                            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 mt-0.5" />
+                          ) : (
+                            <AlertCircle className="h-4 w-4 shrink-0 text-red-600 mt-0.5" />
+                          )}
+                          <span className="leading-tight">{statusGemini.msg}</span>
+                        </div>
+                      )}
                     </div>
                   </div>
                 </CardContent>

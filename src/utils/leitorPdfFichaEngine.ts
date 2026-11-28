@@ -253,22 +253,37 @@ Extraia os seguintes campos do paciente e responda ESTRITAMENTE em formato JSON 
 }
 Se algum campo não estiver presente ou for ilegível, deixe como null. O campo "nome" é o mais importante.`;
 
-    // 1. Google Gemini (suporta PDF nativamente e imagens)
+    // 1. Google Gemini (suporta PDF nativamente e imagens - modelo Pro de alta precisão)
     if (geminiApiKey) {
       const genAI = new GoogleGenerativeAI(geminiApiKey);
-      const model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
-
-      const result = await model.generateContent([
-        prompt,
-        {
-          inlineData: {
-            data: base64,
-            mimeType: mimeType,
+      let response;
+      try {
+        const modelPro = genAI.getGenerativeModel({ model: 'gemini-1.5-pro' });
+        const result = await modelPro.generateContent([
+          prompt,
+          {
+            inlineData: {
+              data: base64,
+              mimeType: mimeType,
+            },
           },
-        },
-      ]);
+        ]);
+        response = await result.response;
+      } catch (errPro) {
+        console.warn('Tentando fallback para gemini-1.5-flash:', errPro);
+        const modelFlash = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+        const result = await modelFlash.generateContent([
+          prompt,
+          {
+            inlineData: {
+              data: base64,
+              mimeType: mimeType,
+            },
+          },
+        ]);
+        response = await result.response;
+      }
 
-      const response = await result.response;
       let text = response.text() || '';
       text = text.replace(/```json|```/g, '').trim();
 

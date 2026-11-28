@@ -94,10 +94,8 @@ Extraia as informações da imagem e retorne APENAS um JSON válido com os segui
         text = text.replace(/```json|```/g, '').trim();
         dadosExtraidos = JSON.parse(text);
       } else {
-        // Prioridade 2: Google Gemini
+        // Prioridade 2: Google Gemini (prioriza modelo Pro com fallback para Flash)
         const genAI = new GoogleGenerativeAI(geminiApiKey);
-        const model = genAI.getGenerativeModel({ model: "gemini-3.0-flash" });
-
         const imageParts = [
           {
             inlineData: {
@@ -107,8 +105,17 @@ Extraia as informações da imagem e retorne APENAS um JSON válido com os segui
           },
         ];
 
-        const result = await model.generateContent([prompt, ...imageParts]);
-        const response = await result.response;
+        let response;
+        try {
+          const modelPro = genAI.getGenerativeModel({ model: "gemini-1.5-pro" });
+          const result = await modelPro.generateContent([prompt, ...imageParts]);
+          response = await result.response;
+        } catch (errPro) {
+          console.warn("Tentando fallback para gemini-1.5-flash:", errPro);
+          const modelFlash = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
+          const result = await modelFlash.generateContent([prompt, ...imageParts]);
+          response = await result.response;
+        }
         let text = response.text();
         
         if (text.includes('```json')) {
