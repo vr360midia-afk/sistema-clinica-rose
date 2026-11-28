@@ -10,7 +10,8 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "test:contrato": "node scripts/test-contrato-links.cjs",
-    "test:jornada": "node scripts/test-jornada-orcamento-contrato.cjs"
+    "test:jornada": "node scripts/test-jornada-orcamento-contrato.cjs",
+    "test:menu": "node scripts/test-menu-config.cjs"
   },
   "dependencies": {
     "@google/generative-ai": "^0.24.1",

@@ -28,51 +28,25 @@ import {
   Moon,
 } from 'lucide-react';
 import { useNovosLeadsBadgeCount } from '@/hooks/useNovosLeadsBadgeCount';
+import { useMenuConfig, MenuItemConfig } from '@/hooks/useMenuConfig';
 
 interface SidebarProps {
   isOpen: boolean;
   onClose: () => void;
 }
 
-interface NavItem {
-  name: string;
-  href: string;
-  icon: typeof Home;
-  allow?: AppRole[];
-  badge?: boolean;
-}
-
-const navigation: NavItem[] = [
-  { name: 'Dashboard', href: '/', icon: Home },
-  { name: 'Novos Leads', href: '/novos-leads', icon: Sparkles, badge: true },
-  { name: 'CRM / Leads', href: '/crm', icon: Target },
-  { name: 'Agenda', href: '/agenda', icon: Calendar },
-  { name: 'Tarefas da Equipe', href: '/tarefas', icon: CalendarCheck2 },
-  { name: 'Notas', href: '/notas', icon: StickyNote },
-  { name: 'Pacientes', href: '/pacientes', icon: Users },
-  { name: 'Anamnese', href: '/anamnese', icon: FileText },
-  { name: 'Prontuários', href: '/prontuarios', icon: Clipboard },
-  { name: 'Procedimentos', href: '/procedimentos', icon: Wrench },
-  { name: 'Financeiro', href: '/financeiro', icon: DollarSign, allow: ['admin'] },
-  { name: 'Parceiros (Fat.)', href: '/faturamento-parceiros', icon: Handshake, allow: ['admin'] },
-  { name: 'Comunicação', href: '/comunicacao', icon: MessageSquare },
-  { name: 'Estoque', href: '/estoque', icon: Package },
-  { name: 'Relatórios', href: '/relatorios', icon: BarChart3, allow: ['admin'] },
-  { name: 'Configurações', href: '/configuracoes', icon: Settings, allow: ['admin'] },
-  { name: 'Lixeira', href: '/lixeira', icon: Trash2, allow: ['admin'] },
-  { name: 'Admin', href: '/admin', icon: Shield, allow: ['admin'] },
-];
-
 const Sidebar = ({ isOpen, onClose }: SidebarProps) => {
   const location = useLocation();
   const unreviewedLeadsCount = useNovosLeadsBadgeCount();
   const { theme, toggleTheme } = useTheme();
+  const { menuItens } = useMenuConfig();
 
   const { roles } = useUserRoles();
   const semPerfil = roles.length === 0;
-  const podeVer = (item: NavItem) =>
-    !item.allow || semPerfil || roles.includes('admin') || item.allow.some((r) => roles.includes(r));
-  const itensVisiveis = navigation.filter(podeVer);
+  const podeVer = (item: MenuItemConfig) =>
+    item.ativo &&
+    (!item.allow || semPerfil || roles.includes('admin') || item.allow.some((r) => roles.includes(r)));
+  const itensVisiveis = menuItens.filter(podeVer);
 
   return (
     <>

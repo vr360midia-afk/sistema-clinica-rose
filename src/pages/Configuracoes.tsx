@@ -10,7 +10,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import BloqueiosManager from '@/components/configuracoes/BloqueiosManager';
 import { Switch } from '@/components/ui/switch';
 import { useToast } from '@/hooks/use-toast';
-import { Settings, Wifi, Bell, Shield, Database, MessageSquare, UserCog, Upload, Trash2, Image as ImageIcon, Handshake, ShieldCheck, Pill, Users, Calendar, FileSignature, Bot, Sparkles, CheckCircle2, AlertCircle, Eye, EyeOff, ExternalLink, CreditCard, Megaphone } from 'lucide-react';
+import { Settings, Wifi, Bell, Shield, Database, MessageSquare, UserCog, Upload, Trash2, Image as ImageIcon, Handshake, ShieldCheck, Pill, Users, Calendar, FileSignature, Bot, Sparkles, CheckCircle2, AlertCircle, Eye, EyeOff, ExternalLink, CreditCard, Megaphone, Menu } from 'lucide-react';
 import DentistasManager from '@/components/configuracoes/DentistasManager';
 import CertificadoDigitalManager from '@/components/configuracoes/CertificadoDigitalManager';
 import ParceirosManager from '@/components/configuracoes/ParceirosManager';
@@ -18,6 +18,7 @@ import MedicamentosManager from '@/components/configuracoes/MedicamentosManager'
 import EquipeManager from '@/components/configuracoes/EquipeManager';
 import ConfiguracoesAgenda from '@/components/configuracoes/ConfiguracoesAgenda';
 import ConfiguracaoContratoManager from '@/components/configuracoes/ConfiguracaoContratoManager';
+import ConfiguracaoMenuManager from '@/components/configuracoes/ConfiguracaoMenuManager';
 import MaquinasCartaoManager from '@/components/configuracoes/MaquinasCartaoManager';
 import OrigensLeadManager from '@/components/configuracoes/OrigensLeadManager';
 import ContasBancariasManager from '@/components/configuracoes/ContasBancariasManager';
@@ -247,6 +248,10 @@ const Configuracoes = () => {
         <Tabs value={activeTab} onValueChange={(val) => setSearchParams({ tab: val })} className="space-y-6">
           <TabsList className="flex flex-wrap h-auto">
             <TabsTrigger value="geral">Geral</TabsTrigger>
+            <TabsTrigger value="menus">
+              <Menu className="h-4 w-4 mr-1 text-purple-600 dark:text-purple-400" />
+              Menus do Sistema
+            </TabsTrigger>
             <TabsTrigger value="contrato">
               <FileSignature className="h-4 w-4 mr-1 text-primary" />
               Contrato & PIX
@@ -274,6 +279,10 @@ const Configuracoes = () => {
             <TabsTrigger value="notificacoes">Notificações</TabsTrigger>
             <TabsTrigger value="backup">Backup</TabsTrigger>
           </TabsList>
+
+          <TabsContent value="menus">
+            <ConfiguracaoMenuManager />
+          </TabsContent>
 
           <TabsContent value="contrato">
             <ConfiguracaoContratoManager />
