@@ -9,7 +9,7 @@ import { Label } from '@/components/ui/label';
 import { Calendar } from '@/components/ui/calendar';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { DatePickerInput } from '@/components/ui/date-picker-input';
-import { CalendarIcon, Stethoscope, Handshake, FileText, UploadCloud, Eye, Loader2, X, Plus, Trash2, Layers, CheckCircle2, AlertCircle, CreditCard, Wallet, Split } from 'lucide-react';
+import { CalendarIcon, Stethoscope, Handshake, FileText, UploadCloud, Eye, Loader2, X, Plus, Trash2, Layers, CheckCircle2, AlertCircle, CreditCard, Wallet, Split, Sparkles } from 'lucide-react';
 import { format } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { useDentalSystem } from '@/context/DentalSystemContext';
@@ -29,6 +29,7 @@ import { PacienteCombobox } from '@/components/pacientes/PacienteCombobox';
 import QuickPatientModal from '@/components/agenda/QuickPatientModal';
 import { useContasBancarias } from '@/hooks/useContasBancarias';
 import { ModalContasBancarias } from './ModalContasBancarias';
+import { ModalScannerDespesa } from './ModalScannerDespesa';
 import { Building2 } from 'lucide-react';
 import { carregarPagadorSalvo, salvarPagadorSalvo } from '@/utils/notaFiscalExport';
 
@@ -52,6 +53,7 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
   const { operadoras, operadoraPadrao, config: configMaquinas } = useMaquinasCartao();
   const { contas, contasAtivas, obterContaSugeridaParaMetodo, getContaById } = useContasBancarias();
   const [modalContasOpen, setModalContasOpen] = useState(false);
+  const [scannerModalOpen, setScannerModalOpen] = useState(false);
   const [selectedOperadoraId, setSelectedOperadoraId] = useState<string>('infinitepay');
   const [isQuickPatientModalOpen, setIsQuickPatientModalOpen] = useState(false);
   const isEdit = !!transacao?.id;
@@ -743,6 +745,36 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
                   : 'Nova Transação'}
             </DialogTitle>
           </DialogHeader>
+
+          {formData.tipo === 'despesa' && !isEdit && (
+            <div className="bg-gradient-to-r from-purple-500/10 via-indigo-500/10 to-blue-500/10 border border-purple-500/30 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-lg bg-purple-600/15 text-purple-600 dark:text-purple-400 shrink-0">
+                  <Sparkles className="h-5 w-5" />
+                </div>
+                <div>
+                  <p className="text-xs font-bold text-foreground">
+                    Economize tempo com o Scanner IA
+                  </p>
+                  <p className="text-[11px] text-muted-foreground leading-snug">
+                    Tire foto ou anexe o cupom/nota da Dental, prótese ou motoboy. A IA lê e preenche tudo!
+                  </p>
+                </div>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  onClose();
+                  setScannerModalOpen(true);
+                }}
+                className="bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white font-semibold text-xs h-8 shrink-0 gap-1.5 shadow-sm"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                Escanear Nota
+              </Button>
+            </div>
+          )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
@@ -1900,6 +1932,12 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
             contaBancariaNome: c.nome,
           }));
         }}
+      />
+
+      <ModalScannerDespesa
+        isOpen={scannerModalOpen}
+        onClose={() => setScannerModalOpen(false)}
+        onSucesso={() => onSave({})}
       />
     </>
   );

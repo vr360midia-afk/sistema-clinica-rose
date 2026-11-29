@@ -518,3 +518,166 @@ Não invente diagnóstico definitivo; descreva apenas o que é observável e sin
     dados,
   };
 }
+
+export interface ItemNotaFiscalExtraido {
+  descricao: string;
+  quantidade: number;
+  valorUnitario?: number;
+  valorTotal: number;
+}
+
+export interface DadosNotaFiscalExtraida {
+  fornecedorNome: string;
+  cnpj?: string;
+  numeroNota?: string;
+  chaveAcesso?: string;
+  dataEmissao?: string; // YYYY-MM-DD
+  dataVencimento?: string; // YYYY-MM-DD
+  valorTotal: number;
+  metodoPagamentoSugerido?: 'boleto' | 'pix' | 'cartao' | 'dinheiro' | 'transferencia';
+  categoriaSugerida: string;
+  itens: ItemNotaFiscalExtraido[];
+  observacoes?: string;
+}
+
+/**
+ * Analisa e extrai dados de Notas Fiscais (DANFE/NFe/NFCe), Cupons Fiscais e Recibos (Dental, Motoboy, Prótese)
+ * utilizando o modelo Gemini 3.8 Flash com visão computacional multimodal.
+ */
+export async function extrairDadosNotaFiscalComGemini(params: {
+  file?: File | Blob;
+  fileUrl?: string;
+  apiKey: string;
+  modelName?: string;
+}): Promise<DadosNotaFiscalExtraida> {
+  const { file, fileUrl, apiKey, modelName = 'gemini-3.8-flash' } = params;
+
+  const trimmedKey = (apiKey || '').trim();
+  if (!trimmedKey) {
+    throw new Error('Chave de API do Gemini não configurada em Configurações > APIs.');
+  }
+
+  let base64 = '';
+  let mimeType = 'image/jpeg';
+
+  if (file) {
+    base64 = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const res = reader.result as string;
+        resolve(res.split(',')[1] || '');
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+    mimeType = file.type || 'image/jpeg';
+  } else if (fileUrl) {
+    const res = await fetch(fileUrl);
+    if (!res.ok) {
+      throw new Error(`Falha ao baixar imagem do comprovante (${res.status})`);
+    }
+    const blob = await res.blob();
+    base64 = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const r = reader.result as string;
+        resolve(r.split(',')[1] || '');
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+    mimeType = blob.type || 'image/jpeg';
+  } else {
+    throw new Error('Nenhum arquivo ou URL fornecido para leitura.');
+  }
+
+  const rawModel = (modelName || '').replace(/^models\//, '');
+  const activeModel = !rawModel || /1\.5|2\.0|2\.5-flash/i.test(rawModel) ? 'gemini-3.8-flash' : rawModel;
+
+  const genAI = new GoogleGenerativeAI(trimmedKey);
+
+  const prompt = `Você é um assistente financeiro contábil especialista em clínicas odontológicas e médicas.
+Analise a imagem em anexo, que é uma Nota Fiscal (NF-e, NFC-e, DANFE), Cupom Fiscal, Recibo de Motoboy, Fatura de Dental ou Recibo de Laboratório de Prótese.
+
+Extraia as informações com máxima precisão e responda EXCLUSIVAMENTE com um JSON válido (sem blocos markdown adicionais ou texto fora do JSON) no seguinte formato:
+{
+  "fornecedorNome": "Razão social ou Nome Fantasia do fornecedor ou prestador (ex: Dental Cremer, Laboratório Art Dental, Motoboy Express, Dental Speed)",
+  "cnpj": "CNPJ do emitente formatado (00.000.000/0000-00) ou null se não houver",
+  "numeroNota": "Número da nota fiscal, DANFE ou cupom (ex: NF-e 12458) ou null",
+  "chaveAcesso": "Chave de acesso da NFe com 44 dígitos se visível, senão null",
+  "dataEmissao": "Data de emissão no formato YYYY-MM-DD ou data atual se não legível",
+  "dataVencimento": "Data de vencimento da fatura/boleto no formato YYYY-MM-DD (se houver parcelas ou prazo explícito, senão use a data de emissão ou null)",
+  "valorTotal": 0.00,
+  "metodoPagamentoSugerido": "boleto | pix | cartao | dinheiro | transferencia",
+  "categoriaSugerida": "Dental / Materiais | Laboratório de Prótese | Motoboy / Logística | Equipamentos / Manutenção | Limpeza / Copa / Descartáveis | Serviços Terceiros | Outros",
+  "itens": [
+    {
+      "descricao": "Nome do produto ou serviço (ex: Resina Composta Z350 XT, Luva de Procedimento, Entrega de Motoboy, Coroa em Zircônia)",
+      "quantidade": 1,
+      "valorUnitario": 0.00,
+      "valorTotal": 0.00
+    }
+  ],
+  "observacoes": "Resumo descritivo dos itens comprados e detalhes importantes"
+}
+
+Regras:
+1. "valorTotal" DEVE ser um número decimal puro (ex: 249.90), nunca string com "R$".
+2. Se for material de dentística (resinas, brocas, anestésicos, sugadores, luvas), defina categoriaSugerida como "Dental / Materiais".
+3. Se for serviço de prótese, facetas ou modelos, defina categoriaSugerida como "Laboratório de Prótese".
+4. Se for recibo de entregador ou motoboy, defina categoriaSugerida como "Motoboy / Logística".
+5. Extraia o máximo de itens legíveis na lista "itens".
+6. Se não houver data de vencimento expressa, deixe "dataVencimento" como null.`;
+
+  const imageParts = [
+    {
+      inlineData: {
+        data: base64,
+        mimeType,
+      },
+    },
+  ];
+
+  let response;
+  try {
+    const modelInstance = genAI.getGenerativeModel({ model: activeModel });
+    const result = await modelInstance.generateContent([prompt, ...imageParts]);
+    response = await result.response;
+  } catch (errPrimario) {
+    console.warn(`Falha no modelo principal (${activeModel}), tentando fallback resiliente...`, errPrimario);
+    const fallbackModel = activeModel !== 'gemini-3.8-flash' ? 'gemini-3.8-flash' : 'gemini-3.5-flash-lite';
+    const modelFallback = genAI.getGenerativeModel({ model: fallbackModel });
+    const resultFallback = await modelFallback.generateContent([prompt, ...imageParts]);
+    response = await resultFallback.response;
+  }
+
+  let text = response.text() || '{}';
+  text = text.replace(/```json|```/g, '').trim();
+
+  let dados: any = {};
+  try {
+    dados = JSON.parse(text);
+  } catch {
+    dados = {
+      fornecedorNome: 'Despesa Não Identificada',
+      valorTotal: 0,
+      categoriaSugerida: 'Outros',
+      itens: [],
+      observacoes: text,
+    };
+  }
+
+  return {
+    fornecedorNome: dados.fornecedorNome || 'Fornecedor Desconhecido',
+    cnpj: dados.cnpj || undefined,
+    numeroNota: dados.numeroNota || undefined,
+    chaveAcesso: dados.chaveAcesso || undefined,
+    dataEmissao: dados.dataEmissao || undefined,
+    dataVencimento: dados.dataVencimento || undefined,
+    valorTotal: typeof dados.valorTotal === 'number' ? dados.valorTotal : parseFloat(String(dados.valorTotal || '0').replace(',', '.')) || 0,
+    metodoPagamentoSugerido: dados.metodoPagamentoSugerido || 'boleto',
+    categoriaSugerida: dados.categoriaSugerida || 'Dental / Materiais',
+    itens: Array.isArray(dados.itens) ? dados.itens : [],
+    observacoes: dados.observacoes || '',
+  };
+}

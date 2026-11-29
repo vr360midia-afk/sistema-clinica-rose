@@ -10,9 +10,10 @@ import {
   DollarSign, TrendingUp, TrendingDown, Plus, CreditCard, Receipt, 
   Pencil, Trash2, Handshake, Target, CheckCircle2, QrCode, Search, 
   Filter, Clock, Check, AlertCircle, ArrowUpRight, ArrowDownRight, Wallet,
-  ArrowRightLeft, ChevronRight, ChevronLeft, Calendar, FileSpreadsheet, FileText, Building2, LayoutGrid, Eye
+  ArrowRightLeft, ChevronRight, ChevronLeft, Calendar, FileSpreadsheet, FileText, Building2, LayoutGrid, Eye, Sparkles
 } from 'lucide-react';
 import TransactionForm from '@/components/financeiro/TransactionForm';
+import { ModalScannerDespesa } from '@/components/financeiro/ModalScannerDespesa';
 import { ModalReceberPagamento } from '@/components/financeiro/ModalReceberPagamento';
 import { ModalResumoVendasFechadas } from '@/components/financeiro/ModalResumoVendasFechadas';
 import { ModalRelatorioFechamento } from '@/components/financeiro/ModalRelatorioFechamento';
@@ -73,6 +74,9 @@ const Financeiro = () => {
   const [modalNotaFiscalMensalOpen, setModalNotaFiscalMensalOpen] = useState(false);
   const [modalNotaFiscalPacienteOpen, setModalNotaFiscalPacienteOpen] = useState(false);
   const [dadosNotaFiscalSelecionado, setDadosNotaFiscalSelecionado] = useState<DadosNotaFiscalPaciente | null>(null);
+
+  // Scanner de Notas Fiscais e Comprovantes com IA Gemini
+  const [modalScannerDespesaOpen, setModalScannerDespesaOpen] = useState(false);
 
   // Filtros
   const [selectedMonth, setSelectedMonth] = useState(() => {
@@ -538,6 +542,15 @@ const Financeiro = () => {
             >
               <QrCode className="h-4 w-4" />
               Receber c/ PIX (Caixa)
+            </Button>
+
+            <Button
+              onClick={() => setModalScannerDespesaOpen(true)}
+              className="bg-gradient-to-r from-purple-600 via-indigo-600 to-blue-600 hover:from-purple-700 hover:to-blue-700 text-white font-semibold text-xs h-9 gap-1.5 shadow-sm transition-all"
+              title="Tirar foto ou anexar nota fiscal/cupom (Dental, Motoboy, Prótese) para lançar com IA Gemini"
+            >
+              <Sparkles className="h-4 w-4" />
+              <span>Escanear Nota / Cupom (IA)</span>
             </Button>
 
             <Button
@@ -1010,6 +1023,13 @@ const Financeiro = () => {
                       </p>
                     </div>
                     <div className="flex items-center justify-center gap-2 flex-wrap pt-1">
+                      <Button
+                        size="sm"
+                        onClick={() => setModalScannerDespesaOpen(true)}
+                        className="bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white text-xs gap-1.5"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" /> Escanear Nota Fiscal c/ IA
+                      </Button>
                       <Button
                         size="sm"
                         onClick={() => {
@@ -1512,6 +1532,12 @@ const Financeiro = () => {
           onOpenChange={setModalNotaFiscalPacienteOpen}
           dados={dadosNotaFiscalSelecionado}
           configuracoes={configuracoes}
+        />
+
+        {/* Modal Scanner de Notas Fiscais e Comprovantes de Despesa com IA Gemini */}
+        <ModalScannerDespesa
+          isOpen={modalScannerDespesaOpen}
+          onClose={() => setModalScannerDespesaOpen(false)}
         />
       </div>
     </Layout>
