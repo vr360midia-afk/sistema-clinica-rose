@@ -231,7 +231,8 @@ export function encontrarPacienteCorrespondente(
 export async function extrairComIa(
   file: File,
   geminiApiKey?: string,
-  openaiApiKey?: string
+  openaiApiKey?: string,
+  geminiModel?: string
 ): Promise<DadosFichaExtraida | null> {
   try {
     const base64 = await fileToBase64(file);
@@ -253,13 +254,14 @@ Extraia os seguintes campos do paciente e responda ESTRITAMENTE em formato JSON 
 }
 Se algum campo não estiver presente ou for ilegível, deixe como null. O campo "nome" é o mais importante.`;
 
-    // 1. Google Gemini (suporta PDF nativamente e imagens - modelo Pro de alta precisão)
+    // 1. Google Gemini (suporta PDF nativamente e imagens - modelo configurado ou moderno)
     if (geminiApiKey) {
-      const genAI = new GoogleGenerativeAI(geminiApiKey);
+      const activeModel = (geminiModel || '').replace(/^models\//, '') || 'gemini-2.5-flash';
+      const genAI = new GoogleGenerativeAI(geminiApiKey.trim());
       let response;
       try {
-        const modelPro = genAI.getGenerativeModel({ model: 'gemini-1.5-pro' });
-        const result = await modelPro.generateContent([
+        const modelInstance = genAI.getGenerativeModel({ model: activeModel });
+        const result = await modelInstance.generateContent([
           prompt,
           {
             inlineData: {
@@ -269,10 +271,11 @@ Se algum campo não estiver presente ou for ilegível, deixe como null. O campo 
           },
         ]);
         response = await result.response;
-      } catch (errPro) {
-        console.warn('Tentando fallback para gemini-1.5-flash:', errPro);
-        const modelFlash = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
-        const result = await modelFlash.generateContent([
+      } catch (errPrimario) {
+        console.warn(`Tentando fallback resiliente após falha com ${activeModel}:`, errPrimario);
+        const fallbackModel = activeModel !== 'gemini-2.5-flash' ? 'gemini-2.5-flash' : 'gemini-3.5-flash-lite';
+        const modelFallback = genAI.getGenerativeModel({ model: fallbackModel });
+        const resultFallback = await modelFallback.generateContent([
           prompt,
           {
             inlineData: {
@@ -281,7 +284,7 @@ Se algum campo não estiver presente ou for ilegível, deixe como null. O campo 
             },
           },
         ]);
-        response = await result.response;
+        response = await resultFallback.response;
       }
 
       let text = response.text() || '';

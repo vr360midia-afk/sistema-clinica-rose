@@ -126,7 +126,8 @@ export const ModalLeitorPdfFichas: React.FC<ModalLeitorPdfFichasProps> = ({
         const dadosIa = await extrairComIa(
           file,
           configuracoes?.geminiApiKey,
-          (configuracoes as any)?.openaiApiKey
+          (configuracoes as any)?.openaiApiKey,
+          configuracoes?.geminiModel
         );
         if (dadosIa?.nome) {
           dados = dadosIa;

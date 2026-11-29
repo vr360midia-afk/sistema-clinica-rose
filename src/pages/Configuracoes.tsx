@@ -11,7 +11,7 @@ import BloqueiosManager from '@/components/configuracoes/BloqueiosManager';
 import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/hooks/use-toast';
-import { Settings, Wifi, Bell, Shield, Database, MessageSquare, UserCog, Upload, Trash2, Image as ImageIcon, Handshake, ShieldCheck, Pill, Users, Calendar, FileSignature, Bot, Sparkles, CheckCircle2, AlertCircle, Eye, EyeOff, ExternalLink, CreditCard, Megaphone, Menu } from 'lucide-react';
+import { Settings, Wifi, Bell, Shield, Database, MessageSquare, UserCog, Upload, Trash2, Image as ImageIcon, Handshake, ShieldCheck, Pill, Users, Calendar, FileSignature, Bot, Sparkles, CheckCircle2, AlertCircle, Eye, EyeOff, ExternalLink, CreditCard, Megaphone, Menu, RefreshCw } from 'lucide-react';
 import DentistasManager from '@/components/configuracoes/DentistasManager';
 import CertificadoDigitalManager from '@/components/configuracoes/CertificadoDigitalManager';
 import ParceirosManager from '@/components/configuracoes/ParceirosManager';
@@ -32,7 +32,7 @@ import BackupProgress from '@/components/common/BackupProgress';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { testarOpenAiKey } from '@/services/chatgptService';
-import { testarGeminiKey } from '@/services/geminiService';
+import { testarGeminiKey, listarModelosGemini, type GeminiModelInfo } from '@/services/geminiService';
 import ComandosWhatsappCard from '@/components/configuracoes/ComandosWhatsappCard';
 
 
@@ -64,6 +64,17 @@ const Configuracoes = () => {
 
   const [mostrarGeminiKey, setMostrarGeminiKey] = useState(false);
   const [testandoGemini, setTestandoGemini] = useState(false);
+  const [carregandoModelos, setCarregandoModelos] = useState(false);
+  const [modelosGemini, setModelosGemini] = useState<GeminiModelInfo[]>(() => {
+    try {
+      const cached = localStorage.getItem('gemini_modelos_disponiveis');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    return [];
+  });
   const [statusGemini, setStatusGemini] = useState<{ ok: boolean; msg: string } | null>(null);
   const logoInputRef = useRef<HTMLInputElement>(null);
   const [logoLoading, setLogoLoading] = useState(false);
@@ -77,52 +88,68 @@ const Configuracoes = () => {
     await saveConfiguracoes(configuracoes);
   };
 
-  const handleTestarOpenAi = async () => {
-    if (!configuracoes.openaiApiKey) {
+  const handleAtualizarModelos = async () => {
+    if (!configuracoes.geminiApiKey) {
       toast({
         title: 'Chave não informada',
-        description: 'Digite sua chave da OpenAI (sk-...) antes de testar.',
+        description: 'Digite ou cole sua Chave de API do Google AI Studio antes de atualizar os modelos.',
         variant: 'destructive',
       });
       return;
     }
 
-    setTestandoOpenAi(true);
-    setStatusOpenAi(null);
-
+    setCarregandoModelos(true);
     try {
-      const res = await testarOpenAiKey(
-        configuracoes.openaiApiKey,
-        configuracoes.openaiModel || 'gpt-4o-mini'
-      );
+      const res = await listarModelosGemini(configuracoes.geminiApiKey);
+      if (res.success && res.models.length > 0) {
+        setModelosGemini(res.models);
+        try {
+          localStorage.setItem('gemini_modelos_disponiveis', JSON.stringify(res.models));
+        } catch {}
 
-      if (res.success) {
-        setStatusOpenAi({
-          ok: true,
-          msg: `Conexão bem-sucedida com a OpenAI (${res.model || configuracoes.openaiModel})!`,
-        });
-        toast({
-          title: 'OpenAI ChatGPT Conectado!',
-          description: `API validada com sucesso com o modelo ${res.model || configuracoes.openaiModel}.`,
-        });
+        // Verifica se o modelo atual configurado é descontinuado ou vazio
+        const modelAtual = configuracoes.geminiModel;
+        const isDeprecated = !modelAtual || /1\.5|2\.0-flash/i.test(modelAtual);
+        const existeNaLista = res.models.some((m) => m.id === modelAtual);
+
+        if (isDeprecated || !existeNaLista) {
+          // Seleciona o melhor modelo disponível recomendável
+          const recomendado =
+            res.models.find((m) => m.id === 'gemini-3.8-flash') ||
+            res.models.find((m) => m.id === 'gemini-3.5-flash-lite') ||
+            res.models.find((m) => m.id === 'gemini-2.5-flash') ||
+            res.models.find((m) => m.id.includes('flash') && !m.id.includes('1.5')) ||
+            res.models[0];
+
+          if (recomendado) {
+            setConfiguracoes((prev) => ({ ...prev, geminiModel: recomendado.id }));
+            toast({
+              title: 'Modelos atualizados!',
+              description: `${res.models.length} modelos disponíveis encontrados. Modelo ativo definido como "${recomendado.displayName || recomendado.id}".`,
+            });
+          }
+        } else {
+          // Mantém estritamente a escolha do administrador
+          toast({
+            title: 'Modelos atualizados!',
+            description: `${res.models.length} modelos disponíveis carregados com sucesso. Seu modelo atual (${modelAtual}) foi preservado.`,
+          });
+        }
       } else {
-        setStatusOpenAi({
-          ok: false,
-          msg: res.error || 'Falha ao conectar à API da OpenAI.',
-        });
         toast({
-          title: 'Falha no Teste OpenAI',
-          description: res.error || 'Verifique se a chave é válida e possui saldo ativo.',
+          title: 'Falha ao buscar modelos',
+          description: res.error || 'Nenhum modelo compatível retornado pela API.',
           variant: 'destructive',
         });
       }
     } catch (err: any) {
-      setStatusOpenAi({
-        ok: false,
-        msg: err.message || 'Erro inesperado na chamada.',
+      toast({
+        title: 'Erro inesperado',
+        description: err.message || 'Falha ao consultar modelos disponíveis no Google.',
+        variant: 'destructive',
       });
     } finally {
-      setTestandoOpenAi(false);
+      setCarregandoModelos(false);
     }
   };
 
@@ -130,11 +157,16 @@ const Configuracoes = () => {
     if (!configuracoes.geminiApiKey) {
       toast({
         title: 'Chave não informada',
-        description: 'Digite sua chave do Google Gemini (AIzaSy...) antes de testar.',
+        description: 'Digite sua chave do Google Gemini (AIzaSy... ou AQ...) antes de testar.',
         variant: 'destructive',
       });
       return;
     }
+
+    const modeloParaTeste =
+      configuracoes.geminiModel ||
+      modelosGemini[0]?.id ||
+      'gemini-2.5-flash';
 
     setTestandoGemini(true);
     setStatusGemini(null);
@@ -142,17 +174,17 @@ const Configuracoes = () => {
     try {
       const res = await testarGeminiKey(
         configuracoes.geminiApiKey,
-        configuracoes.geminiModel || 'gemini-1.5-pro'
+        modeloParaTeste
       );
 
       if (res.success) {
         setStatusGemini({
           ok: true,
-          msg: res.message || `Conexão bem-sucedida com o Google Gemini (${res.model || configuracoes.geminiModel})!`,
+          msg: res.message || `Conexão bem-sucedida com o Google Gemini (${res.model})!`,
         });
         toast({
           title: 'Google Gemini Conectado!',
-          description: `API validada com sucesso com o modelo ${res.model || configuracoes.geminiModel}.`,
+          description: `API e modelo "${res.model}" validados com sucesso com requisição real.`,
         });
       } else {
         setStatusGemini({
@@ -161,14 +193,20 @@ const Configuracoes = () => {
         });
         toast({
           title: 'Falha no Teste Gemini',
-          description: res.error || 'Verifique se a chave é válida no Google AI Studio.',
+          description: res.error || 'Verifique se a chave é válida e se o faturamento está ativo.',
           variant: 'destructive',
         });
       }
     } catch (err: any) {
+      const msg = err.message || 'Erro inesperado na chamada.';
       setStatusGemini({
         ok: false,
-        msg: err.message || 'Erro inesperado na chamada.',
+        msg,
+      });
+      toast({
+        title: 'Erro de Comunicação',
+        description: msg,
+        variant: 'destructive',
       });
     } finally {
       setTestandoGemini(false);
@@ -764,28 +802,79 @@ const Configuracoes = () => {
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                     <div>
-                      <Label htmlFor="geminiModel" className="text-xs">Modelo do Gemini</Label>
+                      <div className="flex items-center justify-between mb-1">
+                        <Label htmlFor="geminiModel" className="text-xs">Modelo do Gemini</Label>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={handleAtualizarModelos}
+                          disabled={carregandoModelos || !configuracoes.geminiApiKey}
+                          className="h-6 px-2 text-[11px] text-indigo-600 dark:text-indigo-400 hover:text-indigo-800 dark:hover:text-indigo-300 gap-1 font-normal"
+                        >
+                          {carregandoModelos ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <RefreshCw className="h-3 w-3" />
+                          )}
+                          Atualizar modelos disponíveis
+                        </Button>
+                      </div>
                       <Select
-                        value={configuracoes.geminiModel || 'gemini-1.5-pro'}
+                        value={configuracoes.geminiModel || (modelosGemini[0]?.id) || 'gemini-2.5-flash'}
                         onValueChange={(val) => setConfiguracoes({ ...configuracoes, geminiModel: val })}
                       >
-                        <SelectTrigger id="geminiModel" className="text-xs h-9 mt-1">
-                          <SelectValue placeholder="Selecione o modelo" />
+                        <SelectTrigger id="geminiModel" className="text-xs h-9">
+                          <SelectValue placeholder="Selecione um modelo disponível" />
                         </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="gemini-1.5-pro" className="text-xs">
-                            gemini-1.5-pro (Recomendado para versão Pro - Máxima precisão e leitura profunda)
-                          </SelectItem>
-                          <SelectItem value="gemini-1.5-flash" className="text-xs">
-                            gemini-1.5-flash (Ultrarrápido e econômico)
-                          </SelectItem>
-                          <SelectItem value="gemini-2.0-flash" className="text-xs">
-                            gemini-2.0-flash (Nova geração)
-                          </SelectItem>
+                        <SelectContent className="max-h-[300px]">
+                          {modelosGemini.length > 0 ? (
+                            modelosGemini.map((m) => (
+                              <SelectItem key={m.id} value={m.id} className="text-xs py-2">
+                                <div className="flex flex-col gap-0.5 text-left">
+                                  <div className="flex items-center gap-1.5 font-medium">
+                                    <span>{m.displayName || m.id}</span>
+                                    <Badge
+                                      variant="secondary"
+                                      className={`text-[9px] px-1.5 py-0 h-4 font-normal ${
+                                        m.categoria === 'economico'
+                                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border-emerald-300'
+                                          : m.categoria === 'alta_capacidade'
+                                          ? 'bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300 border-purple-300'
+                                          : 'bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300 border-blue-300'
+                                      }`}
+                                    >
+                                      {m.badge}
+                                    </Badge>
+                                  </div>
+                                  <span className="text-[10px] text-muted-foreground font-mono">
+                                    {m.id}
+                                  </span>
+                                </div>
+                              </SelectItem>
+                            ))
+                          ) : (
+                            <>
+                              <SelectItem value="gemini-2.5-flash" className="text-xs">
+                                Gemini 2.5 Flash (Equilibrado / Rápido - Recomendado)
+                              </SelectItem>
+                              <SelectItem value="gemini-2.5-pro" className="text-xs">
+                                Gemini 2.5 Pro (Maior Capacidade / Raciocínio Profundo)
+                              </SelectItem>
+                              <SelectItem value="gemini-3.8-flash" className="text-xs">
+                                Gemini 3.8 Flash (Nova Geração / Ultra-rápido)
+                              </SelectItem>
+                              <SelectItem value="gemini-3.5-flash-lite" className="text-xs">
+                                Gemini 3.5 Flash-Lite (Econômico / Ultra-rápido)
+                              </SelectItem>
+                            </>
+                          )}
                         </SelectContent>
                       </Select>
                       <p className="text-[10px] text-muted-foreground mt-1">
-                        O Gemini 1.5 Pro possui janela de 2M tokens e raciocínio superior para decifrar caligrafia médica difícil em prontuários escaneados.
+                        {modelosGemini.length > 0
+                          ? `✓ ${modelosGemini.length} modelos disponíveis consultados na API oficial do Google para sua chave.`
+                          : 'Clique em "Atualizar modelos disponíveis" para consultar a lista oficial de modelos liberados para sua conta.'}
                       </p>
                     </div>
 

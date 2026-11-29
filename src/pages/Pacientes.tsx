@@ -1064,6 +1064,7 @@ const Pacientes = () => {
         isOpen={isScannerOpen}
         onClose={() => setIsScannerOpen(false)}
         geminiApiKey={configuracoes?.geminiApiKey || ''}
+        geminiModel={configuracoes?.geminiModel || ''}
         openaiApiKey={configuracoes?.openaiApiKey || ''}
         onExtraido={handleScannerResult}
       />

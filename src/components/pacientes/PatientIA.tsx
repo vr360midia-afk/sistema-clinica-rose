@@ -3,28 +3,32 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Button } from '@/components/ui/button';
 import { Sparkles, BrainCircuit, Loader2 } from 'lucide-react';
 import { useDentalSystem } from '@/context/DentalSystemContext';
+import { useConfiguracoes } from '@/hooks/useConfiguracoes';
 import { toast } from 'sonner';
 import { GoogleGenerativeAI } from '@google/generative-ai';
+import { traduzirErroGemini } from '@/services/geminiService';
 
 export const PatientIA = ({ patient }: { patient: any }) => {
   const { anamneses, consultas, prontuarios } = useDentalSystem();
+  const { configuracoes } = useConfiguracoes();
   const [loading, setLoading] = useState(false);
   const [resumo, setResumo] = useState('');
 
   const gerarResumoIA = async () => {
-    const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
+    const apiKey = (configuracoes?.geminiApiKey || import.meta.env.VITE_GEMINI_API_KEY || '').trim();
     
     if (!apiKey) {
       toast.error('Chave da API do Gemini não configurada.', { 
-        description: 'Adicione VITE_GEMINI_API_KEY no seu arquivo .env' 
+        description: 'Configure sua chave do Google Gemini em Configurações > APIs.' 
       });
       return;
     }
 
     setLoading(true);
     try {
+      const activeModel = (configuracoes?.geminiModel || '').replace(/^models\//, '') || 'gemini-2.5-flash';
       const genAI = new GoogleGenerativeAI(apiKey);
-      const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
+      const model = genAI.getGenerativeModel({ model: activeModel });
 
       const pacienteAnamnese = anamneses.filter(a => a.pacienteId === patient.id);
       const pacienteConsultas = consultas.filter(c => c.pacienteId === patient.id);
@@ -44,7 +48,9 @@ export const PatientIA = ({ patient }: { patient: any }) => {
       setResumo(response.text());
       toast.success('Resumo gerado com sucesso!');
     } catch (error: any) {
-      toast.error('Erro ao gerar resumo da IA', { description: error.message });
+      const activeModel = (configuracoes?.geminiModel || '').replace(/^models\//, '') || 'gemini-2.5-flash';
+      const diag = traduzirErroGemini(error, undefined, activeModel);
+      toast.error('Erro ao gerar resumo da IA', { description: diag.error });
     } finally {
       setLoading(false);
     }

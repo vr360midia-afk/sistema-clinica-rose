@@ -39,7 +39,7 @@ export const defaultConfiguracoes: ConfiguracoesGerais = {
   backupAutomatico: true,
   frequenciaBackup: 'diario',
   geminiApiKey: '',
-  geminiModel: 'gemini-1.5-pro',
+  geminiModel: '',
   openaiApiKey: '',
   openaiModel: 'gpt-4o-mini',
   openaiSystemPrompt: '',
@@ -112,7 +112,7 @@ export const useConfiguracoes = () => {
         backupAutomatico: Boolean(row.backup_automatico),
         frequenciaBackup: (row.frequencia_backup as string) || 'diario',
         geminiApiKey: (row.gemini_api_key as string) || localAi.geminiApiKey || '',
-        geminiModel: (row.gemini_model as string) || localAi.geminiModel || 'gemini-1.5-pro',
+        geminiModel: (row.gemini_model as string) || localAi.geminiModel || '',
         openaiApiKey: (row.openai_api_key as string) || localAi.openaiApiKey || '',
         openaiModel: (row.openai_model as string) || localAi.openaiModel || 'gpt-4o-mini',
         openaiSystemPrompt: (row.openai_system_prompt as string) || localAi.openaiSystemPrompt || '',
@@ -122,7 +122,7 @@ export const useConfiguracoes = () => {
         setConfiguracoes((prev) => ({
           ...prev,
           geminiApiKey: localAi.geminiApiKey || '',
-          geminiModel: localAi.geminiModel || 'gemini-1.5-pro',
+          geminiModel: localAi.geminiModel || '',
           openaiApiKey: localAi.openaiApiKey || '',
           openaiModel: localAi.openaiModel || 'gpt-4o-mini',
           openaiSystemPrompt: localAi.openaiSystemPrompt || '',
@@ -169,6 +169,11 @@ export const useConfiguracoes = () => {
         lembrete_2h: values.lembrete2h,
         backup_automatico: values.backupAutomatico,
         frequencia_backup: values.frequenciaBackup,
+        openai_api_key: values.openaiApiKey || null,
+        openai_model: values.openaiModel || null,
+        openai_system_prompt: values.openaiSystemPrompt || null,
+        gemini_api_key: values.geminiApiKey || null,
+        gemini_model: values.geminiModel || null,
       };
 
       let saveError: { message?: string } | null = null;
@@ -200,7 +205,7 @@ export const useConfiguracoes = () => {
         }
 
         // Se falhou por colunas e o regex não pegou o nome exato, remove todas as de IA conhecidas
-        const aiCols = ['openai_api_key', 'openai_model', 'openai_system_prompt', 'gemini_api_key'];
+        const aiCols = ['openai_api_key', 'openai_model', 'openai_system_prompt', 'gemini_api_key', 'gemini_model'];
         let strippedAny = false;
         aiCols.forEach((col) => {
           if (col in payload) {

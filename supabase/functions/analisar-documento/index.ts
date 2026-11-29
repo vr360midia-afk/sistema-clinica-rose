@@ -11,18 +11,26 @@ Deno.serve(async (req) => {
     const nome: string = body?.nome || 'documento';
     const tipo: string = body?.tipo || 'outro';
 
-    // Suporta chave OpenAI vinda do body ou do ambiente
-    const openaiKey = (body?.apiKey || Deno.env.get('OPENAI_API_KEY') || '').trim();
+    // Suporta chaves Gemini e OpenAI vindas do body ou do ambiente
+    const geminiKey = (
+      body?.geminiApiKey ||
+      (typeof body?.apiKey === 'string' && (body.apiKey.startsWith('AIza') || body.apiKey.startsWith('AQ.')) ? body.apiKey : '') ||
+      Deno.env.get('GEMINI_API_KEY') ||
+      ''
+    ).trim();
+    const geminiModel = ((body?.geminiModel as string) || 'gemini-2.5-flash').replace(/^models\//, '');
+
+    const openaiKey = (!geminiKey ? (body?.openaiApiKey || body?.apiKey || Deno.env.get('OPENAI_API_KEY') || '') : '').trim();
     const lovableKey = (Deno.env.get('LOVABLE_API_KEY') || '').trim();
 
-    if (!openaiKey && !lovableKey) {
+    if (!geminiKey && !openaiKey && !lovableKey) {
       return new Response(
         JSON.stringify({
           error:
-            'Chave de IA não configurada. Defina OPENAI_API_KEY ou LOVABLE_API_KEY nas variáveis de ambiente ou passe apiKey.',
+            'Chave de IA não configurada. Configure o Google Gemini ou OpenAI em Configurações > APIs.',
         }),
         {
-          status: 500,
+          status: 400,
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         }
       );
@@ -94,7 +102,66 @@ Não invente diagnóstico definitivo; descreva apenas o que é observável e sin
       );
     }
 
-    // Chamada à OpenAI (ChatGPT) ou fallback para Lovable
+    // 1. Execução via Google Gemini (caso chave esteja presente)
+    if (geminiKey) {
+      const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent?key=${encodeURIComponent(geminiKey)}`;
+      const geminiRes = await fetch(geminiUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                { text: prompt },
+                {
+                  inlineData: {
+                    mimeType: mime,
+                    data: b64,
+                  },
+                },
+              ],
+            },
+          ],
+          generationConfig: {
+            temperature: 0.2,
+            maxOutputTokens: 2048,
+          },
+        }),
+      });
+
+      if (!geminiRes.ok) {
+        const details = await geminiRes.text();
+        console.error(`Gemini API falhou [${geminiRes.status}]`);
+        return new Response(
+          JSON.stringify({
+            error: `Falha na análise via Google Gemini (${geminiModel}). Verifique a chave e cota no Google AI Studio.`,
+            status: geminiRes.status,
+          }),
+          { status: geminiRes.status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+
+      const geminiJson = await geminiRes.json();
+      const rawText: string = geminiJson?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+      const cleaned = rawText.replace(/```json|```/g, '').trim();
+
+      let dados: any = null;
+      try {
+        dados = JSON.parse(cleaned);
+      } catch {
+        dados = { resumo: cleaned };
+      }
+
+      return new Response(
+        JSON.stringify({ resumo: dados?.resumo || cleaned, dados, model_used: geminiModel, provider: 'google_gemini' }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // 2. Chamada à OpenAI (ChatGPT) ou fallback para Lovable
     const endpoint = openaiKey
       ? 'https://api.openai.com/v1/chat/completions'
       : 'https://ai.gateway.lovable.dev/v1/chat/completions';

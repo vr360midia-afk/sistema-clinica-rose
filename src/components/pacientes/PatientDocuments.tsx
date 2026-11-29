@@ -13,6 +13,7 @@ import { Plus, FileText, FilePlus, Image, Download, Eye, Trash2, Loader2, Upload
 import EmptyState from '@/components/common/EmptyState';
 import { useDentalSystem } from '@/context/DentalSystemContext';
 import { useSecurityGate } from '@/context/SecurityContext';
+import { useConfiguracoes } from '@/hooks/useConfiguracoes';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/context/AuthContext';
 import { toast } from 'sonner';
@@ -42,6 +43,7 @@ const isValidFile = (file: File) =>
 
 const PatientDocuments = ({ patient }: PatientDocumentsProps) => {
   const { documentos, addDocumento, updateDocumento, deleteDocumento, addProntuario } = useDentalSystem();
+  const { configuracoes } = useConfiguracoes();
   const { requireMasterPassword } = useSecurityGate();
   const { user } = useAuth();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -71,7 +73,15 @@ const PatientDocuments = ({ patient }: PatientDocumentsProps) => {
       if (!signed?.signedUrl) throw new Error('Falha ao gerar link do arquivo');
 
       const { data, error } = await supabase.functions.invoke('analisar-documento', {
-        body: { imageUrl: signed.signedUrl, nome, tipo: tipoDoc },
+        body: {
+          imageUrl: signed.signedUrl,
+          fileUrl: signed.signedUrl,
+          nome,
+          tipo: tipoDoc,
+          geminiApiKey: configuracoes?.geminiApiKey,
+          geminiModel: configuracoes?.geminiModel,
+          openaiApiKey: (configuracoes as any)?.openaiApiKey,
+        },
       });
       if (error) throw error;
 
@@ -214,7 +224,15 @@ const PatientDocuments = ({ patient }: PatientDocumentsProps) => {
       if (!signed?.signedUrl) throw new Error('Falha ao gerar link do arquivo');
 
       const { data, error } = await supabase.functions.invoke('analisar-documento', {
-        body: { fileUrl: signed.signedUrl, nome: documento.nome, tipo: documento.tipo },
+        body: {
+          fileUrl: signed.signedUrl,
+          imageUrl: signed.signedUrl,
+          nome: documento.nome,
+          tipo: documento.tipo,
+          geminiApiKey: configuracoes?.geminiApiKey,
+          geminiModel: configuracoes?.geminiModel,
+          openaiApiKey: (configuracoes as any)?.openaiApiKey,
+        },
       });
       if (error) throw error;
 

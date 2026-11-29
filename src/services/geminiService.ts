@@ -1,94 +1,384 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
 
+export interface GeminiModelInfo {
+  id: string; // Ex: "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-pro"
+  displayName: string;
+  description: string;
+  inputTokenLimit?: number;
+  outputTokenLimit?: number;
+  supportedGenerationMethods: string[];
+  categoria: 'economico' | 'equilibrado' | 'alta_capacidade' | 'geral';
+  badge: string;
+}
+
+export interface ListarModelosResult {
+  success: boolean;
+  models: GeminiModelInfo[];
+  error?: string;
+  tipoErro?: 'autenticacao' | 'faturamento' | 'limite_uso' | 'modelo_indisponivel' | 'desconhecido';
+}
+
 export interface TestarGeminiResult {
   success: boolean;
   message?: string;
   error?: string;
+  tipoErro?: 'autenticacao' | 'faturamento' | 'limite_uso' | 'modelo_indisponivel' | 'desconhecido';
   model?: string;
 }
 
-/**
- * Traduz erros comuns do Google Gemini em mensagens em português
- */
-function traduzirErroGemini(err: any): string {
-  const msg = err?.message || String(err || '');
-  if (msg.includes('API_KEY_INVALID') || msg.includes('401') || msg.includes('API key not valid')) {
-    return 'Chave de API inválida ou revogada. Verifique se copiou a chave AIzaSy... completa do Google AI Studio.';
-  }
-  if (msg.includes('RESOURCE_EXHAUSTED') || msg.includes('429') || msg.includes('quota')) {
-    return 'Limite de requisições ou cota do Google Gemini atingido. Aguarde alguns segundos ou verifique sua cota no Google AI Studio.';
-  }
-  if (msg.includes('models/') && msg.includes('not found')) {
-    return 'O modelo Gemini selecionado não foi encontrado ou não está disponível para esta chave.';
-  }
-  return msg || 'Falha na comunicação com a API do Google Gemini.';
+export interface ExecutarGeminiParams {
+  apiKey: string;
+  modelName?: string;
+  prompt: string;
+  arquivos?: Array<{
+    base64: string;
+    mimeType: string;
+  }>;
+  systemInstruction?: string;
+  maxOutputTokens?: number;
+  temperature?: number;
 }
 
 /**
- * Testa a validade de uma chave de API do Google Gemini executando uma chamada leve.
+ * Sanitiza mensagens de erro removendo qualquer chave da URL ou dados sensíveis antes de exibir.
  */
-export async function testarGeminiKey(
-  apiKey: string,
-  modelName = 'gemini-1.5-pro'
-): Promise<TestarGeminiResult> {
+function sanitizarMensagemErro(raw: string): string {
+  if (!raw) return '';
+  return raw
+    .replace(/key=[A-Za-z0-9_.-]+/gi, 'key=***')
+    .replace(/AIza[0-9A-Za-z-_]{35}/g, 'AIza***')
+    .replace(/AQ\.[0-9A-Za-z-_]{20,}/g, 'AQ.***');
+}
+
+/**
+ * Traduz erros do Google Gemini em diagnósticos em português com tipagem precisa.
+ */
+export function traduzirErroGemini(
+  err: any,
+  status?: number,
+  modelName?: string
+): { error: string; tipoErro: TestarGeminiResult['tipoErro'] } {
+  const rawMsg = err?.message || String(err || '');
+  const msgLimpa = sanitizarMensagemErro(rawMsg);
+  const lower = msgLimpa.toLowerCase();
+
+  // 1. Erro de Faturamento / Conta de Cobrança / Ativação de Serviço
+  if (
+    lower.includes('billing_disabled') ||
+    lower.includes('billing') ||
+    lower.includes('enable billing') ||
+    lower.includes('billing account') ||
+    lower.includes('service_disabled')
+  ) {
+    return {
+      error: 'Erro de Faturamento: A conta Google Cloud associada precisa de faturamento ativo ou ativação da API Generative Language no console.',
+      tipoErro: 'faturamento',
+    };
+  }
+
+  // 2. Erro de Autenticação / Chave Inválida
+  if (
+    (status === 400 && (lower.includes('api_key_invalid') || lower.includes('api key not valid'))) ||
+    status === 401 ||
+    status === 403 ||
+    lower.includes('permission_denied')
+  ) {
+    return {
+      error: 'Erro de Autenticação: Chave de API inválida ou incorreta. Verifique se copiou a chave completa gerada no Google AI Studio (formato AIzaSy... ou AQ...).',
+      tipoErro: 'autenticacao',
+    };
+  }
+
+  // 3. Erro de Limite de Uso / Quota Excedida
+  if (
+    status === 429 ||
+    lower.includes('resource_exhausted') ||
+    lower.includes('quota') ||
+    lower.includes('rate limit')
+  ) {
+    return {
+      error: 'Limite de Uso Excedido (Quota): A cota de requisições por minuto da sua conta foi temporariamente atingida. Aguarde alguns instantes ou verifique seu plano no Google AI Studio.',
+      tipoErro: 'limite_uso',
+    };
+  }
+
+  // 4. Erro de Modelo Indisponível / Descontinuado / 404
+  if (
+    status === 404 ||
+    (lower.includes('models/') && lower.includes('not found')) ||
+    lower.includes('is not found') ||
+    lower.includes('deprecated')
+  ) {
+    const nome = modelName ? `"${modelName}"` : 'selecionado';
+    return {
+      error: `Modelo Indisponível: O modelo ${nome} não foi encontrado ou está descontinuado para esta chave. Clique em "Atualizar modelos disponíveis" para escolher um modelo ativo.`,
+      tipoErro: 'modelo_indisponivel',
+    };
+  }
+
+  return {
+    error: msgLimpa || 'Falha na comunicação com a API do Google Gemini.',
+    tipoErro: 'desconhecido',
+  };
+}
+
+/**
+ * Consulta dinamicamente a lista oficial de modelos disponíveis para a chave informada.
+ * Endpoint: GET https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey}
+ */
+export async function listarModelosGemini(apiKey: string): Promise<ListarModelosResult> {
   const trimmed = (apiKey || '').trim();
   if (!trimmed) {
-    return { success: false, error: 'Chave de API do Gemini não informada.' };
+    return {
+      success: false,
+      models: [],
+      error: 'Chave de API do Gemini não informada.',
+      tipoErro: 'autenticacao',
+    };
   }
 
   try {
-    const genAI = new GoogleGenerativeAI(trimmed);
-    const model = genAI.getGenerativeModel({ model: modelName });
-
-    const result = await model.generateContent({
-      contents: [{ role: 'user', parts: [{ text: 'Responda apenas a palavra OK' }] }],
-      generationConfig: { maxOutputTokens: 10, temperature: 0.1 },
+    const url = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(trimmed)}`;
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+      },
     });
 
-    const response = await result.response;
-    const text = response.text() || '';
-
-    if (text.length > 0) {
+    if (!res.ok) {
+      const errText = await res.text();
+      let parsedErr: any = {};
+      try {
+        parsedErr = JSON.parse(errText);
+      } catch {
+        parsedErr = { message: errText };
+      }
+      const diag = traduzirErroGemini(parsedErr?.error || parsedErr, res.status);
       return {
-        success: true,
-        model: modelName,
-        message: `Conexão bem-sucedida com Google Gemini (${modelName})!`,
+        success: false,
+        models: [],
+        error: diag.error,
+        tipoErro: diag.tipoErro,
       };
     }
 
+    const data = await res.json();
+    const rawList: any[] = Array.isArray(data?.models) ? data.models : [];
+
+    // Filtra modelos compatíveis com geração de conteúdo (generateContent)
+    // e exclui modelos exclusivamente de embeddings ou imagem pura
+    const validos = rawList.filter((m: any) => {
+      const methods: string[] = m.supportedGenerationMethods || [];
+      const isGenerate = methods.includes('generateContent');
+      const name = (m.name || '').toLowerCase();
+      const isEmbedding = name.includes('embedding') || name.includes('aqa');
+      return isGenerate && !isEmbedding;
+    });
+
+    const mapeados: GeminiModelInfo[] = validos.map((m: any) => {
+      const cleanId = (m.name || '').replace(/^models\//, '');
+      const lowerId = cleanId.toLowerCase();
+
+      let categoria: GeminiModelInfo['categoria'] = 'geral';
+      let badge = 'Uso Geral';
+
+      if (lowerId.includes('lite') || lowerId.includes('flash-lite')) {
+        categoria = 'economico';
+        badge = 'Econômico / Ultra-rápido';
+      } else if (lowerId.includes('flash')) {
+        categoria = 'equilibrado';
+        badge = 'Equilibrado / Rápido';
+      } else if (lowerId.includes('pro') || lowerId.includes('ultra')) {
+        categoria = 'alta_capacidade';
+        badge = 'Maior Capacidade / Raciocínio Profundo';
+      }
+
+      return {
+        id: cleanId,
+        displayName: m.displayName || cleanId,
+        description: m.description || '',
+        inputTokenLimit: m.inputTokenLimit,
+        outputTokenLimit: m.outputTokenLimit,
+        supportedGenerationMethods: m.supportedGenerationMethods || ['generateContent'],
+        categoria,
+        badge,
+      };
+    });
+
+    // Ordenação inteligente:
+    // Prioriza modelos recentes (versões 3.x, 2.x, etc.) e coloca modelos Flash/Pro em destaque
+    mapeados.sort((a, b) => {
+      const score = (id: string) => {
+        let pts = 0;
+        if (id.includes('3.8')) pts += 50;
+        if (id.includes('3.5')) pts += 45;
+        if (id.includes('3.')) pts += 40;
+        if (id.includes('2.5')) pts += 35;
+        if (id.includes('2.0') || id.includes('2.')) pts += 30;
+        if (id.includes('flash')) pts += 10;
+        if (id.includes('pro')) pts += 8;
+        return pts;
+      };
+      return score(b.id) - score(a.id);
+    });
+
     return {
       success: true,
-      model: modelName,
-      message: `Conexão bem-sucedida com Google Gemini!`,
+      models: mapeados,
     };
   } catch (err: any) {
-    // Se falhar no Pro (por cota ou indisponibilidade), tenta o Flash como alternativa
-    if (modelName === 'gemini-1.5-pro') {
-      try {
-        const genAI = new GoogleGenerativeAI(trimmed);
-        const modelFlash = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
-        const resultFlash = await modelFlash.generateContent({
-          contents: [{ role: 'user', parts: [{ text: 'Responda apenas OK' }] }],
-          generationConfig: { maxOutputTokens: 10, temperature: 0.1 },
-        });
-        const respFlash = await resultFlash.response;
-        if ((respFlash.text() || '').length > 0) {
-          return {
-            success: true,
-            model: 'gemini-1.5-flash',
-            message: `Conexão validada com sucesso com Gemini 1.5 Flash!`,
-          };
-        }
-      } catch (errFlash) {
-        // Reporta o erro original do Pro
-      }
-    }
-
-    const traducao = traduzirErroGemini(err);
+    const diag = traduzirErroGemini(err);
     return {
       success: false,
-      error: traducao,
-      model: modelName,
+      models: [],
+      error: diag.error,
+      tipoErro: diag.tipoErro,
     };
   }
+}
+
+/**
+ * Testa a chave de API e a disponibilidade real do modelo com uma requisição de generateContent.
+ */
+export async function testarGeminiKey(
+  apiKey: string,
+  modelName?: string
+): Promise<TestarGeminiResult> {
+  const trimmedKey = (apiKey || '').trim();
+  const trimmedModel = (modelName || '').trim();
+
+  if (!trimmedKey) {
+    return {
+      success: false,
+      error: 'Chave de API do Gemini não informada.',
+      tipoErro: 'autenticacao',
+    };
+  }
+
+  if (!trimmedModel) {
+    return {
+      success: false,
+      error: 'Nenhum modelo Gemini selecionado. Clique em "Atualizar modelos disponíveis" para selecionar um modelo ativo.',
+      tipoErro: 'modelo_indisponivel',
+    };
+  }
+
+  const cleanModelId = trimmedModel.replace(/^models\//, '');
+
+  try {
+    // Chamada HTTP direta com payload mínimo para validação real e rápida
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModelId)}:generateContent?key=${encodeURIComponent(trimmedKey)}`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: 'Responda apenas OK' }],
+          },
+        ],
+        generationConfig: {
+          maxOutputTokens: 10,
+          temperature: 0.1,
+        },
+      }),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      let parsedErr: any = {};
+      try {
+        parsedErr = JSON.parse(errText);
+      } catch {
+        parsedErr = { message: errText };
+      }
+      const diag = traduzirErroGemini(parsedErr?.error || parsedErr, res.status, cleanModelId);
+      return {
+        success: false,
+        error: diag.error,
+        tipoErro: diag.tipoErro,
+        model: cleanModelId,
+      };
+    }
+
+    const data = await res.json();
+    const texto = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+
+    return {
+      success: true,
+      model: cleanModelId,
+      message: `Conexão validada com sucesso! O modelo "${cleanModelId}" respondeu perfeitamente e está ativo para uso no sistema.`,
+    };
+  } catch (err: any) {
+    const diag = traduzirErroGemini(err, undefined, cleanModelId);
+    return {
+      success: false,
+      error: diag.error,
+      tipoErro: diag.tipoErro,
+      model: cleanModelId,
+    };
+  }
+}
+
+/**
+ * Função global unificada para executar prompts multimodais (textos, imagens, boletos, fichas e PDFs)
+ * utilizando o modelo configurado no sistema.
+ */
+export async function executarGeminiPrompt(
+  params: ExecutarGeminiParams
+): Promise<{ text: string; raw?: any }> {
+  const {
+    apiKey,
+    modelName = 'gemini-2.5-flash',
+    prompt,
+    arquivos = [],
+    systemInstruction,
+    maxOutputTokens = 4096,
+    temperature = 0.2,
+  } = params;
+
+  const trimmedKey = (apiKey || '').trim();
+  if (!trimmedKey) {
+    throw new Error('Chave de API do Gemini não configurada. Acesse Configurações > APIs.');
+  }
+
+  const cleanModel = modelName.replace(/^models\//, '');
+  const genAI = new GoogleGenerativeAI(trimmedKey);
+
+  const modelOptions: any = {
+    model: cleanModel,
+    generationConfig: {
+      maxOutputTokens,
+      temperature,
+    },
+  };
+
+  if (systemInstruction) {
+    modelOptions.systemInstruction = systemInstruction;
+  }
+
+  const model = genAI.getGenerativeModel(modelOptions);
+
+  const parts: any[] = [{ text: prompt }];
+
+  for (const arq of arquivos) {
+    if (arq.base64) {
+      parts.push({
+        inlineData: {
+          data: arq.base64,
+          mimeType: arq.mimeType || 'image/jpeg',
+        },
+      });
+    }
+  }
+
+  const result = await model.generateContent(parts);
+  const response = await result.response;
+  const text = response.text() || '';
+
+  return { text, raw: response };
 }

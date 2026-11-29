@@ -4,16 +4,18 @@ import { Button } from '@/components/ui/button';
 import { Camera, Upload, Loader2, FileImage, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import { GoogleGenerativeAI } from '@google/generative-ai';
+import { traduzirErroGemini } from '@/services/geminiService';
 
 interface ScannerProntuarioModalProps {
   isOpen: boolean;
   onClose: () => void;
   geminiApiKey: string;
+  geminiModel?: string;
   openaiApiKey?: string;
   onExtraido: (dados: any) => void;
 }
 
-export const ScannerProntuarioModal = ({ isOpen, onClose, geminiApiKey, openaiApiKey, onExtraido }: ScannerProntuarioModalProps) => {
+export const ScannerProntuarioModal = ({ isOpen, onClose, geminiApiKey, geminiModel, openaiApiKey, onExtraido }: ScannerProntuarioModalProps) => {
   
   const [loading, setLoading] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -94,30 +96,38 @@ Extraia as informações da imagem e retorne APENAS um JSON válido com os segui
         text = text.replace(/```json|```/g, '').trim();
         dadosExtraidos = JSON.parse(text);
       } else {
-        // Prioridade 2: Google Gemini (prioriza modelo Pro com fallback para Flash)
-        const genAI = new GoogleGenerativeAI(geminiApiKey);
+        // Prioridade 2: Google Gemini (utiliza o modelo configurado pelo administrador)
+        const activeModel = (geminiModel || '').replace(/^models\//, '') || 'gemini-2.5-flash';
+        const genAI = new GoogleGenerativeAI(geminiApiKey.trim());
         const imageParts = [
           {
             inlineData: {
               data: base64String,
-              mimeType: selectedFile.type
+              mimeType: selectedFile.type,
             },
           },
         ];
 
         let response;
         try {
-          const modelPro = genAI.getGenerativeModel({ model: "gemini-1.5-pro" });
-          const result = await modelPro.generateContent([prompt, ...imageParts]);
+          const modelInstance = genAI.getGenerativeModel({ model: activeModel });
+          const result = await modelInstance.generateContent([prompt, ...imageParts]);
           response = await result.response;
-        } catch (errPro) {
-          console.warn("Tentando fallback para gemini-1.5-flash:", errPro);
-          const modelFlash = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
-          const result = await modelFlash.generateContent([prompt, ...imageParts]);
-          response = await result.response;
+        } catch (errPrimario: any) {
+          console.warn(`Falha no modelo principal (${activeModel}), tentando fallback resiliente:`, errPrimario);
+          // Fallback resiliente caso o modelo ativo tenha oscilação temporária
+          const fallbackModel = activeModel !== 'gemini-2.5-flash' ? 'gemini-2.5-flash' : 'gemini-3.5-flash-lite';
+          try {
+            const modelFallback = genAI.getGenerativeModel({ model: fallbackModel });
+            const resultFallback = await modelFallback.generateContent([prompt, ...imageParts]);
+            response = await resultFallback.response;
+          } catch (errFallback: any) {
+            const diag = traduzirErroGemini(errFallback || errPrimario, undefined, activeModel);
+            throw new Error(diag.error);
+          }
         }
-        let text = response.text();
-        
+
+        let text = response.text() || '';
         if (text.includes('```json')) {
           text = text.replace(/```json/g, '').replace(/```/g, '');
         }
