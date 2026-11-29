@@ -88,6 +88,55 @@ const Configuracoes = () => {
     await saveConfiguracoes(configuracoes);
   };
 
+  const handleTestarOpenAi = async () => {
+    if (!configuracoes.openaiApiKey) {
+      toast({
+        title: 'Chave não informada',
+        description: 'Digite sua chave da OpenAI (sk-...) antes de testar.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    setTestandoOpenAi(true);
+    setStatusOpenAi(null);
+
+    try {
+      const res = await testarOpenAiKey(
+        configuracoes.openaiApiKey,
+        configuracoes.openaiModel || 'gpt-4o-mini'
+      );
+
+      if (res.success) {
+        setStatusOpenAi({
+          ok: true,
+          msg: `Conexão bem-sucedida com a OpenAI (${res.model || configuracoes.openaiModel})!`,
+        });
+        toast({
+          title: 'OpenAI ChatGPT Conectado!',
+          description: `API validada com sucesso com o modelo ${res.model || configuracoes.openaiModel}.`,
+        });
+      } else {
+        setStatusOpenAi({
+          ok: false,
+          msg: res.error || 'Falha ao conectar à API da OpenAI.',
+        });
+        toast({
+          title: 'Falha no Teste OpenAI',
+          description: res.error || 'Verifique se a chave é válida e possui saldo ativo.',
+          variant: 'destructive',
+        });
+      }
+    } catch (err: any) {
+      setStatusOpenAi({
+        ok: false,
+        msg: err.message || 'Erro inesperado na chamada.',
+      });
+    } finally {
+      setTestandoOpenAi(false);
+    }
+  };
+
   const handleAtualizarModelos = async () => {
     if (!configuracoes.geminiApiKey) {
       toast({
