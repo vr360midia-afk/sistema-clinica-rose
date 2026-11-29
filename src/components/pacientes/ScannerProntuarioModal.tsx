@@ -97,7 +97,8 @@ Extraia as informações da imagem e retorne APENAS um JSON válido com os segui
         dadosExtraidos = JSON.parse(text);
       } else {
         // Prioridade 2: Google Gemini (utiliza o modelo configurado pelo administrador)
-        const activeModel = (geminiModel || '').replace(/^models\//, '') || 'gemini-2.5-flash';
+        const rawModel = (geminiModel || '').replace(/^models\//, '');
+        const activeModel = !rawModel || /1\.5|2\.0|2\.5-flash/i.test(rawModel) ? 'gemini-3.8-flash' : rawModel;
         const genAI = new GoogleGenerativeAI(geminiApiKey.trim());
         const imageParts = [
           {
@@ -116,7 +117,7 @@ Extraia as informações da imagem e retorne APENAS um JSON válido com os segui
         } catch (errPrimario: any) {
           console.warn(`Falha no modelo principal (${activeModel}), tentando fallback resiliente:`, errPrimario);
           // Fallback resiliente caso o modelo ativo tenha oscilação temporária
-          const fallbackModel = activeModel !== 'gemini-2.5-flash' ? 'gemini-2.5-flash' : 'gemini-3.5-flash-lite';
+          const fallbackModel = activeModel !== 'gemini-3.8-flash' ? 'gemini-3.8-flash' : 'gemini-3.5-flash-lite';
           try {
             const modelFallback = genAI.getGenerativeModel({ model: fallbackModel });
             const resultFallback = await modelFallback.generateContent([prompt, ...imageParts]);

@@ -18,7 +18,8 @@ Deno.serve(async (req) => {
       Deno.env.get('GEMINI_API_KEY') ||
       ''
     ).trim();
-    const geminiModel = ((body?.geminiModel as string) || 'gemini-2.5-flash').replace(/^models\//, '');
+    const rawGeminiModel = ((body?.geminiModel as string) || '').replace(/^models\//, '');
+    const geminiModel = !rawGeminiModel || /1\.5|2\.0|2\.5-flash/i.test(rawGeminiModel) ? 'gemini-3.8-flash' : rawGeminiModel;
 
     const openaiKey = (!geminiKey ? (body?.openaiApiKey || body?.apiKey || Deno.env.get('OPENAI_API_KEY') || '') : '').trim();
     const lovableKey = (Deno.env.get('LOVABLE_API_KEY') || '').trim();

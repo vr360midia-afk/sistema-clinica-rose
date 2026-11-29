@@ -25,10 +25,13 @@ export const PatientIA = ({ patient }: { patient: any }) => {
     }
 
     setLoading(true);
+    let modelTentado = 'gemini-3.8-flash';
     try {
-      const activeModel = (configuracoes?.geminiModel || '').replace(/^models\//, '') || 'gemini-2.5-flash';
+      const rawModel = (configuracoes?.geminiModel || '').replace(/^models\//, '');
+      const activeModel = !rawModel || /1\.5|2\.0|2\.5-flash/i.test(rawModel) ? 'gemini-3.8-flash' : rawModel;
+      modelTentado = activeModel;
+
       const genAI = new GoogleGenerativeAI(apiKey);
-      const model = genAI.getGenerativeModel({ model: activeModel });
 
       const pacienteAnamnese = anamneses.filter(a => a.pacienteId === patient.id);
       const pacienteConsultas = consultas.filter(c => c.pacienteId === patient.id);
@@ -43,13 +46,24 @@ export const PatientIA = ({ patient }: { patient: any }) => {
       
       Se houver doenças base como Diabetes ou Hipertensão, coloque um alerta no topo do resumo!`;
 
-      const result = await model.generateContent(prompt);
-      const response = await result.response;
+      let response;
+      try {
+        const model = genAI.getGenerativeModel({ model: activeModel });
+        const result = await model.generateContent(prompt);
+        response = await result.response;
+      } catch (errPrimario: any) {
+        console.warn(`Falha no modelo principal (${activeModel}), tentando fallback resiliente...`, errPrimario);
+        const fallbackModel = activeModel !== 'gemini-3.8-flash' ? 'gemini-3.8-flash' : 'gemini-3.5-flash-lite';
+        modelTentado = fallbackModel;
+        const modelFallback = genAI.getGenerativeModel({ model: fallbackModel });
+        const resultFallback = await modelFallback.generateContent(prompt);
+        response = await resultFallback.response;
+      }
+
       setResumo(response.text());
       toast.success('Resumo gerado com sucesso!');
     } catch (error: any) {
-      const activeModel = (configuracoes?.geminiModel || '').replace(/^models\//, '') || 'gemini-2.5-flash';
-      const diag = traduzirErroGemini(error, undefined, activeModel);
+      const diag = traduzirErroGemini(error, undefined, modelTentado);
       toast.error('Erro ao gerar resumo da IA', { description: diag.error });
     } finally {
       setLoading(false);

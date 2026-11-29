@@ -59,13 +59,17 @@ function traduzirErroGemini(err, status, modelName) {
 
   if (
     status === 404 ||
+    lower.includes('404') ||
     (lower.includes('models/') && lower.includes('not found')) ||
     lower.includes('is not found') ||
-    lower.includes('deprecated')
+    lower.includes('not found') ||
+    lower.includes('deprecated') ||
+    lower.includes('no longer available') ||
+    lower.includes('is no longer available')
   ) {
     const nome = modelName ? `"${modelName}"` : 'selecionado';
     return {
-      error: `Modelo Indisponível: O modelo ${nome} não foi encontrado ou está descontinuado para esta chave. Clique em "Atualizar modelos disponíveis" para escolher um modelo ativo.`,
+      error: `Modelo Indisponível: O modelo ${nome} foi descontinuado ou não está disponível para esta chave. Por favor, acesse Configurações > APIs e clique em "Atualizar modelos disponíveis" para selecionar o modelo oficial ativo (ex: Gemini 3.8 Flash).`,
       tipoErro: 'modelo_indisponivel',
     };
   }
@@ -134,6 +138,13 @@ const diagModelo = traduzirErroGemini({ message: 'models/gemini-1.5-pro is not f
 assert.strictEqual(diagModelo.tipoErro, 'modelo_indisponivel');
 assert(diagModelo.error.includes('"gemini-1.5-pro"'));
 console.log('  • Erro 404 Modelo Descontinuado mapeado para: modelo_indisponivel [OK]');
+
+const diagGoogleNoLongerAvailable = traduzirErroGemini({
+  message: '[GoogleGenerativeAI Error]: Error fetching from https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent: [404 ] This model models/gemini-2.5-flash is no longer available to new users. Please update your code to use models/gemini-3.8-flash'
+}, undefined, 'gemini-2.5-flash');
+assert.strictEqual(diagGoogleNoLongerAvailable.tipoErro, 'modelo_indisponivel');
+assert(diagGoogleNoLongerAvailable.error.includes('"gemini-2.5-flash"'));
+console.log('  • Erro real do Google "no longer available to new users" mapeado para: modelo_indisponivel [OK]');
 console.log('  [PASSOU] Todos os tipos de erro traduzidos com precisão!\n');
 
 // TESTE 3: Categorização Dinâmica dos Modelos

@@ -105,13 +105,17 @@ export function traduzirErroGemini(
   // 4. Erro de Modelo Indisponível / Descontinuado / 404
   if (
     status === 404 ||
+    lower.includes('404') ||
     (lower.includes('models/') && lower.includes('not found')) ||
     lower.includes('is not found') ||
-    lower.includes('deprecated')
+    lower.includes('not found') ||
+    lower.includes('deprecated') ||
+    lower.includes('no longer available') ||
+    lower.includes('is no longer available')
   ) {
     const nome = modelName ? `"${modelName}"` : 'selecionado';
     return {
-      error: `Modelo Indisponível: O modelo ${nome} não foi encontrado ou está descontinuado para esta chave. Clique em "Atualizar modelos disponíveis" para escolher um modelo ativo.`,
+      error: `Modelo Indisponível: O modelo ${nome} foi descontinuado ou não está disponível para esta chave. Por favor, acesse Configurações > APIs e clique em "Atualizar modelos disponíveis" para selecionar o modelo oficial ativo (ex: Gemini 3.8 Flash).`,
       tipoErro: 'modelo_indisponivel',
     };
   }
@@ -333,7 +337,7 @@ export async function executarGeminiPrompt(
 ): Promise<{ text: string; raw?: any }> {
   const {
     apiKey,
-    modelName = 'gemini-2.5-flash',
+    modelName = 'gemini-3.8-flash',
     prompt,
     arquivos = [],
     systemInstruction,

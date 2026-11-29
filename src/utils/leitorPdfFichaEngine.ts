@@ -256,7 +256,8 @@ Se algum campo não estiver presente ou for ilegível, deixe como null. O campo 
 
     // 1. Google Gemini (suporta PDF nativamente e imagens - modelo configurado ou moderno)
     if (geminiApiKey) {
-      const activeModel = (geminiModel || '').replace(/^models\//, '') || 'gemini-2.5-flash';
+      const rawModel = (geminiModel || '').replace(/^models\//, '');
+      const activeModel = !rawModel || /1\.5|2\.0|2\.5-flash/i.test(rawModel) ? 'gemini-3.8-flash' : rawModel;
       const genAI = new GoogleGenerativeAI(geminiApiKey.trim());
       let response;
       try {
@@ -273,7 +274,7 @@ Se algum campo não estiver presente ou for ilegível, deixe como null. O campo 
         response = await result.response;
       } catch (errPrimario) {
         console.warn(`Tentando fallback resiliente após falha com ${activeModel}:`, errPrimario);
-        const fallbackModel = activeModel !== 'gemini-2.5-flash' ? 'gemini-2.5-flash' : 'gemini-3.5-flash-lite';
+        const fallbackModel = activeModel !== 'gemini-3.8-flash' ? 'gemini-3.8-flash' : 'gemini-3.5-flash-lite';
         const modelFallback = genAI.getGenerativeModel({ model: fallbackModel });
         const resultFallback = await modelFallback.generateContent([
           prompt,

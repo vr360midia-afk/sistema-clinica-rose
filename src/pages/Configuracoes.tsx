@@ -158,16 +158,16 @@ const Configuracoes = () => {
 
         // Verifica se o modelo atual configurado é descontinuado ou vazio
         const modelAtual = configuracoes.geminiModel;
-        const isDeprecated = !modelAtual || /1\.5|2\.0-flash/i.test(modelAtual);
+        const isDeprecated = !modelAtual || /1\.5|2\.0|2\.5-flash/i.test(modelAtual);
         const existeNaLista = res.models.some((m) => m.id === modelAtual);
 
         if (isDeprecated || !existeNaLista) {
-          // Seleciona o melhor modelo disponível recomendável
+          // Seleciona o melhor modelo moderno disponível (recomendado oficial pelo Google: 3.8-flash)
           const recomendado =
             res.models.find((m) => m.id === 'gemini-3.8-flash') ||
             res.models.find((m) => m.id === 'gemini-3.5-flash-lite') ||
-            res.models.find((m) => m.id === 'gemini-2.5-flash') ||
-            res.models.find((m) => m.id.includes('flash') && !m.id.includes('1.5')) ||
+            res.models.find((m) => m.id.includes('3.8')) ||
+            res.models.find((m) => m.id.includes('3.5')) ||
             res.models[0];
 
           if (recomendado) {
@@ -178,7 +178,7 @@ const Configuracoes = () => {
             });
           }
         } else {
-          // Mantém estritamente a escolha do administrador
+          // Mantém estritamente a escolha do administrador se não for descontinuada
           toast({
             title: 'Modelos atualizados!',
             description: `${res.models.length} modelos disponíveis carregados com sucesso. Seu modelo atual (${modelAtual}) foi preservado.`,
@@ -213,9 +213,9 @@ const Configuracoes = () => {
     }
 
     const modeloParaTeste =
-      configuracoes.geminiModel ||
-      modelosGemini[0]?.id ||
-      'gemini-2.5-flash';
+      (configuracoes.geminiModel && !/1\.5|2\.0|2\.5-flash/i.test(configuracoes.geminiModel))
+        ? configuracoes.geminiModel
+        : (modelosGemini[0]?.id || 'gemini-3.8-flash');
 
     setTestandoGemini(true);
     setStatusGemini(null);
@@ -870,7 +870,11 @@ const Configuracoes = () => {
                         </Button>
                       </div>
                       <Select
-                        value={configuracoes.geminiModel || (modelosGemini[0]?.id) || 'gemini-2.5-flash'}
+                        value={
+                          (configuracoes.geminiModel && !/1\.5|2\.0|2\.5-flash/i.test(configuracoes.geminiModel))
+                            ? configuracoes.geminiModel
+                            : (modelosGemini[0]?.id || 'gemini-3.8-flash')
+                        }
                         onValueChange={(val) => setConfiguracoes({ ...configuracoes, geminiModel: val })}
                       >
                         <SelectTrigger id="geminiModel" className="text-xs h-9">
@@ -904,17 +908,14 @@ const Configuracoes = () => {
                             ))
                           ) : (
                             <>
-                              <SelectItem value="gemini-2.5-flash" className="text-xs">
-                                Gemini 2.5 Flash (Equilibrado / Rápido - Recomendado)
-                              </SelectItem>
-                              <SelectItem value="gemini-2.5-pro" className="text-xs">
-                                Gemini 2.5 Pro (Maior Capacidade / Raciocínio Profundo)
-                              </SelectItem>
                               <SelectItem value="gemini-3.8-flash" className="text-xs">
-                                Gemini 3.8 Flash (Nova Geração / Ultra-rápido)
+                                Gemini 3.8 Flash (Nova Geração / Ultra-rápido - Recomendado Oficial)
                               </SelectItem>
                               <SelectItem value="gemini-3.5-flash-lite" className="text-xs">
                                 Gemini 3.5 Flash-Lite (Econômico / Ultra-rápido)
+                              </SelectItem>
+                              <SelectItem value="gemini-2.5-pro" className="text-xs">
+                                Gemini 2.5 Pro (Maior Capacidade / Raciocínio Profundo)
                               </SelectItem>
                             </>
                           )}
