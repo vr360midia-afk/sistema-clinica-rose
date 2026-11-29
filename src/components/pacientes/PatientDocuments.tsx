@@ -18,6 +18,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/context/AuthContext';
 import { toast } from 'sonner';
 import type { TipoDocumento } from '@/types/shared';
+import { analisarDocumentoClinicoComGemini } from '@/services/geminiService';
 
 interface PatientDocumentsProps {
   patient: any;
@@ -57,7 +58,8 @@ const PatientDocuments = ({ patient }: PatientDocumentsProps) => {
   const handleNewDocument = () => inputRef.current?.click();
 
 
-  const analisarImagem = async (path: string, nome: string, tipoDoc: string) => {
+  const analisarImagem = async (path: string, nome: string, tipoDoc: string, fileDireto?: File) => {
+    let rowId: string | null = null;
     try {
       const { data: row } = await supabase
         .from('documentos_paciente')
@@ -65,34 +67,66 @@ const PatientDocuments = ({ patient }: PatientDocumentsProps) => {
         .eq('url', path)
         .maybeSingle();
       if (!row?.id) return;
+      rowId = row.id;
 
       setAnalisando((prev) => [...prev, row.id]);
       await updateDocumento(row.id, { analiseStatus: 'processando' } as any);
 
       const { data: signed } = await supabase.storage.from(BUCKET).createSignedUrl(path, 600);
-      if (!signed?.signedUrl) throw new Error('Falha ao gerar link do arquivo');
+      const urlFinal = signed?.signedUrl;
 
-      const { data, error } = await supabase.functions.invoke('analisar-documento', {
-        body: {
-          imageUrl: signed.signedUrl,
-          fileUrl: signed.signedUrl,
+      let resultado: { resumo?: string; dados?: any } | null = null;
+
+      // 1. Tenta via Edge Function do Supabase (se disponível no projeto)
+      try {
+        if (urlFinal) {
+          const { data, error } = await supabase.functions.invoke('analisar-documento', {
+            body: {
+              imageUrl: urlFinal,
+              fileUrl: urlFinal,
+              nome,
+              tipo: tipoDoc,
+              geminiApiKey: configuracoes?.geminiApiKey,
+              geminiModel: configuracoes?.geminiModel,
+              openaiApiKey: (configuracoes as any)?.openaiApiKey,
+            },
+          });
+          if (!error && data && !data.error) {
+            resultado = data;
+          }
+        }
+      } catch (edgeErr) {
+        console.warn('Edge Function indisponível, recorrendo à chamada direta do Gemini:', edgeErr);
+      }
+
+      // 2. Se a Edge Function falhou ou não está deployada, executa diretamente via Google Gemini
+      if (!resultado && configuracoes?.geminiApiKey) {
+        resultado = await analisarDocumentoClinicoComGemini({
+          file: fileDireto,
+          fileUrl: urlFinal,
           nome,
           tipo: tipoDoc,
-          geminiApiKey: configuracoes?.geminiApiKey,
-          geminiModel: configuracoes?.geminiModel,
-          openaiApiKey: (configuracoes as any)?.openaiApiKey,
-        },
-      });
-      if (error) throw error;
+          apiKey: configuracoes.geminiApiKey,
+          modelName: configuracoes.geminiModel,
+        });
+      }
+
+      if (!resultado) {
+        throw new Error('Chave de API do Gemini não configurada em Configurações > APIs.');
+      }
 
       await updateDocumento(row.id, {
-        analiseIa: data?.resumo || null,
-        analiseDados: data?.dados || null,
+        analiseIa: resultado.resumo || null,
+        analiseDados: resultado.dados || null,
         analiseStatus: 'concluida',
       } as any);
       toast.success(`Análise de IA concluída: ${nome}`);
       setAnalisando((prev) => prev.filter((id) => id !== row.id));
     } catch (err: any) {
+      if (rowId) {
+        await updateDocumento(rowId, { analiseStatus: 'erro' } as any).catch(() => {});
+        setAnalisando((prev) => prev.filter((id) => id !== rowId));
+      }
       toast.error('Não foi possível analisar a imagem', { description: err.message });
     }
   };
@@ -133,6 +167,7 @@ const PatientDocuments = ({ patient }: PatientDocumentsProps) => {
             path,
             file.name,
             file.type.startsWith('image/') && tipo === 'exame' ? 'foto' : tipo,
+            file
           );
         }
       } catch (err: any) {
@@ -211,8 +246,8 @@ const PatientDocuments = ({ patient }: PatientDocumentsProps) => {
   const analisarDocumento = async (documento: any) => {
     try {
       if (!documento?.arquivo) return;
-      if (documento.tamanho && documento.tamanho > 3 * 1024 * 1024) {
-        toast.warning('Arquivo muito grande para análise. Escolha um arquivo até 3 MB.');
+      if (documento.tamanho && documento.tamanho > 10 * 1024 * 1024) {
+        toast.warning('Arquivo muito grande para análise. Escolha um arquivo até 10 MB.');
         return;
       }
       setAnalisando((prev) => [...prev, documento.id]);
@@ -221,29 +256,55 @@ const PatientDocuments = ({ patient }: PatientDocumentsProps) => {
       const { data: signed } = await supabase.storage
         .from(BUCKET)
         .createSignedUrl(documento.arquivo, 600);
-      if (!signed?.signedUrl) throw new Error('Falha ao gerar link do arquivo');
+      const urlFinal = signed?.signedUrl;
+      if (!urlFinal) throw new Error('Falha ao gerar link do arquivo');
 
-      const { data, error } = await supabase.functions.invoke('analisar-documento', {
-        body: {
-          fileUrl: signed.signedUrl,
-          imageUrl: signed.signedUrl,
+      let resultado: { resumo?: string; dados?: any } | null = null;
+
+      // 1. Tenta via Edge Function do Supabase (se configurada)
+      try {
+        const { data, error } = await supabase.functions.invoke('analisar-documento', {
+          body: {
+            fileUrl: urlFinal,
+            imageUrl: urlFinal,
+            nome: documento.nome,
+            tipo: documento.tipo,
+            geminiApiKey: configuracoes?.geminiApiKey,
+            geminiModel: configuracoes?.geminiModel,
+            openaiApiKey: (configuracoes as any)?.openaiApiKey,
+          },
+        });
+        if (!error && data && !data.error) {
+          resultado = data;
+        }
+      } catch (edgeErr) {
+        console.warn('Edge Function indisponível, recorrendo à chamada direta do Gemini:', edgeErr);
+      }
+
+      // 2. Se a Edge Function não respondeu ou falhou, executa diretamente via Google Gemini
+      if (!resultado && configuracoes?.geminiApiKey) {
+        resultado = await analisarDocumentoClinicoComGemini({
+          fileUrl: urlFinal,
           nome: documento.nome,
           tipo: documento.tipo,
-          geminiApiKey: configuracoes?.geminiApiKey,
-          geminiModel: configuracoes?.geminiModel,
-          openaiApiKey: (configuracoes as any)?.openaiApiKey,
-        },
-      });
-      if (error) throw error;
+          apiKey: configuracoes.geminiApiKey,
+          modelName: configuracoes.geminiModel,
+        });
+      }
+
+      if (!resultado) {
+        throw new Error('Chave de API do Gemini não configurada em Configurações > APIs.');
+      }
 
       await updateDocumento(documento.id, {
-        analiseIa: data?.resumo || null,
-        analiseDados: data?.dados || null,
+        analiseIa: resultado.resumo || null,
+        analiseDados: resultado.dados || null,
         analiseStatus: 'concluida',
       } as any);
       toast.success(`Análise de IA concluída: ${documento.nome}`);
       setAnalisando((prev) => prev.filter((id) => id !== documento.id));
     } catch (err: any) {
+      await updateDocumento(documento.id, { analiseStatus: 'erro' } as any).catch(() => {});
       toast.error('Não foi possível analisar o documento', { description: err.message });
       setAnalisando((prev) => prev.filter((id) => id !== documento.id));
     }

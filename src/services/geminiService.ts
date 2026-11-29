@@ -386,3 +386,135 @@ export async function executarGeminiPrompt(
 
   return { text, raw: response };
 }
+
+export interface AnaliseDocumentoResult {
+  resumo: string;
+  dados: {
+    resumo?: string;
+    tipo_detectado?: string;
+    achados?: string[];
+    dentes_mencionados?: string[];
+    recomendacoes?: string[];
+    texto_extraido?: string;
+    queixa_principal?: string;
+    historia_doenca?: string;
+    exame_clinico?: string;
+    diagnostico?: string;
+    plano_tratamento?: string;
+    observacoes?: string;
+  };
+}
+
+/**
+ * Analisa documentos clínicos, raio-x, fotos intraorais e exames diretamente via Google Gemini
+ * com tolerância a falhas caso a Edge Function do Supabase não esteja deployada.
+ */
+export async function analisarDocumentoClinicoComGemini(params: {
+  fileUrl?: string;
+  file?: File | Blob;
+  nome: string;
+  tipo: string;
+  apiKey: string;
+  modelName?: string;
+}): Promise<AnaliseDocumentoResult> {
+  const { fileUrl, file, nome, tipo, apiKey, modelName = 'gemini-3.8-flash' } = params;
+
+  const trimmedKey = (apiKey || '').trim();
+  if (!trimmedKey) {
+    throw new Error('Chave de API do Gemini não configurada em Configurações > APIs.');
+  }
+
+  let base64 = '';
+  let mimeType = 'image/jpeg';
+
+  if (file) {
+    base64 = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const res = reader.result as string;
+        resolve(res.split(',')[1] || '');
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+    mimeType = file.type || (nome.endsWith('.pdf') ? 'application/pdf' : 'image/jpeg');
+  } else if (fileUrl) {
+    const res = await fetch(fileUrl);
+    if (!res.ok) {
+      throw new Error(`Falha ao carregar arquivo da URL para análise (${res.status})`);
+    }
+    const blob = await res.blob();
+    base64 = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const r = reader.result as string;
+        resolve(r.split(',')[1] || '');
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+    mimeType = blob.type || (nome.endsWith('.pdf') ? 'application/pdf' : 'image/jpeg');
+  } else {
+    throw new Error('Nenhum arquivo ou URL fornecido para análise.');
+  }
+
+  const rawModel = (modelName || '').replace(/^models\//, '');
+  const activeModel = !rawModel || /1\.5|2\.0|2\.5-flash/i.test(rawModel) ? 'gemini-3.8-flash' : rawModel;
+
+  const genAI = new GoogleGenerativeAI(trimmedKey);
+
+  const prompt = `Você é assistente de uma clínica odontológica. Analise o arquivo enviado (arquivo: "${nome}", tipo informado: "${tipo}").
+Responda SOMENTE com um JSON válido, sem formatação markdown ou código adicional, no formato:
+{
+  "resumo": "resumo clínico objetivo em português (2 a 4 frases)",
+  "tipo_detectado": "raio-x | foto intraoral | foto extraoral | exame laboratorial | receita | atestado | documento | outro",
+  "achados": ["achado relevante 1", "achado relevante 2"],
+  "dentes_mencionados": ["11", "36"],
+  "recomendacoes": ["sugestão de conduta 1"],
+  "texto_extraido": "texto legível encontrado, se houver",
+  "queixa_principal": "queixa/resumo em linguagem de prontuário",
+  "historia_doenca": "história da doença relevante, se identificável",
+  "exame_clinico": "descrição dos achados do exame/imagem",
+  "diagnostico": "diagnóstico clínico ou hipótese",
+  "plano_tratamento": "plano/recomendações de tratamento",
+  "observacoes": "observações adicionais"
+}
+Não invente diagnóstico definitivo; descreva apenas o que é observável e sinalize incertezas.`;
+
+  const imageParts = [
+    {
+      inlineData: {
+        data: base64,
+        mimeType,
+      },
+    },
+  ];
+
+  let response;
+  try {
+    const modelInstance = genAI.getGenerativeModel({ model: activeModel });
+    const result = await modelInstance.generateContent([prompt, ...imageParts]);
+    response = await result.response;
+  } catch (errPrimario) {
+    console.warn(`Falha no modelo principal (${activeModel}), tentando fallback resiliente...`, errPrimario);
+    const fallbackModel = activeModel !== 'gemini-3.8-flash' ? 'gemini-3.8-flash' : 'gemini-3.5-flash-lite';
+    const modelFallback = genAI.getGenerativeModel({ model: fallbackModel });
+    const resultFallback = await modelFallback.generateContent([prompt, ...imageParts]);
+    response = await resultFallback.response;
+  }
+
+  let text = response.text() || '{}';
+  text = text.replace(/```json|```/g, '').trim();
+
+  let dados: any = {};
+  try {
+    dados = JSON.parse(text);
+  } catch {
+    dados = { resumo: text };
+  }
+
+  return {
+    resumo: dados.resumo || text,
+    dados,
+  };
+}
