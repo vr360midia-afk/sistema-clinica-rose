@@ -12,6 +12,11 @@ const testCode = `
     validarIntegridadeOrcamentoContrato,
     validarCronogramaFinanceiroContrato,
   } from './src/utils/contratoEngine';
+  import {
+    extrairDetalhesCartaoDeTexto,
+    sanitizarTaxaCartaoTransacao,
+    OPERADORAS_PADRAO,
+  } from './src/hooks/useMaquinasCartao';
 
   const paciente = {
     id: 'pac-1',
@@ -189,8 +194,43 @@ const testCode = `
   }
   console.log('  • 6 parcelas (1x R$ 1.500 PIX + 5x R$ 700 Cartão) | QR Code R$ 1.500,00 [PASSOU]\\n');
 
+  // CENÁRIO 5: Taxa da maquininha InfinitePay 10x (13.6% não pode virar 136% nem R$ 544 por parcela!)
+  console.log('Testando CENÁRIO 5 (Taxa Cartão 10x InfinitePay: 13.6% sobre R$ 400 = R$ 54,40 e NÃO R$ 544 / 136%)...');
+  const infoTaxa = extrairDetalhesCartaoDeTexto(
+    'Entrada: R$ 4.000,00 em 10x de R$ 400,00 no Cartão de Crédito (InfinitePay) [taxa: R$ 544,00 / 13.6%] [Autorizado]',
+    OPERADORAS_PADRAO,
+    'infinitepay'
+  );
+  if (infoTaxa.taxaPercentual !== 13.6 || infoTaxa.taxaValor !== 544 || infoTaxa.parcelas !== 10) {
+    console.error('  [FALHA] extrairDetalhesCartaoDeTexto:', infoTaxa);
+    process.exit(1);
+  }
+  console.log('  • Parse "[taxa: R$ 544,00 / 13.6%]" -> taxaPercentual=13.6%, taxaValor=544, parcelas=10 [OK]');
+
+  // Sanitização de transação já salva no banco com a anomalia do print (valor=400, taxaCartaoValor=544, taxaCartaoPercentual=136)
+  const txCorrompida = {
+    valor: 400,
+    metodoPagamento: 'cartao',
+    tipo: 'receita',
+    descricao: 'Plano de tratamento: Entrada (6/10 - Cartão de Crédito) (InfinitePay)',
+    taxaCartaoValor: 544,
+    taxaCartaoPercentual: 136,
+    valorLiquido: 0,
+  };
+  const sanitizada = sanitizarTaxaCartaoTransacao(txCorrompida, OPERADORAS_PADRAO, OPERADORAS_PADRAO[0]);
+  if (
+    sanitizada.taxaPerc !== 13.6 ||
+    sanitizada.taxaValor !== 54.4 ||
+    sanitizada.valorLiquido !== 345.6 ||
+    !sanitizada.anomaliaCorrigida
+  ) {
+    console.error('  [FALHA] sanitizarTaxaCartaoTransacao:', sanitizada);
+    process.exit(1);
+  }
+  console.log('  • Transação corrompida (R$ 400 / taxa R$ 544 / 136%) -> Sanitizada p/ R$ 54,40 (13.6%) e Líquido R$ 345,60 [PASSOU]\\n');
+
   console.log('================================================================');
-  console.log('TODOS OS 4 CENÁRIOS DE CONTRATO FORAM APROVADOS (100%)!');
+  console.log('TODOS OS 5 CENÁRIOS DE CONTRATO E CARTÃO FORAM APROVADOS (100%)!');
   console.log('================================================================');
 `;
 

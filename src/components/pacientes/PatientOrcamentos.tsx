@@ -1248,20 +1248,53 @@ const PatientOrcamentos = ({ patient }: Props) => {
           let operadoraTaxasNomeItem = '';
 
           if (isCartao) {
+            const valorParcBruto = Number(p.valor || 0);
             const infoCartao = extrairDetalhesCartaoDeTexto(
               `${o.formasPagamento || ''} ${p.descricao || ''}`,
               operadoras,
               configMaquinas?.operadoraPadraoId
             );
+            const parcBarraMatch = (p.descricao || '').match(/\(\s*\d{1,2}\s*\/\s*(\d{1,2})\b/);
+            const qtdParcCartao = parcBarraMatch
+              ? Math.max(1, parseInt(parcBarraMatch[1], 10))
+              : Math.max(1, infoCartao.parcelas || 1);
+
             const op = infoCartao.operadora || operadoraPadrao;
             opItem = op;
             operadoraTaxasNome = op?.nome || 'Cartão';
             operadoraTaxasNomeItem = op?.nome || 'Cartão';
 
-            const calc = calcularTaxaCartao(op, infoCartao.parcelas, Number(p.valor || 0), infoCartao.isDebito);
-            taxaPercItem = (p as any).taxaCartaoPercentual ?? infoCartao.taxaPercentual ?? calc.taxaPercentual;
-            taxaValorItem = (p as any).taxaCartaoValor ?? infoCartao.taxaValor ?? calc.taxaValor;
-            liquidoItem = Math.max(0, Number((Number(p.valor || 0) - (taxaValorItem || 0)).toFixed(2)));
+            const calc = calcularTaxaCartao(op, qtdParcCartao, valorParcBruto, infoCartao.isDebito);
+            const percExplicito =
+              typeof (p as any).taxaCartaoPercentual === 'number' && (p as any).taxaCartaoPercentual > 0 && (p as any).taxaCartaoPercentual < 45
+                ? (p as any).taxaCartaoPercentual
+                : (typeof infoCartao.taxaPercentual === 'number' && infoCartao.taxaPercentual > 0 && infoCartao.taxaPercentual < 45
+                    ? infoCartao.taxaPercentual
+                    : undefined);
+
+            taxaPercItem = percExplicito ?? calc.taxaPercentual;
+
+            // Calcula a taxa proporcional a ESTA parcela (nunca aplica a taxa total de 10x em cada parcela individual!)
+            if (typeof (p as any).taxaCartaoValor === 'number' && (p as any).taxaCartaoValor > 0 && (p as any).taxaCartaoValor < valorParcBruto * 0.45) {
+              taxaValorItem = Number((p as any).taxaCartaoValor.toFixed(2));
+            } else if (percExplicito !== undefined) {
+              taxaValorItem = Number(((valorParcBruto * percExplicito) / 100).toFixed(2));
+            } else if (typeof infoCartao.taxaValor === 'number' && infoCartao.taxaValor > 0) {
+              const taxaUnit = qtdParcCartao > 1
+                ? Number((infoCartao.taxaValor / qtdParcCartao).toFixed(2))
+                : Number(infoCartao.taxaValor.toFixed(2));
+              taxaValorItem = taxaUnit < valorParcBruto * 0.45 ? taxaUnit : calc.taxaValor;
+            } else {
+              taxaValorItem = calc.taxaValor;
+            }
+
+            // Proteção final contra qualquer anomalia
+            if (valorParcBruto > 0 && (taxaValorItem || 0) >= valorParcBruto * 0.45) {
+              taxaPercItem = calc.taxaPercentual;
+              taxaValorItem = calc.taxaValor;
+            }
+
+            liquidoItem = Math.max(0, Number((valorParcBruto - (taxaValorItem || 0)).toFixed(2)));
 
             // Só acumula taxa para lançamento de despesa se a parcela do cartão foi EFETIVAMENTE quitada agora!
             if (isQuitada && (taxaValorItem || 0) > 0) {

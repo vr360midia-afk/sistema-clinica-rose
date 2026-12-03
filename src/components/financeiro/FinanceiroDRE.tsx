@@ -7,6 +7,7 @@ import { Progress } from '@/components/ui/progress';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useDentalSystem } from '@/context/DentalSystemContext';
 import { useOrcamentos } from '@/hooks/useOrcamentos';
+import { sanitizarTaxaCartaoTransacao } from '@/hooks/useMaquinasCartao';
 import {
   ResponsiveContainer,
   BarChart,
@@ -168,7 +169,8 @@ export const FinanceiroDRE: React.FC<FinanceiroDREProps> = ({ selectedMonth }) =
 
     const taxasCartaoEmbutidas = receitasPagas.reduce((acc, t) => {
       if (t.taxaCartaoValor && t.taxaCartaoValor > 0) {
-        return acc + Number(t.taxaCartaoValor);
+        const { taxaValor } = sanitizarTaxaCartaoTransacao(t);
+        return acc + taxaValor;
       }
       return acc;
     }, 0);
@@ -331,8 +333,11 @@ export const FinanceiroDRE: React.FC<FinanceiroDREProps> = ({ selectedMonth }) =
       const pac = pacId !== 'avulso' ? pacientesMap.get(pacId) : null;
       const pacNome = pac?.nome || r.pacienteNome || (pacId === 'avulso' ? 'Lançamento Avulso (Sem Paciente)' : 'Paciente');
       const val = Number(r.valor || 0);
-      const taxa = Number(r.taxaCartaoValor || 0);
-      const liq = r.valorLiquido ? Number(r.valorLiquido) : (val - taxa);
+      const temTaxa = Number(r.taxaCartaoValor || 0) > 0;
+      const { taxaValor: taxa, valorLiquido: liqSanitizado } = temTaxa
+        ? sanitizarTaxaCartaoTransacao(r)
+        : { taxaValor: 0, valorLiquido: val };
+      const liq = temTaxa ? liqSanitizado : (r.valorLiquido ? Number(r.valorLiquido) : val);
 
       if (!gruposPacientes.has(pacId)) {
         gruposPacientes.set(pacId, {
@@ -1014,8 +1019,11 @@ export const FinanceiroDRE: React.FC<FinanceiroDREProps> = ({ selectedMonth }) =
                         {isExpandido && item.transacoes.map((t: any, idx: number) => {
                           const dataStr = t.data ? new Date(t.data).toLocaleDateString('pt-BR') : '-';
                           const tVal = Number(t.valor || 0);
-                          const tTaxa = Number(t.taxaCartaoValor || 0);
-                          const tLiq = t.valorLiquido ? Number(t.valorLiquido) : (tVal - tTaxa);
+                          const temTaxa = Number(t.taxaCartaoValor || 0) > 0;
+                          const { taxaValor: tTaxa, valorLiquido: tLiqSanit } = temTaxa
+                            ? sanitizarTaxaCartaoTransacao(t)
+                            : { taxaValor: 0, valorLiquido: tVal };
+                          const tLiq = temTaxa ? tLiqSanit : (t.valorLiquido ? Number(t.valorLiquido) : tVal);
 
                           return (
                             <tr key={t.id || idx} className="bg-muted/20 text-[11px] text-muted-foreground">

@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import { Transacao } from '@/types/shared';
 import { formatMoney } from '@/utils/exportCsv';
-import { useMaquinasCartao } from '@/hooks/useMaquinasCartao';
+import { useMaquinasCartao, sanitizarTaxaCartaoTransacao } from '@/hooks/useMaquinasCartao';
 import { useOrcamentos } from '@/hooks/useOrcamentos';
 import { useDentalSystem } from '@/context/DentalSystemContext';
 import { toast } from 'sonner';
@@ -48,7 +48,7 @@ export const RaioXMaquininhas: React.FC<RaioXMaquininhasProps> = ({
   transacoesMes = [],
   onOpenConfig,
 }) => {
-  const { operadoras, config } = useMaquinasCartao();
+  const { operadoras, operadoraPadrao, config } = useMaquinasCartao();
   const { orcamentos } = useOrcamentos();
   const { updateTransacao } = useDentalSystem();
   const [expandido, setExpandido] = useState<boolean>(() => {
@@ -148,8 +148,11 @@ export const RaioXMaquininhas: React.FC<RaioXMaquininhasProps> = ({
     // Detalhamento de cada transação com identificação de adquirente
     const transacoesProcessadas = receitasCartao.map((t) => {
       const bruto = Number(t.valor || 0);
-      let taxaValor = Number(t.taxaCartaoValor || 0);
-      let taxaPerc = Number(t.taxaCartaoPercentual || 0);
+      const sanit = Number(t.taxaCartaoValor || 0) > 0
+        ? sanitizarTaxaCartaoTransacao(t, operadoras, operadoraPadrao)
+        : null;
+      let taxaValor = sanit ? sanit.taxaValor : 0;
+      let taxaPerc = sanit ? sanit.taxaPerc : Number(t.taxaCartaoPercentual || 0);
 
       // Se não havia taxa embutida na receita, busca despesa correspondente
       if (taxaValor <= 0) {
@@ -159,7 +162,10 @@ export const RaioXMaquininhas: React.FC<RaioXMaquininhasProps> = ({
             (d.descricao && d.descricao.includes(t.descricao))
         );
         if (taxaCorresp) {
-          taxaValor = Number(taxaCorresp.valor || 0);
+          const valDesp = Number(taxaCorresp.valor || 0);
+          if (bruto > 0 && valDesp < bruto * 0.45) {
+            taxaValor = valDesp;
+          }
         }
       }
 
@@ -167,7 +173,7 @@ export const RaioXMaquininhas: React.FC<RaioXMaquininhasProps> = ({
         taxaPerc = (taxaValor / bruto) * 100;
       }
 
-      const liquido = Number(t.valorLiquido || (bruto - taxaValor));
+      const liquido = sanit ? sanit.valorLiquido : Math.max(0, Number((bruto - taxaValor).toFixed(2)));
 
       // Identifica adquirente de forma infalível
       const descLower = (t.descricao || '').toLowerCase();

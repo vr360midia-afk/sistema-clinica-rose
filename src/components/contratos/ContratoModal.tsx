@@ -686,20 +686,29 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
         let liquidoItem: number | undefined = undefined;
 
         if (isCartao) {
+          const valorParcBruto = Number(p.valor || 0);
           const infoCartao = extrairDetalhesCartaoDeTexto(
             `${orcamentoAtual.formasPagamento || orcamentoAtual.formas_pagamento || ''} ${p.descricao || ''}`,
             configMaquinas.operadoras,
             configMaquinas.operadoraPadraoId
           );
+          const parcBarraMatch = (p.descricao || '').match(/\(\s*\d{1,2}\s*\/\s*(\d{1,2})\b/);
+          const qtdParcCartao = parcBarraMatch
+            ? Math.max(1, parseInt(parcBarraMatch[1], 10))
+            : Math.max(1, infoCartao.parcelas || 1);
           const op = infoCartao.operadora || configMaquinas.operadoras[0];
           operadoraTaxasNome = op?.nome || 'Cartão';
-          const calc = calcularTaxaCartao(op, infoCartao.parcelas, Number(p.valor || 0), infoCartao.isDebito);
-          taxaPercItem = calc.taxaPercentual;
-          taxaValorItem = calc.taxaValor;
-          liquidoItem = calc.valorLiquido;
+          const calc = calcularTaxaCartao(op, qtdParcCartao, valorParcBruto, infoCartao.isDebito);
+          const percValidado =
+            typeof infoCartao.taxaPercentual === 'number' && infoCartao.taxaPercentual > 0 && infoCartao.taxaPercentual < 45
+              ? infoCartao.taxaPercentual
+              : calc.taxaPercentual;
+          taxaPercItem = percValidado;
+          taxaValorItem = Number(((valorParcBruto * percValidado) / 100).toFixed(2));
+          liquidoItem = Math.max(0, Number((valorParcBruto - taxaValorItem).toFixed(2)));
           
-          if (isQuitada && calc.taxaValor > 0) {
-            totalTaxasCartaoQuitadas += calc.taxaValor;
+          if (isQuitada && taxaValorItem > 0) {
+            totalTaxasCartaoQuitadas += taxaValorItem;
           }
         }
 

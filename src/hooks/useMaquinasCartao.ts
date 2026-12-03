@@ -209,6 +209,27 @@ export const identificarOperadoraEmTexto = (
 };
 
 /**
+ * Converte string numérica aceitando tanto padrão brasileiro ("1.234,56", "13,6")
+ * quanto padrão decimal com ponto ("13.6", "54.40", "2.5"), sem jamais apagar o ponto decimal!
+ */
+export const parseNumeroFlexivelCartao = (raw?: string | number | null): number => {
+  if (typeof raw === 'number') return isNaN(raw) ? 0 : raw;
+  if (!raw) return 0;
+  const limpo = String(raw).trim().replace(/[^\d.,-]/g, '');
+  if (!limpo) return 0;
+  if (limpo.includes(',')) {
+    return parseFloat(limpo.replace(/\./g, '').replace(',', '.')) || 0;
+  }
+  const partes = limpo.split('.');
+  // Se houver vários pontos (ex: 1.000.000) ou exatamente 3 dígitos após um ponto (ex: 1.000), trata como separador de milhar
+  if (partes.length > 2 || (partes.length === 2 && partes[1].length === 3)) {
+    return parseFloat(limpo.replace(/\./g, '')) || 0;
+  }
+  // Caso contrário, o ponto é separador decimal (ex: "13.6", "2.5", "54.40")
+  return parseFloat(limpo) || 0;
+};
+
+/**
  * Extrai detalhes da transação de cartão (operadora, parcelas, débito/crédito) de uma string de forma segura.
  */
 export const extrairDetalhesCartaoDeTexto = (
@@ -217,12 +238,15 @@ export const extrairDetalhesCartaoDeTexto = (
   operadoraPadraoId?: string
 ) => {
   const isDebito = /d[eé]bito/i.test(texto);
-  const parcMatch = texto.match(/(\d+)\s*x/i);
-  const parcelas = parcMatch ? parseInt(parcMatch[1], 10) : 1;
+  const parcXMatch = texto.match(/(\d{1,2})\s*x\b/i);
+  const parcBarraMatch = texto.match(/\(\s*\d{1,2}\s*\/\s*(\d{1,2})\b/);
+  const parcelas = parcXMatch
+    ? Math.max(1, parseInt(parcXMatch[1], 10))
+    : (parcBarraMatch ? Math.max(1, parseInt(parcBarraMatch[1], 10)) : 1);
   const isCartao = /cart[aã]o|cr[eé]dito|d[eé]bito/i.test(texto);
   const operadora = identificarOperadoraEmTexto(texto, operadoras, operadoraPadraoId);
 
-  // Extrai taxa manual em R$ ou % caso esteja gravada no texto (ex: [taxa: R$ 50,00 / 2.5%] ou [taxa: 2.5%])
+  // Extrai taxa manual em R$ ou % caso esteja gravada no texto (ex: [taxa: R$ 544,00 / 13.6%] ou [taxa: 2.5%])
   let taxaValor: number | undefined = undefined;
   let taxaPercentual: number | undefined = undefined;
 
@@ -230,15 +254,13 @@ export const extrairDetalhesCartaoDeTexto = (
     texto.match(/\[taxa:\s*(?:r\$)?\s*([\d.,]+)(?:\s*\/\s*([\d.,]+)%)?\]/i) ||
     texto.match(/(?:taxa|tarifa):\s*(?:r\$)?\s*([\d.,]+)/i);
   if (taxaValMatch) {
-    const rawVal = taxaValMatch[1].replace(/\./g, '').replace(',', '.');
-    const numVal = parseFloat(rawVal);
+    const numVal = parseNumeroFlexivelCartao(taxaValMatch[1]);
     if (!isNaN(numVal) && numVal >= 0) {
       taxaValor = numVal;
     }
     if (taxaValMatch[2]) {
-      const rawPerc = taxaValMatch[2].replace(/\./g, '').replace(',', '.');
-      const numPerc = parseFloat(rawPerc);
-      if (!isNaN(numPerc) && numPerc >= 0) {
+      const numPerc = parseNumeroFlexivelCartao(taxaValMatch[2]);
+      if (!isNaN(numPerc) && numPerc >= 0 && numPerc < 50) {
         taxaPercentual = numPerc;
       }
     }
@@ -247,9 +269,8 @@ export const extrairDetalhesCartaoDeTexto = (
   if (taxaPercentual === undefined) {
     const taxaPercMatch = texto.match(/(?:taxa|tarifa):\s*([\d.,]+)%/i);
     if (taxaPercMatch) {
-      const rawPerc = taxaPercMatch[1].replace(/\./g, '').replace(',', '.');
-      const numPerc = parseFloat(rawPerc);
-      if (!isNaN(numPerc) && numPerc >= 0) {
+      const numPerc = parseNumeroFlexivelCartao(taxaPercMatch[1]);
+      if (!isNaN(numPerc) && numPerc >= 0 && numPerc < 50) {
         taxaPercentual = numPerc;
       }
     }
@@ -262,6 +283,112 @@ export const extrairDetalhesCartaoDeTexto = (
     operadora,
     taxaValor,
     taxaPercentual,
+  };
+};
+
+/**
+ * Sanitiza e recalcula com segurança a taxa de cartão de uma transação individual,
+ * corrigindo anomalias herdadas (ex: percentual 136% por perda de ponto decimal em 13.6%,
+ * ou taxa total de 10x aplicada integralmente em uma única parcela de 1/10).
+ */
+export const sanitizarTaxaCartaoTransacao = (
+  t: any,
+  operadoras: OperadoraCartao[] = [],
+  operadoraPadrao?: OperadoraCartao
+): {
+  valorBruto: number;
+  parcelas: number;
+  taxaPerc: number;
+  taxaValor: number;
+  valorLiquido: number;
+  anomaliaCorrigida: boolean;
+} => {
+  const valorBruto = Number(t?.valor || 0);
+  const desc = String(t?.descricao || '');
+  const parcBarraMatch = desc.match(/\(\s*\d{1,2}\s*\/\s*(\d{1,2})\b/);
+  const parcXMatch = desc.match(/(\d{1,2})\s*x\b/i);
+  const parcelasDetectadas = Math.max(
+    1,
+    parseInt(t?.parcelas, 10) ||
+      (parcBarraMatch ? parseInt(parcBarraMatch[1], 10) : 0) ||
+      (parcXMatch ? parseInt(parcXMatch[1], 10) : 0) ||
+      1
+  );
+
+  let taxaPerc = Number(t?.taxaCartaoPercentual || 0);
+  let taxaValor = Number(t?.taxaCartaoValor || 0);
+  let valorLiquido = Number(t?.valorLiquido || 0);
+  let anomaliaCorrigida = false;
+
+  const taxaPercAbsurda = taxaPerc >= 45;
+  const taxaValorAbsurda = valorBruto > 0 && taxaValor >= valorBruto * 0.45;
+
+  if (valorBruto > 0 && (taxaPercAbsurda || taxaValorAbsurda)) {
+    anomaliaCorrigida = true;
+    // 1. Tenta recuperar o percentual real se foi multiplicado por 10/100 por perda de ponto decimal (ex: 136 -> 13.6)
+    let percRecuperado = 0;
+    if (taxaPerc >= 45 && taxaPerc < 450) {
+      percRecuperado = Number((taxaPerc / 10).toFixed(2));
+    } else if (taxaPerc >= 450 && taxaPerc < 4500) {
+      percRecuperado = Number((taxaPerc / 100).toFixed(2));
+    } else if (taxaPerc > 0 && taxaPerc < 45) {
+      percRecuperado = taxaPerc;
+    }
+
+    // 2. Se há parcela (i/N) e taxaValor parece ser a taxa total de N parcelas (ex: 544 / 10 = 54.40)
+    if (parcBarraMatch && parcelasDetectadas > 1 && taxaValor > 0) {
+      const taxaDividida = Number((taxaValor / parcelasDetectadas).toFixed(2));
+      const percDividido = Number(((taxaDividida / valorBruto) * 100).toFixed(2));
+      if (percDividido > 0 && percDividido < 45) {
+        taxaValor = taxaDividida;
+        taxaPerc = percRecuperado > 0 && Math.abs(percRecuperado - percDividido) <= 0.5 ? percRecuperado : percDividido;
+        valorLiquido = Math.max(0, Number((valorBruto - taxaValor).toFixed(2)));
+        return { valorBruto, parcelas: parcelasDetectadas, taxaPerc, taxaValor, valorLiquido, anomaliaCorrigida };
+      }
+    }
+
+    // 3. Se recuperou um percentual válido (ex: 13.6%), aplica sobre o valor da parcela
+    if (percRecuperado > 0 && percRecuperado < 45) {
+      taxaPerc = percRecuperado;
+      taxaValor = Number(((valorBruto * taxaPerc) / 100).toFixed(2));
+      valorLiquido = Math.max(0, Number((valorBruto - taxaValor).toFixed(2)));
+      return { valorBruto, parcelas: parcelasDetectadas, taxaPerc, taxaValor, valorLiquido, anomaliaCorrigida };
+    }
+
+    // 4. Fallback: recalcula pela tabela real da operadora
+    const op = identificarOperadoraEmTexto(desc, operadoras, t?.operadoraCartao || operadoraPadrao?.id) || operadoraPadrao;
+    const isDeb = /d[eé]bito/i.test(desc);
+    const calc = calcularTaxaCartao(op, parcelasDetectadas, valorBruto, isDeb);
+    taxaPerc = calc.taxaPercentual;
+    taxaValor = calc.taxaValor;
+    valorLiquido = calc.valorLiquido;
+    return { valorBruto, parcelas: parcelasDetectadas, taxaPerc, taxaValor, valorLiquido, anomaliaCorrigida };
+  }
+
+  // Se não havia taxa salva, calcula dinamicamente pela operadora
+  if (taxaValor <= 0 && valorBruto > 0) {
+    const op = identificarOperadoraEmTexto(desc, operadoras, t?.operadoraCartao || operadoraPadrao?.id) || operadoraPadrao;
+    const isDeb = /d[eé]bito/i.test(desc);
+    const calc = calcularTaxaCartao(op, parcelasDetectadas, valorBruto, isDeb);
+    taxaPerc = calc.taxaPercentual;
+    taxaValor = calc.taxaValor;
+    valorLiquido = calc.valorLiquido;
+  } else {
+    if (taxaPerc <= 0 && valorBruto > 0 && taxaValor > 0) {
+      taxaPerc = Number(((taxaValor / valorBruto) * 100).toFixed(2));
+    }
+    if (valorLiquido <= 0 || Math.abs((valorBruto - taxaValor) - valorLiquido) > 0.05) {
+      valorLiquido = Math.max(0, Number((valorBruto - taxaValor).toFixed(2)));
+    }
+  }
+
+  return {
+    valorBruto,
+    parcelas: parcelasDetectadas,
+    taxaPerc,
+    taxaValor,
+    valorLiquido,
+    anomaliaCorrigida,
   };
 };
 

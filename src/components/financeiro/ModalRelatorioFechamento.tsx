@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { formatMoney, downloadCSV } from '@/utils/exportCsv';
 import { isDataNoMesAno, ehTransacaoPaga } from '@/utils/financeiroCalculos';
+import { sanitizarTaxaCartaoTransacao } from '@/hooks/useMaquinasCartao';
 import { Transacao } from '@/types/shared';
 
 interface ModalRelatorioFechamentoProps {
@@ -103,7 +104,12 @@ export const ModalRelatorioFechamento: React.FC<ModalRelatorioFechamentoProps> =
   }, [despesasPagas]);
 
   const taxasCartaoTransacoes = useMemo(() => {
-    return receitasPagas.reduce((acc, t) => acc + Number((t as any)?.taxaCartaoValor || 0), 0);
+    return receitasPagas.reduce((acc, t) => {
+      if (Number((t as any)?.taxaCartaoValor || 0) > 0) {
+        return acc + sanitizarTaxaCartaoTransacao(t).taxaValor;
+      }
+      return acc;
+    }, 0);
   }, [receitasPagas]);
 
   const totalTaxasCartao = Math.max(taxasCartaoDespesas, taxasCartaoTransacoes);
@@ -217,8 +223,11 @@ export const ModalRelatorioFechamento: React.FC<ModalRelatorioFechamentoProps> =
       const pacNome = pac?.nome || r.pacienteNome || 'Avulso';
       const dt = r.data ? new Date(r.data).toLocaleDateString('pt-BR') : '-';
       const val = Number(r.valor || 0);
-      const taxa = Number((r as any).taxaCartaoValor || 0);
-      const liq = (r as any).valorLiquido ? Number((r as any).valorLiquido) : val - taxa;
+      const temTaxa = Number((r as any).taxaCartaoValor || 0) > 0;
+      const { taxaValor: taxa, valorLiquido: liqSanit } = temTaxa
+        ? sanitizarTaxaCartaoTransacao(r)
+        : { taxaValor: 0, valorLiquido: val };
+      const liq = temTaxa ? liqSanit : ((r as any).valorLiquido ? Number((r as any).valorLiquido) : val);
 
       rows.push([
         'RECEITA',
@@ -483,8 +492,11 @@ export const ModalRelatorioFechamento: React.FC<ModalRelatorioFechamentoProps> =
                       const pacNome = pac?.nome || r.pacienteNome || 'Lançamento Avulso';
                       const dtStr = r.data ? new Date(r.data).toLocaleDateString('pt-BR') : '-';
                       const val = Number(r.valor || 0);
-                      const taxa = Number((r as any).taxaCartaoValor || 0);
-                      const liq = (r as any).valorLiquido ? Number((r as any).valorLiquido) : val - taxa;
+                      const temTaxa = Number((r as any).taxaCartaoValor || 0) > 0;
+                      const { taxaValor: taxa, valorLiquido: liqSanit } = temTaxa
+                        ? sanitizarTaxaCartaoTransacao(r)
+                        : { taxaValor: 0, valorLiquido: val };
+                      const liq = temTaxa ? liqSanit : ((r as any).valorLiquido ? Number((r as any).valorLiquido) : val);
 
                       return (
                         <tr key={r.id || idx} className="hover:bg-zinc-50/50 dark:hover:bg-zinc-900/30">

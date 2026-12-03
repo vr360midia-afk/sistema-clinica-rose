@@ -35,7 +35,7 @@ import { gerarRecibo, ReciboDados } from '@/utils/recibo';
 import { ReciboModal } from '@/components/financeiro/ReciboModal';
 import { useConfiguracoes } from '@/hooks/useConfiguracoes';
 import { useOrcamentos } from '@/hooks/useOrcamentos';
-import { useMaquinasCartao, calcularTaxaCartao } from '@/hooks/useMaquinasCartao';
+import { useMaquinasCartao, calcularTaxaCartao, sanitizarTaxaCartaoTransacao } from '@/hooks/useMaquinasCartao';
 import { calcularSaldosOrcamentos } from '@/utils/orcamentoSaldo';
 import { 
   calcularResumoFinanceiroMes, 
@@ -287,22 +287,11 @@ const Financeiro = () => {
 
     if (!isCartao || t?.tipo !== 'receita') return null;
 
-    const valorBruto = Number(t?.valor || 0);
-    const parcelas = Math.max(1, parseInt(t?.parcelas) || 1);
-
-    let taxaPerc = Number(t?.taxaCartaoPercentual || 0);
-    let taxaValor = Number(t?.taxaCartaoValor || 0);
-    let valorLiquido = Number(t?.valorLiquido || 0);
-
-    // Se a taxa não foi salva explicitamente no banco, calcula dinamicamente com base nas operadoras cadastradas
-    if (taxaValor <= 0 && valorBruto > 0) {
-      const calc = calcularTaxaCartao(operadoraPadrao, parcelas, valorBruto, false);
-      taxaPerc = calc.taxaPercentual;
-      taxaValor = calc.taxaValor;
-      valorLiquido = calc.valorLiquido;
-    } else if (valorLiquido <= 0) {
-      valorLiquido = Math.max(0, Number((valorBruto - taxaValor).toFixed(2)));
-    }
+    const { valorBruto, parcelas, taxaPerc, taxaValor, valorLiquido } = sanitizarTaxaCartaoTransacao(
+      t,
+      operadoras,
+      operadoraPadrao
+    );
 
     return {
       valorBruto,
