@@ -831,6 +831,10 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
 
   const handleSalvarFlexibilizacaoContrato = async () => {
     if (!condicaoFlexibilizarContrato || !orcamentoAtual) return;
+    const isPersonalizadoComposto =
+      (condicaoFlexibilizarContrato.tipo || 'personalizado') === 'personalizado' &&
+      Array.isArray(condicaoFlexibilizarContrato.formasCompostas) &&
+      condicaoFlexibilizarContrato.formasCompostas.length > 0;
     const descAuto = calcularDescricaoCondicao(condicaoFlexibilizarContrato, condicaoFlexibilizarContrato.valorTotal || orcamentoAtual.total);
     const finalCond: CondicaoPagamento = {
       id: condicaoFlexibilizarContrato.id || String(Date.now()),
@@ -839,19 +843,20 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
       descontoPercentual: condicaoFlexibilizarContrato.descontoPercentual,
       descontoValor: condicaoFlexibilizarContrato.descontoValor,
       valorTotal: condicaoFlexibilizarContrato.valorTotal || orcamentoAtual.total,
-      parcelas: condicaoFlexibilizarContrato.parcelas,
-      valorParcela: condicaoFlexibilizarContrato.valorParcela,
-      valorEntrada: condicaoFlexibilizarContrato.valorEntrada,
-      metodoEntrada: condicaoFlexibilizarContrato.metodoEntrada,
-      saldoParcelas: condicaoFlexibilizarContrato.saldoParcelas,
-      saldoMetodo: condicaoFlexibilizarContrato.saldoMetodo,
-      saldoValorParcela: condicaoFlexibilizarContrato.saldoValorParcela,
+      parcelas: isPersonalizadoComposto ? undefined : condicaoFlexibilizarContrato.parcelas,
+      valorParcela: isPersonalizadoComposto ? undefined : condicaoFlexibilizarContrato.valorParcela,
+      valorEntrada: isPersonalizadoComposto ? undefined : condicaoFlexibilizarContrato.valorEntrada,
+      metodoEntrada: isPersonalizadoComposto ? undefined : condicaoFlexibilizarContrato.metodoEntrada,
+      saldoParcelas: isPersonalizadoComposto ? undefined : condicaoFlexibilizarContrato.saldoParcelas,
+      saldoMetodo: isPersonalizadoComposto ? undefined : condicaoFlexibilizarContrato.saldoMetodo,
+      saldoValorParcela: isPersonalizadoComposto ? undefined : condicaoFlexibilizarContrato.saldoValorParcela,
       diaVencimento: condicaoFlexibilizarContrato.diaVencimento,
       tipoCartao: condicaoFlexibilizarContrato.tipoCartao,
       taxaJuros: condicaoFlexibilizarContrato.taxaJuros,
       taxaValor: condicaoFlexibilizarContrato.taxaValor,
       valorFinanciado: condicaoFlexibilizarContrato.valorFinanciado,
       observacoesFinanciamento: condicaoFlexibilizarContrato.observacoesFinanciamento,
+      formasCompostas: isPersonalizadoComposto ? condicaoFlexibilizarContrato.formasCompostas : undefined,
       descricao: condicaoFlexibilizarContrato.descricao?.trim() || descAuto,
       destaque: true,
       selecionada: true,
@@ -1801,11 +1806,20 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
       `• *Valor Total:* ${formatMoney(snapshotAtual?.financeiro.total ?? (snapshotAtual?.financeiro as any)?.valorTotal ?? 0)}\n` +
       `• *Forma de Pagamento:* ${limparFormaPagamentoParaContrato(snapshotAtual?.financeiro.formaPagamento)}\n`;
 
-    if (snapshotAtual?.financeiro.entrada && snapshotAtual.financeiro.entrada > 0) {
-      mensagem += `• *Entrada (PIX):* ${formatMoney(snapshotAtual.financeiro.entrada)}\n`;
+    const parcelasSnapWpp = snapshotAtual?.financeiro?.parcelas || [];
+    const parcelasSemEntWpp = parcelasSnapWpp.filter((p) => !/entrada|sinal/i.test(p?.descricao || ''));
+    const qtdEntWpp = parcelasSnapWpp.filter((p) => /entrada|sinal/i.test(p?.descricao || '')).length;
+    const isParcelamentoHomogeneoWpp =
+      parcelasSemEntWpp.length > 1 &&
+      qtdEntWpp <= 1 &&
+      parcelasSemEntWpp.every((p) => Math.abs(p.valor - parcelasSemEntWpp[0].valor) < 0.05);
+
+    if (snapshotAtual?.financeiro.entrada && snapshotAtual.financeiro.entrada > 0 && qtdEntWpp <= 1) {
+      const metodoEntWpp = parcelasSnapWpp.find((p) => /entrada|sinal/i.test(p?.descricao || ''))?.metodo || 'PIX';
+      mensagem += `• *Entrada (${metodoEntWpp}):* ${formatMoney(snapshotAtual.financeiro.entrada)}\n`;
     }
 
-    if (snapshotAtual?.financeiro.quantidadeParcelas && snapshotAtual.financeiro.quantidadeParcelas > 1) {
+    if (isParcelamentoHomogeneoWpp && snapshotAtual?.financeiro.quantidadeParcelas && snapshotAtual.financeiro.quantidadeParcelas > 1) {
       mensagem += `• *Parcelamento:* ${snapshotAtual.financeiro.quantidadeParcelas}x de ${formatMoney(snapshotAtual.financeiro.valorParcela)}\n`;
     }
 
@@ -1994,17 +2008,40 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
                  'Conforme acordado entre as partes'}
               </p>
 
-              {snapshotAtual?.financeiro && (
-                <div className="pt-1.5 border-t border-border/50 flex flex-wrap gap-x-3 gap-y-1 text-[10.5px] text-muted-foreground">
-                  <span><strong>Total:</strong> {formatMoney(snapshotAtual.financeiro.total)}</span>
-                  {snapshotAtual.financeiro.entrada > 0 && (
-                    <span><strong>Entrada:</strong> {formatMoney(snapshotAtual.financeiro.entrada)}</span>
-                  )}
-                  {snapshotAtual.financeiro.quantidadeParcelas > 0 && (
-                    <span><strong>Parcelas:</strong> {snapshotAtual.financeiro.quantidadeParcelas}x de {formatMoney(snapshotAtual.financeiro.valorParcela)}</span>
-                  )}
-                </div>
-              )}
+              {snapshotAtual?.financeiro && (() => {
+                const fin = snapshotAtual.financeiro;
+                const listaP = fin.parcelas || [];
+                // Agrupa parcelas contíguas ou equivalentes por (valor + metodo) para exibir resumo fiel em formas compostas
+                const grupos: { qtd: number; valor: number; metodo: string }[] = [];
+                for (const p of listaP) {
+                  const val = Number(p.valor || 0);
+                  const met = p.metodo || 'Parcela';
+                  const ultimo = grupos[grupos.length - 1];
+                  if (ultimo && Math.abs(ultimo.valor - val) < 0.05 && ultimo.metodo === met) {
+                    ultimo.qtd += 1;
+                  } else {
+                    grupos.push({ qtd: 1, valor: val, metodo: met });
+                  }
+                }
+                const temMultiplosGrupos = grupos.length > 1;
+
+                return (
+                  <div className="pt-1.5 border-t border-border/50 flex flex-wrap gap-x-3 gap-y-1 text-[10.5px] text-muted-foreground">
+                    <span><strong>Total:</strong> {formatMoney(fin.total)}</span>
+                    {fin.entrada > 0 && (
+                      <span><strong>Entrada:</strong> {formatMoney(fin.entrada)}</span>
+                    )}
+                    {temMultiplosGrupos ? (
+                      <span>
+                        <strong>Cronograma ({listaP.length}):</strong>{' '}
+                        {grupos.map((g) => `${g.qtd}x de ${formatMoney(g.valor)} (${g.metodo})`).join(' + ')}
+                      </span>
+                    ) : fin.quantidadeParcelas > 0 ? (
+                      <span><strong>Parcelas:</strong> {fin.quantidadeParcelas}x de {formatMoney(fin.valorParcela)}</span>
+                    ) : null}
+                  </div>
+                );
+              })()}
             </div>
           </div>
         </div>
