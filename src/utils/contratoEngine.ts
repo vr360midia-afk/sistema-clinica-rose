@@ -29,8 +29,10 @@ import {
   parseCondicoesPagamento,
   obterCondicaoAtiva,
   extrairCondicaoEscolhida,
+  extrairFormasCompostasDeTextoEstrito,
   calcularDescricaoCondicao,
   type CondicaoPagamento,
+  type ItemFormaComposta,
 } from './orcamentoCondicoes';
 
 export {
@@ -1155,9 +1157,32 @@ export function gerarParcelasCronogramaFinanceiro(params: ParamsGerarParcelasCro
   let valorParcela = total;
   let metodoParcelamento = 'PIX';
 
+  // Prioridade máxima: formas compostas explícitas (ex: "Entrada: R$ 4.000 em 10x Cartão + Forma 2: R$ 1.000 PIX")
+  // Nunca deixa resíduos antigos de entrada_saldo (ex: 50%/50%) sobrescreverem formas compostas reais
+  const formasSalvasValidas: ItemFormaComposta[] | null =
+    Array.isArray(condicao.formasCompostas) && condicao.formasCompostas.some((f) => Number(f?.valor) > 0)
+      ? condicao.formasCompostas.filter((f) => Number(f?.valor) > 0)
+      : null;
+  const formasExtraidasDoTexto = !formasSalvasValidas && condicao.descricao
+    ? extrairFormasCompostasDeTextoEstrito(condicao.descricao)
+    : null;
+  const usarFormasExtraidasDoTexto = Boolean(
+    formasExtraidasDoTexto &&
+    formasExtraidasDoTexto.length >= 2 &&
+    (
+      (condicao.tipo || 'personalizado') === 'personalizado' ||
+      formasExtraidasDoTexto.length > 2 ||
+      (formasExtraidasDoTexto[0]?.parcelas || 1) > 1 ||
+      /forma\s*\d+/i.test(condicao.descricao || '') ||
+      (typeof condicao.valorEntrada === 'number' && Math.abs(condicao.valorEntrada - formasExtraidasDoTexto[0].valor) > 1)
+    )
+  );
+  const formasCompostasEfetivas: ItemFormaComposta[] | null =
+    formasSalvasValidas || (usarFormasExtraidasDoTexto ? formasExtraidasDoTexto : null);
+
   // Identifica tipo da condição mesmo se gravada como personalizada com texto descritivo
-  let tipoEfetivo = condicao.tipo || 'personalizado';
-  if (tipoEfetivo === 'personalizado') {
+  let tipoEfetivo = formasCompostasEfetivas ? 'personalizado' : (condicao.tipo || 'personalizado');
+  if (tipoEfetivo === 'personalizado' && !formasCompostasEfetivas) {
     const descLower = (condicao.descricao || condicao.titulo || '').toLowerCase();
     if (descLower.includes('entrada') && (descLower.includes('saldo') || descLower.includes('+') || descLower.includes('restante'))) {
       tipoEfetivo = 'entrada_saldo';
@@ -1596,40 +1621,91 @@ export function gerarParcelasCronogramaFinanceiro(params: ParamsGerarParcelasCro
     }
 
     default: {
-      if (condicao.formasCompostas && condicao.formasCompostas.length > 0) {
+      const listaFormas = formasCompostasEfetivas || (condicao.formasCompostas && condicao.formasCompostas.length > 0 ? condicao.formasCompostas : null);
+      if (listaFormas && listaFormas.length > 0) {
         parcelas = [];
         entrada = 0;
-        for (const fc of condicao.formasCompostas) {
-          const rotulo = fc.rotulo || 'Parcela';
+        for (const fc of listaFormas) {
+          const rotulo = fc.rotulo?.trim() || 'Parcela';
           const val = Number(fc.valor || 0);
+          if (val <= 0) continue;
           const qtdP = Math.max(1, fc.parcelas || 1);
-          const isEnt = rotulo.toLowerCase().includes('entrada') || /entrada/i.test(fc.rotulo);
-          if (isEnt) entrada += val;
+          const isEnt = /entrada|sinal/i.test(rotulo);
+          if (isEnt) entrada = Number((entrada + val).toFixed(2));
 
           let m = 'PIX';
           if (fc.metodo === 'cartao') m = fc.tipoCartao === 'debito' ? 'Cartão de Débito' : 'Cartão de Crédito';
           else if (fc.metodo === 'dinheiro') m = 'Dinheiro';
           else if (fc.metodo === 'boleto') m = 'Boleto Bancário';
           else if (fc.metodo === 'pix_parcelado') m = 'PIX Parcelado';
-          else if (fc.metodo === 'transferencia') m = 'Transferência';
+          else if (fc.metodo === 'transferencia') m = 'Transferência Bancária';
 
           const isCart = isMetodoCartao(m);
+          const isPixForma = !isCart && isMetodoPix(m);
           const valBase = Math.floor((val / qtdP) * 100) / 100;
           const centavos = Math.round((val - (valBase * qtdP)) * 100);
+          const diaFc = fc.diaVencimento ? Math.min(31, Math.max(1, fc.diaVencimento)) : diaVencPadrao;
+
+          const statusFc = isCart
+            ? (Boolean(fc.pago || fc.quitado || fc.situacao === 'Quitada')
+                ? 'Quitada'
+                : (Boolean(fc.cartaoAutorizado || fc.autorizacaoConfirmada || fc.nsu || fc.codigoAutorizacao || fc.situacao === 'Autorizado')
+                    ? (fc.tipoCartao === 'debito' ? 'Quitada' : 'Autorizado')
+                    : (fc.situacao === 'A vencer' ? 'A vencer' : 'Pendente')))
+            : (Boolean(fc.pago || fc.quitado || fc.situacao === 'Quitada')
+                ? 'Quitada'
+                : (fc.situacao === 'A vencer' ? 'A vencer' : 'Pendente'));
 
           for (let j = 0; j < qtdP; j++) {
-            const venc = isCart ? 'Fatura do Cartão' : formatarData(somarMesesSeguro(dataBaseVenc, j + 1, diaVencPadrao));
+            let venc = '';
+            if (isCart) {
+              venc = 'Fatura do Cartão';
+            } else if (qtdP === 1) {
+              if (isEnt) {
+                venc = condicao.dataEntrada ? formatarData(condicao.dataEntrada) : formatarData(hoje);
+              } else if (fc.prazoDias && fc.prazoDias > 0) {
+                const dtPrazo = new Date(hoje.getTime());
+                dtPrazo.setDate(dtPrazo.getDate() + fc.prazoDias);
+                venc = formatarData(dtPrazo);
+              } else if (primDataVenc) {
+                venc = formatarData(primDataVenc);
+              } else if (fc.diaVencimento) {
+                venc = formatarData(somarMesesSeguro(hoje, 1, diaFc));
+              } else {
+                venc = formatarData(hoje);
+              }
+            } else {
+              const d = primDataVenc
+                ? (j === 0 ? primDataVenc : somarMesesSeguro(primDataVenc, j, diaFc))
+                : somarMesesSeguro(dataBaseVenc, j + 1, diaFc);
+              venc = formatarData(d);
+            }
+
             const valUnit = Number((valBase + (j < centavos ? 0.01 : 0)).toFixed(2));
-            parcelas.push({
-              numero: parcelas.length + 1,
+            const numParc = parcelas.length + 1;
+            const pItem: ContratoParcela = {
+              numero: numParc,
               descricao: qtdP > 1 ? `${rotulo} (${j + 1}/${qtdP} - ${m})` : `${rotulo} (${m})`,
               vencimento: venc,
               valor: valUnit,
               metodo: m,
-              status: isCart
-                ? (Boolean(fc.cartaoAutorizado || fc.autorizacaoConfirmada || fc.nsu || fc.codigoAutorizacao) ? 'Autorizado' : 'Pendente')
-                : (Boolean(fc.pago || fc.quitado || (fc.situacao === 'Quitada' && fc.comprovado)) ? 'Quitada' : 'Pendente'),
-            });
+              status: statusFc,
+            };
+
+            if (statusFc !== 'Quitada' && isPixForma && clinica?.chavePix && clinica.chavePix !== 'Chave da clínica sob consulta' && valUnit > 0) {
+              const pay = gerarPayloadPix({
+                chave: clinica.chavePix,
+                tipoChave: clinica.tipoChavePix,
+                nomeFavorecido: clinica.favorecidoPix || clinica.nome,
+                cidade: (clinica.cidade && !clinica.cidade.toUpperCase().includes('SAO PAULO')) ? clinica.cidade : 'MACEIO',
+                valor: valUnit,
+                descricao: `Parc ${numParc} CTR-${contratoId}`.slice(0, 25),
+              });
+              pItem.payloadPix = pay || undefined;
+              pItem.qrCodePixUrl = pay ? gerarQrCodePixUrl(pay, 280) : undefined;
+            }
+
+            parcelas.push(pItem);
           }
         }
         quantidadeParcelas = parcelas.length;
@@ -1864,9 +1940,12 @@ export function validarIntegridadeOrcamentoContrato(
       }
     }
 
-    const qtdEsperada = fin.entrada && fin.entrada > 0
-      ? fin.quantidadeParcelas + 1
-      : fin.quantidadeParcelas;
+    const qtdParcelasEntrada = parcelas.filter((p) =>
+      /(?<!data_?|metodo_?|situacao_?)\b(?:entrada|sinal)\b/i.test(p?.descricao || '')
+    ).length;
+    const qtdEsperada = qtdParcelasEntrada > 0
+      ? fin.quantidadeParcelas + qtdParcelasEntrada
+      : (fin.entrada && fin.entrada > 0 ? fin.quantidadeParcelas + 1 : fin.quantidadeParcelas);
 
     if (
       typeof fin.quantidadeParcelas === 'number' &&
@@ -2934,7 +3013,7 @@ export const gerarHtmlContrato = (snapshot: ContratoSnapshot): string => {
       else if (/cart[aã]o.*cr[eé]dito/i.test(formaTexto)) mEntrada = 'Cartão de Crédito';
       else if (/transfer[eê]ncia/i.test(formaTexto)) mEntrada = 'Transferência';
 
-      const isQuitada = /quitad|pago|paga/i.test(formaTexto) || true;
+      const isQuitada = /quitad|pago|paga/i.test(formaTexto);
       const dataEntrada = snapshot.emitidoEm ? formatarData(new Date(snapshot.emitidoEm)) : formatarData(new Date());
 
       const parcelaEntradaInjetada: ContratoParcela = {
@@ -2962,13 +3041,25 @@ export const gerarHtmlContrato = (snapshot: ContratoSnapshot): string => {
     return `CLÁUSULA ${numeroClausula}ª`;
   };
 
+  const qtdParcelasEntradaNaTabela = parcelasEfetivas.filter(
+    (p) => /(?<!data_?|metodo_?|situacao_?)\b(?:entrada|sinal)\b/i.test(p?.descricao || '')
+  ).length;
   const parcelasSemEntrada = parcelasEfetivas.filter(
     (p) => !(p?.descricao || '').toLowerCase().includes('entrada')
   );
+  const saldoAposEntrada = Math.max(0, Number((valorTotalReal - (financeiro.entrada || 0)).toFixed(2)));
   const todasIguais =
     parcelasSemEntrada.length > 0 &&
+    qtdParcelasEntradaNaTabela <= 1 &&
     parcelasSemEntrada.every(
       (p) => Math.abs(p.valor - parcelasSemEntrada[0].valor) < 0.05
+    ) &&
+    (
+      !(financeiro.entrada > 0) ||
+      (
+        parcelasSemEntrada.length === financeiro.quantidadeParcelas &&
+        Math.abs((parcelasSemEntrada.length * financeiro.valorParcela) - saldoAposEntrada) <= 0.10
+      )
     );
   const temAlgumPix =
     parcelasEfetivas.some((p) =>
@@ -3624,27 +3715,35 @@ export const gerarHtmlContrato = (snapshot: ContratoSnapshot): string => {
         }
       }
       const chavePixValida = Boolean(chavePixContrato && validarChavePix(chavePixContrato).valido);
-      const parcelaEntrada = financeiro.parcelas?.find((p) =>
+      const parcelasDeEntrada = (parcelasEfetivas || []).filter((p) =>
         /entrada|sinal/i.test(p.descricao || '')
-      ) || (financeiro.entrada > 0 && financeiro.parcelas?.length > 0 ? financeiro.parcelas[0] : undefined);
-      const isEntradaPaga = parcelaEntrada?.status
-        ? /quitad|pago|paga/i.test(parcelaEntrada.status)
-        : (/quitad|pago|paga/i.test(financeiro.formaPagamento || '') || /quitad|pago|paga/i.test(orcamento?.formasPagamento || ''));
+      );
+      const parcelaEntrada = parcelasDeEntrada[0] || (financeiro.entrada > 0 && parcelasEfetivas?.length > 0 ? parcelasEfetivas[0] : undefined);
+      const isEntradaPix = parcelasDeEntrada.length > 0 && parcelasDeEntrada.every((p) =>
+        !isMetodoCartao(p.metodo, p.descricao) && isMetodoPix(p.metodo, p.descricao)
+      );
+      const isEntradaPaga = parcelasDeEntrada.length > 0
+        ? parcelasDeEntrada.every((p) => Boolean(p.status && /quitad|pago|paga/i.test(p.status)))
+        : (parcelaEntrada?.status
+            ? /quitad|pago|paga/i.test(parcelaEntrada.status)
+            : (/quitad|pago|paga/i.test(financeiro.formaPagamento || '') || /quitad|pago|paga/i.test(orcamento?.formasPagamento || '')));
 
-      const parcelasPixNaoPagas = (financeiro.parcelas || []).filter((p) => {
+      const parcelasPixNaoPagas = (parcelasEfetivas || []).filter((p) => {
         const isCartao = isMetodoCartao(p.metodo, p.descricao) || (p.vencimento && /fatura/i.test(p.vencimento));
-        const isPix = !isCartao && (isMetodoPix(p.metodo, p.descricao) || temAlgumPix);
+        const isOutroMetodoNaoPix = /boleto|dinheiro|transfer|capim/i.test(p.metodo || '');
+        const isPix = !isCartao && !isOutroMetodoNaoPix && (isMetodoPix(p.metodo, p.descricao) || (!p.metodo && temAlgumPix));
+        const temStatusExplicitoNaoPago = Boolean(p.status && /pendente|vencer|autoriz|vencid/i.test(p.status));
         const isPaga = Boolean(
           (p.status && /paga|pago|quitad/i.test(p.status)) ||
           (p.descricao && /quitad|pago|paga/i.test(p.descricao)) ||
           (p.metodo && /quitad|pago|paga/i.test(p.metodo)) ||
-          (/quitad|pago|paga/i.test(financeiro.formaPagamento || '') && (financeiro.parcelas?.length === 1 || !p.descricao?.toLowerCase().includes('entrada'))) ||
-          (/quitad|pago|paga/i.test(orcamento?.formasPagamento || '') && (financeiro.parcelas?.length === 1 || !p.descricao?.toLowerCase().includes('entrada')))
+          (!temStatusExplicitoNaoPago && /quitad|pago|paga/i.test(financeiro.formaPagamento || '') && (parcelasEfetivas?.length === 1 || !p.descricao?.toLowerCase().includes('entrada'))) ||
+          (!temStatusExplicitoNaoPago && /quitad|pago|paga/i.test(orcamento?.formasPagamento || '') && (parcelasEfetivas?.length === 1 || !p.descricao?.toLowerCase().includes('entrada')))
         );
         return isPix && !isPaga;
       });
 
-      const todasPixPagas = (financeiro.parcelas || []).length > 0 && parcelasPixNaoPagas.length === 0;
+      const todasPixPagas = (parcelasEfetivas || []).length > 0 && parcelasPixNaoPagas.length === 0;
 
       if (todasPixPagas) {
         return `
@@ -3655,13 +3754,13 @@ export const gerarHtmlContrato = (snapshot: ContratoSnapshot): string => {
           <span>PAGAMENTO VIA PIX DEVIDAMENTE QUITADO</span>
         </div>
         <div style="margin-top: 3px; font-size: 10.5px; color: #047857; line-height: 1.4;">
-          ${financeiro.entrada > 0 ? `A Entrada de <strong>${formatMoney(financeiro.entrada)}</strong> e os pagamentos acordados via PIX constam como <strong>QUITADOS</strong>.` : 'Os pagamentos pactuados via PIX constam como <strong>QUITADOS</strong>.'} Não há cobrança pendente de PIX nesta etapa.
+          ${isEntradaPix && financeiro.entrada > 0 ? `A Entrada de <strong>${formatMoney(financeiro.entrada)}</strong> e os pagamentos acordados via PIX constam como <strong>QUITADOS</strong>.` : 'Os pagamentos pactuados via PIX constam como <strong>QUITADOS</strong>.'} Não há cobrança pendente de PIX nesta etapa.
         </div>
       </div>
           `;
       }
 
-      const valorPixContrato = (!isEntradaPaga && financeiro.entrada && financeiro.entrada > 0)
+      const valorPixContrato = (isEntradaPix && !isEntradaPaga && financeiro.entrada && financeiro.entrada > 0)
         ? financeiro.entrada
         : (parcelasPixNaoPagas.length === 1 ? parcelasPixNaoPagas[0].valor : undefined);
 
@@ -3767,13 +3866,15 @@ export const gerarHtmlContrato = (snapshot: ContratoSnapshot): string => {
           ${parcelasEfetivas.map((parc) => {
       const isCartao = isMetodoCartao(parc.metodo, parc.descricao) || (parc.vencimento && /fatura/i.test(parc.vencimento));
       const vencTexto = isCartao ? 'Fatura do Cartão' : (parc.vencimento || '-');
-      const isPix = !isCartao && (isMetodoPix(parc.metodo, parc.descricao) || temAlgumPix);
+      const isOutroMetodoNaoPix = /boleto|dinheiro|transfer|capim/i.test(parc.metodo || '');
+      const isPix = !isCartao && !isOutroMetodoNaoPix && (isMetodoPix(parc.metodo, parc.descricao) || (!parc.metodo && temAlgumPix));
+      const temStatusExplicitoNaoPago = Boolean(parc.status && /pendente|vencer|autoriz|vencid/i.test(parc.status));
       const isPaga = Boolean(
         (parc.status && /paga|pago|quitad/i.test(parc.status)) ||
         (parc.descricao && /quitad|pago|paga/i.test(parc.descricao)) ||
         (parc.metodo && /quitad|pago|paga/i.test(parc.metodo)) ||
-        (/quitad|pago|paga/i.test(financeiro.formaPagamento || '') && (financeiro.parcelas?.length === 1 || !parc.descricao?.toLowerCase().includes('entrada'))) ||
-        (/quitad|pago|paga/i.test(orcamento?.formasPagamento || '') && (financeiro.parcelas?.length === 1 || !parc.descricao?.toLowerCase().includes('entrada')))
+        (!temStatusExplicitoNaoPago && /quitad|pago|paga/i.test(financeiro.formaPagamento || '') && (parcelasEfetivas?.length === 1 || !parc.descricao?.toLowerCase().includes('entrada'))) ||
+        (!temStatusExplicitoNaoPago && /quitad|pago|paga/i.test(orcamento?.formasPagamento || '') && (parcelasEfetivas?.length === 1 || !parc.descricao?.toLowerCase().includes('entrada')))
       );
 
       let parcPayload = isPaga ? '' : (parc.payloadPix || '');

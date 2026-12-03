@@ -897,6 +897,10 @@ const PatientOrcamentos = ({ patient }: Props) => {
       toast.error('Informe um título para a condição.');
       return;
     }
+    const isPersonalizadoComposto =
+      (condicaoEmEdicao.tipo || 'personalizado') === 'personalizado' &&
+      Array.isArray(condicaoEmEdicao.formasCompostas) &&
+      condicaoEmEdicao.formasCompostas.length > 0;
     const descAuto = calcularDescricaoCondicao(condicaoEmEdicao, total);
     const condFinal: CondicaoPagamento = {
       id: condicaoEmEdicao.id || String(Date.now()),
@@ -905,23 +909,23 @@ const PatientOrcamentos = ({ patient }: Props) => {
       descontoPercentual: condicaoEmEdicao.descontoPercentual,
       descontoValor: condicaoEmEdicao.descontoValor,
       valorTotal: typeof condicaoEmEdicao.valorTotal === 'number' && condicaoEmEdicao.valorTotal > 0 ? condicaoEmEdicao.valorTotal : total,
-      parcelas: condicaoEmEdicao.parcelas,
-      valorParcela: condicaoEmEdicao.valorParcela,
+      parcelas: isPersonalizadoComposto ? undefined : condicaoEmEdicao.parcelas,
+      valorParcela: isPersonalizadoComposto ? undefined : condicaoEmEdicao.valorParcela,
       operadoraCartaoId: condicaoEmEdicao.operadoraCartaoId,
       tipoCartao: condicaoEmEdicao.tipoCartao,
-      valorEntrada: condicaoEmEdicao.valorEntrada,
-      metodoEntrada: condicaoEmEdicao.metodoEntrada,
-      saldoTipoPrazo: condicaoEmEdicao.saldoTipoPrazo,
-      saldoPrazoDias: condicaoEmEdicao.saldoPrazoDias,
-      saldoParcelas: condicaoEmEdicao.saldoParcelas,
-      saldoMetodo: condicaoEmEdicao.saldoMetodo,
-      saldoValorParcela: condicaoEmEdicao.saldoValorParcela,
+      valorEntrada: isPersonalizadoComposto ? undefined : condicaoEmEdicao.valorEntrada,
+      metodoEntrada: isPersonalizadoComposto ? undefined : condicaoEmEdicao.metodoEntrada,
+      saldoTipoPrazo: isPersonalizadoComposto ? undefined : condicaoEmEdicao.saldoTipoPrazo,
+      saldoPrazoDias: isPersonalizadoComposto ? undefined : condicaoEmEdicao.saldoPrazoDias,
+      saldoParcelas: isPersonalizadoComposto ? undefined : condicaoEmEdicao.saldoParcelas,
+      saldoMetodo: isPersonalizadoComposto ? undefined : condicaoEmEdicao.saldoMetodo,
+      saldoValorParcela: isPersonalizadoComposto ? undefined : condicaoEmEdicao.saldoValorParcela,
       diaVencimento: condicaoEmEdicao.diaVencimento,
       dataEntrada: condicaoEmEdicao.dataEntrada,
-      situacaoEntrada: condicaoEmEdicao.situacaoEntrada,
+      situacaoEntrada: isPersonalizadoComposto ? undefined : condicaoEmEdicao.situacaoEntrada,
       dataPrimeiroVencimento: condicaoEmEdicao.dataPrimeiroVencimento,
-      situacaoSaldo: condicaoEmEdicao.situacaoSaldo,
-      formasCompostas: condicaoEmEdicao.formasCompostas,
+      situacaoSaldo: isPersonalizadoComposto ? undefined : condicaoEmEdicao.situacaoSaldo,
+      formasCompostas: isPersonalizadoComposto ? condicaoEmEdicao.formasCompostas : undefined,
       descricao: condicaoEmEdicao.descricao?.trim() || descAuto,
       destaque: !!condicaoEmEdicao.destaque,
       selecionada: condicaoEmEdicao.selecionada ?? false,
@@ -7282,6 +7286,17 @@ const PatientOrcamentos = ({ patient }: Props) => {
                       updated.valorFinanciado = s;
                       updated.valorParcela = Number((s / (updated.parcelas || 12)).toFixed(2));
                     } else if (t === 'personalizado') {
+                      updated.valorEntrada = undefined;
+                      updated.metodoEntrada = undefined;
+                      updated.saldoTipoPrazo = undefined;
+                      updated.saldoPrazoDias = undefined;
+                      updated.saldoParcelas = undefined;
+                      updated.saldoMetodo = undefined;
+                      updated.saldoValorParcela = undefined;
+                      updated.situacaoEntrada = undefined;
+                      updated.situacaoSaldo = undefined;
+                      updated.parcelas = undefined;
+                      updated.valorParcela = undefined;
                       if (!updated.formasCompostas || updated.formasCompostas.length === 0) {
                         updated.formasCompostas = parseTextoParaFormasCompostas(updated.descricao || '', total);
                       }

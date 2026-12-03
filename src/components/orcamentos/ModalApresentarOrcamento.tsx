@@ -400,6 +400,10 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
       toast.error('Informe um título para a condição (ex: Opção 1: À Vista no PIX).');
       return;
     }
+    const isPersonalizadoComposto =
+      (condicaoEmEdicao.tipo || 'personalizado') === 'personalizado' &&
+      Array.isArray(condicaoEmEdicao.formasCompostas) &&
+      condicaoEmEdicao.formasCompostas.length > 0;
     const descAuto = calcularDescricaoCondicao(condicaoEmEdicao, total);
     const condFinal: CondicaoPagamento = {
       id: condicaoEmEdicao.id || String(Date.now()),
@@ -408,19 +412,19 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
       descontoPercentual: condicaoEmEdicao.descontoPercentual,
       descontoValor: condicaoEmEdicao.descontoValor,
       valorTotal: typeof condicaoEmEdicao.valorTotal === 'number' && condicaoEmEdicao.valorTotal > 0 ? condicaoEmEdicao.valorTotal : total,
-      parcelas: condicaoEmEdicao.parcelas,
-      valorParcela: condicaoEmEdicao.valorParcela,
+      parcelas: isPersonalizadoComposto ? undefined : condicaoEmEdicao.parcelas,
+      valorParcela: isPersonalizadoComposto ? undefined : condicaoEmEdicao.valorParcela,
       operadoraCartaoId: condicaoEmEdicao.operadoraCartaoId,
       tipoCartao: condicaoEmEdicao.tipoCartao,
-      valorEntrada: condicaoEmEdicao.valorEntrada,
-      metodoEntrada: condicaoEmEdicao.metodoEntrada,
-      saldoTipoPrazo: condicaoEmEdicao.saldoTipoPrazo,
-      saldoPrazoDias: condicaoEmEdicao.saldoPrazoDias,
-      saldoParcelas: condicaoEmEdicao.saldoParcelas,
-      saldoMetodo: condicaoEmEdicao.saldoMetodo,
-      saldoValorParcela: condicaoEmEdicao.saldoValorParcela,
+      valorEntrada: isPersonalizadoComposto ? undefined : condicaoEmEdicao.valorEntrada,
+      metodoEntrada: isPersonalizadoComposto ? undefined : condicaoEmEdicao.metodoEntrada,
+      saldoTipoPrazo: isPersonalizadoComposto ? undefined : condicaoEmEdicao.saldoTipoPrazo,
+      saldoPrazoDias: isPersonalizadoComposto ? undefined : condicaoEmEdicao.saldoPrazoDias,
+      saldoParcelas: isPersonalizadoComposto ? undefined : condicaoEmEdicao.saldoParcelas,
+      saldoMetodo: isPersonalizadoComposto ? undefined : condicaoEmEdicao.saldoMetodo,
+      saldoValorParcela: isPersonalizadoComposto ? undefined : condicaoEmEdicao.saldoValorParcela,
       diaVencimento: condicaoEmEdicao.diaVencimento,
-      formasCompostas: condicaoEmEdicao.formasCompostas,
+      formasCompostas: isPersonalizadoComposto ? condicaoEmEdicao.formasCompostas : undefined,
       descricao: condicaoEmEdicao.descricao?.trim() || descAuto,
       destaque: !!condicaoEmEdicao.destaque,
       selecionada: condicaoEmEdicao.selecionada ?? false,
@@ -1846,6 +1850,17 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
                           copy.valorFinanciado = s;
                           copy.valorParcela = Number((s / (copy.parcelas || 12)).toFixed(2));
                         } else if (novoTipo === 'personalizado') {
+                          copy.valorEntrada = undefined;
+                          copy.metodoEntrada = undefined;
+                          copy.saldoTipoPrazo = undefined;
+                          copy.saldoPrazoDias = undefined;
+                          copy.saldoParcelas = undefined;
+                          copy.saldoMetodo = undefined;
+                          copy.saldoValorParcela = undefined;
+                          copy.situacaoEntrada = undefined;
+                          copy.situacaoSaldo = undefined;
+                          copy.parcelas = undefined;
+                          copy.valorParcela = undefined;
                           if (!copy.formasCompostas || copy.formasCompostas.length === 0) {
                             copy.formasCompostas = parseTextoParaFormasCompostas(copy.descricao || '', total);
                           }

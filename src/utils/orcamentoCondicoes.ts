@@ -406,88 +406,127 @@ export function montarTextoFormasCompostas(
 }
 
 /**
+ * Extrai estritamente formas compostas de um texto separado por "+" quando cada parte possui valor explícito.
+ * Diferente de parseTextoParaFormasCompostas, NUNCA inventa fallback 50%/50%; retorna null se não for composição válida.
+ */
+export function extrairFormasCompostasDeTextoEstrito(
+  texto?: string | null
+): ItemFormaComposta[] | null {
+  if (!texto || !texto.trim()) return null;
+  const pedacos = texto.split(/\s+\+\s+|\n+/).map((p) => p.trim()).filter(Boolean);
+  if (pedacos.length < 2) return null;
+
+  const resultado: ItemFormaComposta[] = [];
+
+  for (let idx = 0; idx < pedacos.length; idx++) {
+    const p = pedacos[idx];
+    const rotuloMatch = p.match(/^([^:]+):/);
+    const rotulo = rotuloMatch ? rotuloMatch[1].trim() : (idx === 0 ? 'Entrada' : `Forma ${idx + 1}`);
+    const conteudo = rotuloMatch ? p.slice(rotuloMatch[0].length).trim() : p;
+
+    // Parcelas (ex: "10x de R$ 400,00" ou "10x")
+    const parcMatch = conteudo.match(/(\d{1,2})\s*x(?:\s+(?:de\s+)?(?:R\$\s*)?([\d.,]+))?/i);
+    const parcelas = parcMatch ? Math.max(1, Number(parcMatch[1])) : 1;
+    const valParcExpl = parcMatch && parcMatch[2] ? parseMoedaTexto(parcMatch[2]) : 0;
+
+    // Valor R$ principal (antes de "em Nx" se existir, senão primeiro R$)
+    const antesDeParcelas = parcMatch && parcMatch.index !== undefined
+      ? conteudo.slice(0, parcMatch.index)
+      : conteudo;
+    const valAntesMatch = antesDeParcelas.match(/R\$\s*([\d.,]+)/i);
+    const valGeralMatch = conteudo.match(/R\$\s*([\d.,]+)/i);
+    let valor = valAntesMatch
+      ? parseMoedaTexto(valAntesMatch[1])
+      : (valGeralMatch ? parseMoedaTexto(valGeralMatch[1]) : 0);
+
+    // Se só havia "Nx de R$ Y" sem o total explícito antes (ex: "Restante: 10x de R$ 400,00")
+    if (parcelas > 1 && valParcExpl > 0 && (!valAntesMatch || valor < valParcExpl)) {
+      valor = Number((parcelas * valParcExpl).toFixed(2));
+    }
+
+    if (valor <= 0) {
+      return null;
+    }
+
+    // Método
+    const pLower = conteudo.toLowerCase();
+    let metodo: ItemFormaComposta['metodo'] = 'cartao';
+    let tipoCartao: 'credito' | 'debito' = 'credito';
+
+    if (pLower.includes('pix parcelado') || /pix\s+em\s+\d+\s*x/i.test(pLower)) {
+      metodo = 'pix_parcelado';
+    } else if (pLower.includes('pix')) {
+      metodo = 'pix';
+    } else if (pLower.includes('dinheiro')) {
+      metodo = 'dinheiro';
+    } else if (pLower.includes('boleto')) {
+      metodo = 'boleto';
+    } else if (pLower.includes('transfer')) {
+      metodo = 'transferencia';
+    } else if (
+      pLower.includes('cart') ||
+      pLower.includes('crédito') ||
+      pLower.includes('credito') ||
+      pLower.includes('debito') ||
+      pLower.includes('débito')
+    ) {
+      metodo = 'cartao';
+      tipoCartao = (pLower.includes('débito') || pLower.includes('debito')) ? 'debito' : 'credito';
+    } else {
+      // Sem método explícito reconhecível
+      metodo = parcelas > 1 ? 'cartao' : 'pix';
+    }
+
+    // Dia de vencimento se especificado (ex: "Vencimento todo dia 10")
+    const diaMatch = conteudo.match(/(?:todo\s*dia|dia)\s*(\d{1,2})/i);
+    const diaVencimento = diaMatch ? Math.min(31, Math.max(1, parseInt(diaMatch[1], 10))) : undefined;
+
+    // Prazo em dias (ex: "para 30 dias")
+    const prazoMatch = conteudo.match(/para\s*(\d{1,3})\s*dias?/i);
+    const prazoDias = prazoMatch ? parseInt(prazoMatch[1], 10) : undefined;
+
+    // Situação explícita entre colchetes
+    let situacao: ItemFormaComposta['situacao'] = metodo === 'cartao' ? 'Autorizado' : 'A vencer';
+    if (/\[(a\s*vencer|pendente)\]/i.test(p)) {
+      situacao = 'A vencer';
+    } else if (/\[(quitad[oa]|pag[oa])\]/i.test(p)) {
+      situacao = 'Quitada';
+    } else if (/\[autorizad[oa]\]/i.test(p)) {
+      situacao = 'Autorizado';
+    }
+
+    resultado.push({
+      id: String(idx + 1),
+      rotulo,
+      metodo,
+      valor,
+      parcelas,
+      tipoCartao,
+      diaVencimento,
+      prazoDias,
+      situacao,
+      cartaoAutorizado: metodo === 'cartao' && situacao === 'Autorizado' ? true : undefined,
+      pago: situacao === 'Quitada' ? true : undefined,
+      quitado: situacao === 'Quitada' ? true : undefined,
+    });
+  }
+
+  return resultado.length >= 2 ? resultado : null;
+}
+
+/**
  * Converte um texto composto existente em uma lista estruturada de formas de pagamento
  */
 export function parseTextoParaFormasCompostas(
   texto: string,
   totalBase: number = 0
 ): ItemFormaComposta[] {
-  if (!texto || !texto.trim()) {
-    const meia = totalBase > 0 ? Number((totalBase * 0.5).toFixed(2)) : 0;
-    const rest = Math.max(0, totalBase - meia);
-    return [
-      { id: '1', rotulo: 'Entrada', metodo: 'pix', valor: meia, parcelas: 1, situacao: 'A vencer' },
-      { id: '2', rotulo: 'Restante', metodo: 'cartao', valor: rest, parcelas: 3, tipoCartao: 'credito', situacao: 'Autorizado' },
-    ];
+  const extraidas = extrairFormasCompostasDeTextoEstrito(texto);
+  if (extraidas && extraidas.length >= 2) {
+    return extraidas;
   }
 
-  // Tenta quebrar por " + " ou quebras de linha
-  const pedacos = texto.split(/\s+\+\s+|\n+/).map((p) => p.trim()).filter(Boolean);
-
-  if (pedacos.length >= 2) {
-    const resultado: ItemFormaComposta[] = [];
-    pedacos.forEach((p, idx) => {
-      // Ex: "Entrada: R$ 3.059,00 via Cartão de Crédito à vista [Autorizado]"
-      // Ex: "Restante: R$ 12.238,00 em 3x de R$ 4.079,33 no Cartão de Crédito [Autorizado]"
-      const rotuloMatch = p.match(/^([^:]+):/);
-      const rotulo = rotuloMatch ? rotuloMatch[1].trim() : (idx === 0 ? 'Entrada' : `Forma ${idx + 1}`);
-
-      // Valor R$
-      const valMatch = p.match(/R\$\s*([\d.,]+)/);
-      let valor = 0;
-      if (valMatch) {
-        valor = Number(valMatch[1].replace(/\./g, '').replace(',', '.')) || 0;
-      }
-
-      // Parcelas
-      const parcMatch = p.match(/(\d+)x/i);
-      const parcelas = parcMatch ? Number(parcMatch[1]) : 1;
-
-      // Método
-      const pLower = p.toLowerCase();
-      let metodo: ItemFormaComposta['metodo'] = 'cartao';
-      let tipoCartao: 'credito' | 'debito' = 'credito';
-
-      if (pLower.includes('pix parcelado')) {
-        metodo = 'pix_parcelado';
-      } else if (pLower.includes('pix')) {
-        metodo = 'pix';
-      } else if (pLower.includes('dinheiro')) {
-        metodo = 'dinheiro';
-      } else if (pLower.includes('boleto')) {
-        metodo = 'boleto';
-      } else if (pLower.includes('transfer')) {
-        metodo = 'transferencia';
-      } else if (pLower.includes('cart') || pLower.includes('crédito') || pLower.includes('credito') || pLower.includes('debito') || pLower.includes('débito')) {
-        metodo = 'cartao';
-        tipoCartao = pLower.includes('deb') ? 'debito' : 'credito';
-      }
-
-      // Situação
-      let situacao: ItemFormaComposta['situacao'] = 'Autorizado';
-      if (pLower.includes('[a vencer]')) {
-        situacao = 'A vencer';
-      } else if (pLower.includes('[quitada]') || pLower.includes('[pago]')) {
-        situacao = 'Quitada';
-      }
-
-      resultado.push({
-        id: String(idx + 1),
-        rotulo,
-        metodo,
-        valor,
-        parcelas,
-        tipoCartao,
-        situacao,
-      });
-    });
-
-    if (resultado.length > 0) {
-      return resultado;
-    }
-  }
-
-  // Fallback caso seja 1 texto simples
+  // Fallback caso seja 1 texto simples (apenas para inicialização do editor visual)
   const meia = totalBase > 0 ? Number((totalBase * 0.5).toFixed(2)) : 0;
   const rest = Math.max(0, totalBase - meia);
   return [
@@ -736,6 +775,37 @@ export function extrairDetalhesCondicaoDeTexto(
   const str = (texto || '').trim();
   const lower = str.toLowerCase();
 
+  // 0. Detecção prioritária de composição de múltiplas formas (ex: "Entrada: R$ 4.000,00 em 10x ... + Forma 2: R$ 1.000,00 via PIX [A vencer]")
+  const formasCompostasEstritas = extrairFormasCompostasDeTextoEstrito(str);
+  if (formasCompostasEstritas && formasCompostasEstritas.length >= 2) {
+    const somaCompostas = Number(
+      formasCompostasEstritas.reduce((acc, f) => acc + (Number(f.valor) || 0), 0).toFixed(2)
+    );
+    const temEntradaParcelada = (formasCompostasEstritas[0]?.parcelas || 1) > 1;
+    const temRotuloFormaN = formasCompostasEstritas.some((f) => /^forma\s*\d+/i.test(f.rotulo));
+    const temMaisDeDuasFormas = formasCompostasEstritas.length > 2;
+    const formatoCompositorExplicito = /^[^:]+:\s*R\$/i.test(str.split(/\s+\+\s+/)[0] || '');
+
+    if (temEntradaParcelada || temRotuloFormaN || temMaisDeDuasFormas || formatoCompositorExplicito) {
+      const valorTotalComposto =
+        totalBase > 0 && Math.abs(somaCompostas - totalBase) <= 1.0
+          ? totalBase
+          : (somaCompostas > 0 ? somaCompostas : totalBase);
+
+      return {
+        id: '1',
+        titulo: fallbackTitulo && fallbackTitulo !== 'Condição de Pagamento'
+          ? fallbackTitulo
+          : 'Condição Personalizada (Múltiplas Formas)',
+        tipo: 'personalizado',
+        valorTotal: valorTotalComposto,
+        formasCompostas: formasCompostasEstritas,
+        descricao: str,
+        selecionada: true,
+      };
+    }
+  }
+
   // 1. Detectar tipo
   let tipo: CondicaoPagamento['tipo'] = 'personalizado';
   let tipoCartao: 'credito' | 'debito' = 'credito';
@@ -789,6 +859,7 @@ export function extrairDetalhesCondicaoDeTexto(
 
     // Método e metadados do Saldo
     if (/pix\s*parcelado/i.test(parteSaldo)) saldoMetodo = 'pix_parcelado';
+    else if (/pix/i.test(parteSaldo)) saldoMetodo = 'pix_parcelado';
     else if (/boleto/i.test(parteSaldo)) saldoMetodo = 'boleto';
     else if (/conclus[aã]o/i.test(parteSaldo)) saldoMetodo = 'conclusao';
     else if (/dinheiro/i.test(parteSaldo)) saldoMetodo = 'dinheiro';
@@ -961,8 +1032,9 @@ export function serializarCondicoesPagamento(
     return '';
   }
 
-  // Se tiver apenas 1 condição do tipo personalizado e texto simples, salva o próprio texto simples para máxima compatibilidade
-  if (condicoes.length === 1 && condicoes[0].tipo === 'personalizado' && !condicoes[0].destaque) {
+  // Se tiver apenas 1 condição do tipo personalizado e texto simples (sem formasCompostas), salva o próprio texto simples para máxima compatibilidade
+  const temFormasCompostas = Array.isArray(condicoes[0].formasCompostas) && condicoes[0].formasCompostas.length > 0;
+  if (condicoes.length === 1 && condicoes[0].tipo === 'personalizado' && !condicoes[0].destaque && !temFormasCompostas) {
     return condicoes[0].descricao;
   }
 
@@ -1361,9 +1433,33 @@ export function extrairCondicaoEscolhida(orcamento: any): CondicaoPagamento | nu
         let vParc = c.valorParcela;
         let cTipo = c.tipo || 'personalizado';
 
-        if ((!pQtd || pQtd <= 1) && (c.descricao || c.titulo)) {
+        const formasCompostasValidas: ItemFormaComposta[] | undefined =
+          Array.isArray(c.formasCompostas) && c.formasCompostas.some((f: any) => Number(f?.valor) > 0)
+            ? c.formasCompostas
+            : undefined;
+        const formasDoTexto = !formasCompostasValidas && c.descricao
+          ? extrairFormasCompostasDeTextoEstrito(c.descricao)
+          : null;
+        const usaFormasCompostas = Boolean(
+          formasCompostasValidas ||
+          (formasDoTexto && formasDoTexto.length >= 2 && (
+            cTipo === 'personalizado' ||
+            formasDoTexto.length > 2 ||
+            (formasDoTexto[0]?.parcelas && formasDoTexto[0].parcelas > 1) ||
+            /forma\s*\d+/i.test(c.descricao || '') ||
+            (typeof c.valorEntrada === 'number' && Math.abs(c.valorEntrada - formasDoTexto[0].valor) > 1)
+          ))
+        );
+
+        const formasCompostasFinal = formasCompostasValidas || (usaFormasCompostas ? (formasDoTexto || undefined) : undefined);
+
+        if (usaFormasCompostas) {
+          cTipo = 'personalizado';
+        } else if ((!pQtd || pQtd <= 1) && (c.descricao || c.titulo)) {
           const det = extrairDetalhesCondicaoDeTexto(c.descricao || c.titulo, valTot);
-          if (det.parcelas && det.parcelas > 1) {
+          if (det.formasCompostas && det.formasCompostas.length >= 2) {
+            cTipo = 'personalizado';
+          } else if (det.parcelas && det.parcelas > 1) {
             pQtd = det.parcelas;
             vParc = vParc || det.valorParcela;
             if (cTipo === 'personalizado') cTipo = det.tipo;
@@ -1378,23 +1474,23 @@ export function extrairCondicaoEscolhida(orcamento: any): CondicaoPagamento | nu
           descontoPercentual: c.descontoPercentual,
           descontoValor: c.descontoValor ?? (descontoOrc > 0 ? descontoOrc : undefined),
           valorTotal: valTot,
-          parcelas: pQtd,
-          valorParcela: vParc,
+          parcelas: usaFormasCompostas ? undefined : pQtd,
+          valorParcela: usaFormasCompostas ? undefined : vParc,
           operadoraCartaoId: c.operadoraCartaoId,
           tipoCartao: c.tipoCartao,
-          valorEntrada: c.valorEntrada,
-          metodoEntrada: c.metodoEntrada,
-          saldoTipoPrazo: c.saldoTipoPrazo,
-          saldoPrazoDias: c.saldoPrazoDias,
-          saldoParcelas: c.saldoParcelas,
-          saldoMetodo: c.saldoMetodo,
-          saldoValorParcela: c.saldoValorParcela,
+          valorEntrada: usaFormasCompostas ? undefined : c.valorEntrada,
+          metodoEntrada: usaFormasCompostas ? undefined : c.metodoEntrada,
+          saldoTipoPrazo: usaFormasCompostas ? undefined : c.saldoTipoPrazo,
+          saldoPrazoDias: usaFormasCompostas ? undefined : c.saldoPrazoDias,
+          saldoParcelas: usaFormasCompostas ? undefined : c.saldoParcelas,
+          saldoMetodo: usaFormasCompostas ? undefined : c.saldoMetodo,
+          saldoValorParcela: usaFormasCompostas ? undefined : c.saldoValorParcela,
           dataEntrada: c.dataEntrada,
-          situacaoEntrada: c.situacaoEntrada,
+          situacaoEntrada: usaFormasCompostas ? undefined : c.situacaoEntrada,
           dataPrimeiroVencimento: c.dataPrimeiroVencimento,
-          situacaoSaldo: c.situacaoSaldo,
+          situacaoSaldo: usaFormasCompostas ? undefined : c.situacaoSaldo,
           diaVencimento: c.diaVencimento,
-          formasCompostas: Array.isArray(c.formasCompostas) ? c.formasCompostas : undefined,
+          formasCompostas: formasCompostasFinal,
           descricao: c.descricao || calcularDescricaoCondicao(c, valTot),
           selecionada: true,
           destaque: c.destaque,
@@ -1405,8 +1501,8 @@ export function extrairCondicaoEscolhida(orcamento: any): CondicaoPagamento | nu
           autorizacaoConfirmada: Boolean(c.autorizacaoConfirmada || c.cartaoAutorizado),
           nsu: c.nsu,
           codigoAutorizacao: c.codigoAutorizacao,
-          entradaConfirmada: Boolean(c.entradaConfirmada || c.situacaoEntrada === 'Quitada'),
-          saldoConfirmado: Boolean(c.saldoConfirmado || c.situacaoSaldo === 'Quitado'),
+          entradaConfirmada: usaFormasCompostas ? false : Boolean(c.entradaConfirmada || c.situacaoEntrada === 'Quitada'),
+          saldoConfirmado: usaFormasCompostas ? false : Boolean(c.saldoConfirmado || c.situacaoSaldo === 'Quitado'),
         };
       }
     }
@@ -1416,6 +1512,9 @@ export function extrairCondicaoEscolhida(orcamento: any): CondicaoPagamento | nu
   if (Array.isArray(orcamento.condicoes) && orcamento.condicoes.length > 0) {
     const sel = orcamento.condicoes.find((item: any) => item.selecionada) || orcamento.condicoes[0];
     if (sel) {
+      if (Array.isArray(sel.formasCompostas) && sel.formasCompostas.some((f: any) => Number(f?.valor) > 0)) {
+        return { ...sel, tipo: 'personalizado', selecionada: true };
+      }
       if (sel.tipo && sel.tipo !== 'personalizado') return sel;
       if (sel.descricao && !/a\s*combinar/i.test(sel.descricao)) {
         return {
