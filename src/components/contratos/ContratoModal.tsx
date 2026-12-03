@@ -3484,7 +3484,34 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
                                   <Sparkles className="h-3 w-3 text-purple-600 dark:text-purple-400" />
                                   <span>Aplicar: Entrada Hoje + 4x Boleto dia 26 (Dez a Mar)</span>
                                 </Button>
-                                <span className="text-[10px] text-muted-foreground font-normal">Edite a data, valor ou situação de cada parcela</span>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  className="h-6 text-[10px] gap-1 px-2 border-primary/40 text-primary hover:bg-primary/10 font-medium"
+                                  onClick={() => {
+                                    const atuais = snapshotAtual.financeiro.parcelas || [];
+                                    const somaAtual = atuais.reduce((acc, p) => acc + (Number(p.valor) || 0), 0);
+                                    const totalContrato = Number(snapshotAtual.financeiro.total || 0);
+                                    const restante = Math.max(0, Number((totalContrato - somaAtual).toFixed(2)));
+                                    const novaParc: ContratoParcela = {
+                                      numero: atuais.length + 1,
+                                      descricao: `Parcela ${atuais.length + 1} (PIX)`,
+                                      vencimento: formatarData(new Date()),
+                                      valor: restante > 0 ? restante : 0,
+                                      metodo: 'PIX',
+                                      status: 'A vencer',
+                                    };
+                                    const novas = [...atuais, novaParc];
+                                    handleUpdateSnapshotField('financeiro.parcelas', novas);
+                                    handleUpdateSnapshotField('financeiro.quantidadeParcelas', novas.length);
+                                    toast.success('Nova parcela adicionada ao cronograma!');
+                                  }}
+                                >
+                                  <Plus className="h-3 w-3" />
+                                  <span>Adicionar Parcela</span>
+                                </Button>
+                                <span className="text-[10px] text-muted-foreground font-normal">Edite descrição, método, data, valor ou situação</span>
                               </div>
                             </Label>
 
@@ -3559,22 +3586,99 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
                                 </div>
                               </div>
                             )}
-                            <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
-                              {snapshotAtual.financeiro.parcelas.map((parc, pIdx) => (
+                            <div className="space-y-1.5 max-h-80 overflow-y-auto pr-1">
+                              {snapshotAtual.financeiro.parcelas.map((parc, pIdx) => {
+                                const metodoAtual = parc.metodo || (isMetodoCartao(parc.metodo, parc.descricao) ? 'Cartão de Crédito' : 'PIX');
+                                const isCartaoLinha = isMetodoCartao(metodoAtual, parc.descricao) || (parc.vencimento && /fatura/i.test(parc.vencimento));
+                                const statusVal = ['A vencer', 'Pendente', 'Quitada', 'Autorizado', 'Vencida'].includes(parc.status || '')
+                                  ? (parc.status as string)
+                                  : 'A vencer';
+
+                                return (
                                 <div
                                   key={pIdx}
-                                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2 rounded-md bg-muted/40 border border-border/70 text-xs hover:border-primary/40 transition-colors"
+                                  className="flex flex-col gap-2 p-2 rounded-md bg-muted/40 border border-border/70 text-xs hover:border-primary/40 transition-colors"
                                 >
-                                  <div className="flex items-center gap-2 min-w-36">
-                                    <span className="px-1.5 py-0.5 rounded bg-primary/10 text-primary font-bold text-[10px]">
+                                  <div className="flex items-center gap-1.5 flex-wrap sm:flex-nowrap">
+                                    <span className="px-1.5 py-0.5 rounded bg-primary/10 text-primary font-bold text-[10px] shrink-0">
                                       {parc.numero}
                                     </span>
-                                    <span className="font-medium text-foreground truncate max-w-[200px]" title={parc.descricao}>
-                                      {parc.descricao}
-                                    </span>
+                                    <Input
+                                      type="text"
+                                      value={parc.descricao || ''}
+                                      onChange={(e) => {
+                                        const novas = [...snapshotAtual.financeiro.parcelas];
+                                        novas[pIdx] = { ...novas[pIdx], descricao: e.target.value };
+                                        handleUpdateSnapshotField('financeiro.parcelas', novas);
+                                      }}
+                                      placeholder="Descrição da parcela"
+                                      className="h-7 text-xs font-medium flex-1 min-w-[160px] border-border bg-background"
+                                    />
+                                    <select
+                                      value={metodoAtual}
+                                      onChange={(e) => {
+                                        const novoMetodo = e.target.value;
+                                        const novas = [...snapshotAtual.financeiro.parcelas];
+                                        const virouCartao = isMetodoCartao(novoMetodo);
+                                        const eraCartao = isMetodoCartao(novas[pIdx].metodo, novas[pIdx].descricao);
+                                        let novaDesc = novas[pIdx].descricao || `Parcela ${parc.numero}`;
+                                        if (/\((PIX|Cartão de Crédito|Cartão de Débito|PIX Parcelado|Boleto Bancário|Dinheiro|Transferência Bancária|Transferência)\)/i.test(novaDesc)) {
+                                          novaDesc = novaDesc.replace(/\((PIX|Cartão de Crédito|Cartão de Débito|PIX Parcelado|Boleto Bancário|Dinheiro|Transferência Bancária|Transferência)\)/i, `(${novoMetodo})`);
+                                        }
+                                        novas[pIdx] = {
+                                          ...novas[pIdx],
+                                          metodo: novoMetodo,
+                                          descricao: novaDesc,
+                                          vencimento: virouCartao
+                                            ? 'Fatura do Cartão'
+                                            : (eraCartao || /fatura/i.test(novas[pIdx].vencimento || '') ? formatarData(new Date()) : novas[pIdx].vencimento),
+                                          status: virouCartao && novas[pIdx].status === 'Pendente' ? 'Autorizado' : novas[pIdx].status,
+                                        };
+                                        handleUpdateSnapshotField('financeiro.parcelas', novas);
+                                      }}
+                                      className="h-7 px-2 text-[11px] font-medium rounded bg-background border border-border shrink-0"
+                                      title="Forma de pagamento desta parcela"
+                                    >
+                                      <option value="PIX">PIX</option>
+                                      <option value="Cartão de Crédito">Cartão de Crédito</option>
+                                      <option value="Cartão de Débito">Cartão de Débito</option>
+                                      <option value="PIX Parcelado">PIX Parcelado</option>
+                                      <option value="Boleto Bancário">Boleto Bancário</option>
+                                      <option value="Dinheiro">Dinheiro</option>
+                                      <option value="Transferência Bancária">Transferência</option>
+                                      {![
+                                        'PIX',
+                                        'Cartão de Crédito',
+                                        'Cartão de Débito',
+                                        'PIX Parcelado',
+                                        'Boleto Bancário',
+                                        'Dinheiro',
+                                        'Transferência Bancária',
+                                      ].includes(metodoAtual) && (
+                                        <option value={metodoAtual}>{metodoAtual}</option>
+                                      )}
+                                    </select>
+                                    {snapshotAtual.financeiro.parcelas.length > 1 && (
+                                      <Button
+                                        type="button"
+                                        size="icon"
+                                        variant="ghost"
+                                        className="h-7 w-7 text-rose-500 hover:text-rose-600 hover:bg-rose-500/10 shrink-0"
+                                        title="Remover parcela"
+                                        onClick={() => {
+                                          const novas = snapshotAtual.financeiro.parcelas
+                                            .filter((_, idx) => idx !== pIdx)
+                                            .map((p, idx) => ({ ...p, numero: idx + 1 }));
+                                          handleUpdateSnapshotField('financeiro.parcelas', novas);
+                                          handleUpdateSnapshotField('financeiro.quantidadeParcelas', novas.length);
+                                        }}
+                                      >
+                                        <Trash2 className="h-3.5 w-3.5" />
+                                      </Button>
+                                    )}
                                   </div>
 
-                                  <div className="flex items-center flex-wrap gap-2">
+                                  <div className="flex items-center flex-wrap gap-2 pl-6">
                                     <div className="flex items-center gap-1">
                                       <span className="text-[10px] text-muted-foreground">Valor:</span>
                                       <Input
@@ -3593,7 +3697,7 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
 
                                     <div className="flex items-center gap-1">
                                       <span className="text-[10px] text-muted-foreground">Venc.:</span>
-                                      {isMetodoCartao(parc.metodo, parc.descricao) || (parc.vencimento && /fatura/i.test(parc.vencimento)) ? (
+                                      {isCartaoLinha ? (
                                         <div
                                           className="h-7 px-2 flex items-center justify-center text-[11px] font-medium text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded w-28 select-none truncate"
                                           title="Cartão de crédito não requer vencimento (cobrado diretamente na fatura do cartão)"
@@ -3620,7 +3724,7 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
                                               if (!isNaN(baseDate.getTime())) {
                                                 for (let j = pIdx + 1; j < novas.length; j++) {
                                                   const isEnt = /entrada|sinal/i.test(novas[j]?.descricao || '');
-                                                  if (!isEnt) {
+                                                  if (!isEnt && !isMetodoCartao(novas[j]?.metodo, novas[j]?.descricao)) {
                                                     const offsetMeses = j - pIdx;
                                                     const proxData = somarMesesSeguro(baseDate, offsetMeses, dia);
                                                     novas[j] = {
@@ -3643,7 +3747,7 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
                                     <div className="flex items-center gap-1">
                                       <span className="text-[10px] text-muted-foreground">Situação:</span>
                                       <Select
-                                        value={parc.status || 'A vencer'}
+                                        value={statusVal}
                                         onValueChange={(v) => {
                                           const novas = [...snapshotAtual.financeiro.parcelas];
                                           novas[pIdx] = { ...novas[pIdx], status: v as any };
@@ -3656,6 +3760,9 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
                                         <SelectContent>
                                           <SelectItem value="A vencer">
                                             <span className="text-amber-500 font-medium">● A vencer</span>
+                                          </SelectItem>
+                                          <SelectItem value="Pendente">
+                                            <span className="text-slate-500 font-medium">● Pendente</span>
                                           </SelectItem>
                                           <SelectItem value="Quitada">
                                             <span className="text-emerald-500 font-medium">● Quitada</span>
@@ -3671,7 +3778,8 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
                                     </div>
                                   </div>
                                 </div>
-                              ))}
+                                );
+                              })}
                             </div>
                           </div>
                         )}
