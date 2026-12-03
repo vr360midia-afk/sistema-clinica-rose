@@ -880,7 +880,7 @@ export async function obterAutorizacaoAtivaProfissional(cro: string = '06267-AL'
       }
       return null;
     }
-  } catch (_) {}
+  } catch (_) { }
 
   // 2. Tenta RPC do PostgreSQL
   try {
@@ -909,7 +909,7 @@ export async function obterAutorizacaoAtivaProfissional(cro: string = '06267-AL'
       }
       return null;
     }
-  } catch (_) {}
+  } catch (_) { }
 
   // 3. Tenta consulta direta no Supabase
   try {
@@ -941,7 +941,7 @@ export async function obterAutorizacaoAtivaProfissional(cro: string = '06267-AL'
       }
       return authObj;
     }
-  } catch (_) {}
+  } catch (_) { }
 
   // 4. Fallback no cache local
   if (typeof window !== 'undefined' && window.localStorage) {
@@ -953,7 +953,7 @@ export async function obterAutorizacaoAtivaProfissional(cro: string = '06267-AL'
           return parsed;
         }
       }
-    } catch (_) {}
+    } catch (_) { }
   }
 
   return null;
@@ -1033,7 +1033,7 @@ export async function concederAutorizacaoProfissional(params: {
     if (!edgeErr && edgeData?.ok && edgeData.autorizacao?.id) {
       authObj.id = edgeData.autorizacao.id;
     }
-  } catch (_) {}
+  } catch (_) { }
 
   if (typeof window !== 'undefined' && window.localStorage) {
     localStorage.setItem(STORAGE_KEY_AUTORIZACAO, JSON.stringify(authObj));
@@ -1060,7 +1060,7 @@ export async function revogarAutorizacaoProfissional(
         motivo,
       },
     });
-  } catch (_) {}
+  } catch (_) { }
 
   if (autorizacaoId) {
     try {
@@ -1068,7 +1068,7 @@ export async function revogarAutorizacaoProfissional(
         p_autorizacao_id: autorizacaoId,
         p_motivo: motivo,
       });
-    } catch (_) {}
+    } catch (_) { }
   }
 
   if (typeof window !== 'undefined' && window.localStorage) {
@@ -1084,7 +1084,7 @@ export async function revogarAutorizacaoProfissional(
         localStorage.removeItem(STORAGE_KEY_AUTORIZACAO);
       }
       window.dispatchEvent(new Event('autorizacao-profissional-updated'));
-    } catch (_) {}
+    } catch (_) { }
   }
 
   return { ok: true };
@@ -1253,8 +1253,8 @@ export function gerarParcelasCronogramaFinanceiro(params: ParamsGerarParcelasCro
     const resumo = gerarResumoFinanceiroContratual(propostaEfetivaV3);
     const chaveValida =
       clinica?.chavePix &&
-      clinica.chavePix !== 'Chave da clínica sob consulta' &&
-      validarChavePix(clinica.chavePix).valido
+        clinica.chavePix !== 'Chave da clínica sob consulta' &&
+        validarChavePix(clinica.chavePix).valido
         ? clinica.chavePix
         : '';
 
@@ -1665,8 +1665,8 @@ export function gerarParcelasCronogramaFinanceiro(params: ParamsGerarParcelasCro
           descricao: qtd === 1 && entVal === 0
             ? 'Pagamento Único via PIX'
             : (entVal > 0
-                ? (qtd === 1 ? 'Saldo via PIX Parcelado' : `Parcela ${i + 1} de ${qtd} do Saldo (PIX Parcelado)`)
-                : `Parcela ${i + 1} de ${qtd} (PIX Parcelado)`),
+              ? (qtd === 1 ? 'Saldo via PIX Parcelado' : `Parcela ${i + 1} de ${qtd} do Saldo (PIX Parcelado)`)
+              : `Parcela ${i + 1} de ${qtd} (PIX Parcelado)`),
           vencimento: venc,
           valor: valParc,
           metodo: 'PIX Parcelado',
@@ -1809,13 +1809,13 @@ export function gerarParcelasCronogramaFinanceiro(params: ParamsGerarParcelasCro
 
           const statusFc = isCart
             ? (Boolean(fc.pago || fc.quitado || fc.situacao === 'Quitada')
-                ? 'Quitada'
-                : (Boolean(fc.cartaoAutorizado || fc.autorizacaoConfirmada || fc.nsu || fc.codigoAutorizacao || fc.situacao === 'Autorizado')
-                    ? (fc.tipoCartao === 'debito' ? 'Quitada' : 'Autorizado')
-                    : (fc.situacao === 'A vencer' ? 'A vencer' : 'Pendente')))
+              ? 'Quitada'
+              : (Boolean(fc.cartaoAutorizado || fc.autorizacaoConfirmada || fc.nsu || fc.codigoAutorizacao || fc.situacao === 'Autorizado')
+                ? (fc.tipoCartao === 'debito' ? 'Quitada' : 'Autorizado')
+                : (fc.situacao === 'A vencer' ? 'A vencer' : 'Pendente')))
             : (Boolean(fc.pago || fc.quitado || fc.situacao === 'Quitada')
-                ? 'Quitada'
-                : (fc.situacao === 'A vencer' ? 'A vencer' : 'Pendente'));
+              ? 'Quitada'
+              : (fc.situacao === 'A vencer' ? 'A vencer' : 'Pendente'));
 
           for (let j = 0; j < qtdP; j++) {
             let venc = '';
@@ -2953,7 +2953,7 @@ export const mapearDadosContrato = ({
           authEfetiva = parsed;
         }
       }
-    } catch (_) {}
+    } catch (_) { }
   }
 
   const isAutorizadoValido = validarAutorizacaoAssinatura(authEfetiva, modeloFinal);
@@ -3794,10 +3794,10 @@ export const gerarHtmlContrato = (snapshot: ContratoSnapshot): string => {
         </thead>
         <tbody>
           ${(orcamento?.itens || []).map((item, idx) => {
-            const q = Number(item.quantidade) || 1;
-            const vu = Number(item.valorUnitario ?? (item as any).valor ?? ((item as any).valorTotal ? (item as any).valorTotal / q : 0));
-            const vt = Number((item as any).valorTotal ?? (vu * q));
-            return `
+    const q = Number(item.quantidade) || 1;
+    const vu = Number(item.valorUnitario ?? (item as any).valor ?? ((item as any).valorTotal ? (item as any).valorTotal / q : 0));
+    const vt = Number((item as any).valorTotal ?? (vu * q));
+    return `
             <tr class="evitar-corte" style="page-break-inside: avoid !important; break-inside: avoid !important;">
               <td class="col-num">${idx + 1}</td>
               <td>
@@ -3809,7 +3809,7 @@ export const gerarHtmlContrato = (snapshot: ContratoSnapshot): string => {
               <td class="col-money">${formatMoney(vt)}</td>
             </tr>
           `;
-          }).join('')}
+  }).join('')}
         </tbody>
       </table>
 
@@ -3862,25 +3862,25 @@ export const gerarHtmlContrato = (snapshot: ContratoSnapshot): string => {
       <div class="clausula-titulo">${numClausula()} — ${tituloClausulaPagamento}</div>
       <p class="paragrafo">
         O adimplemento do valor total avençado na Cláusula 2ª dar-se-á estritamente em conformidade com o acordado no <strong>Orçamento nº #${numOrcamentoIdentificador}</strong> e com as formas de pagamento convencionadas entre as partes, registradas como: <strong>"${(() => {
-          let f = limparFormaPagamentoParaContrato(financeiro.formaPagamento);
-          if (!f || /^condi[çc][aã]o de pagamento$/i.test(f) || /a\s*combinar/i.test(f) || /a\s*definir/i.test(f)) {
-            f = (orcamento.formasPagamento && !/^condi[çc][aã]o de pagamento$/i.test(orcamento.formasPagamento) && !/a\s*combinar/i.test(orcamento.formasPagamento))
-              ? orcamento.formasPagamento
-              : 'Conforme negociação financeira formalmente aprovada';
-          }
-          return f;
-        })()}"</strong>.
+      let f = limparFormaPagamentoParaContrato(financeiro.formaPagamento);
+      if (!f || /^condi[çc][aã]o de pagamento$/i.test(f) || /a\s*combinar/i.test(f) || /a\s*definir/i.test(f)) {
+        f = (orcamento.formasPagamento && !/^condi[çc][aã]o de pagamento$/i.test(orcamento.formasPagamento) && !/a\s*combinar/i.test(orcamento.formasPagamento))
+          ? orcamento.formasPagamento
+          : 'Conforme negociação financeira formalmente aprovada';
+      }
+      return f;
+    })()}"</strong>.
       </p>
 
       ${(() => {
-        const resumoV3Html: ResumoFinanceiroContratual | null =
-          financeiro.resumoContratual ||
-          (financeiro.propostaV3 ? gerarResumoFinanceiroContratual(financeiro.propostaV3) : null);
+      const resumoV3Html: ResumoFinanceiroContratual | null =
+        financeiro.resumoContratual ||
+        (financeiro.propostaV3 ? gerarResumoFinanceiroContratual(financeiro.propostaV3) : null);
 
-        if (resumoV3Html && resumoV3Html.blocos.length > 0) {
-          const blocosHtml = resumoV3Html.blocos
-            .map(
-              (b) => `
+      if (resumoV3Html && resumoV3Html.blocos.length > 0) {
+        const blocosHtml = resumoV3Html.blocos
+          .map(
+            (b) => `
               <div style="padding: 8px 10px; border: 1px solid #e5e7eb; border-radius: 6px; background: #ffffff; margin-bottom: 6px; page-break-inside: avoid; break-inside: avoid;">
                 <div style="display: flex; justify-content: space-between; align-items: baseline; gap: 8px;">
                   <strong style="font-size: 11.5px; color: #111827;">${b.meioNome}${b.finalidadeLabel ? ` (${b.finalidadeLabel})` : ''}</strong>
@@ -3891,10 +3891,10 @@ export const gerarHtmlContrato = (snapshot: ContratoSnapshot): string => {
                 <div style="font-size: 10px; color: #1f2937; margin-top: 2px;"><strong>Situação:</strong> ${b.situacaoLabel}</div>
               </div>
             `
-            )
-            .join('');
+          )
+          .join('');
 
-          return `
+        return `
             <div class="evitar-corte" style="margin: 10px 0; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 8px; background-color: #f8fafc; font-family: Arial, sans-serif; page-break-inside: avoid; break-inside: avoid;">
               <div style="font-size: 10.5px; font-weight: bold; text-transform: uppercase; letter-spacing: 0.5px; color: #0f172a; margin-bottom: 8px;">
                 Composição Financeira Oficial do Tratamento
@@ -3910,9 +3910,9 @@ export const gerarHtmlContrato = (snapshot: ContratoSnapshot): string => {
               </div>
             </div>
           `;
-        }
+      }
 
-        return financeiro.entrada > 0 ? `
+      return financeiro.entrada > 0 ? `
         <p class="paragrafo">
           ${todasIguais ? `
             O plano financeiro pactuado compreende o pagamento de uma <strong>Entrada inicial de ${formatMoney(financeiro.entrada)}</strong> e o saldo remanescente de <strong>${formatMoney(valorTotalReal - financeiro.entrada)}</strong> dividido em <strong>${financeiro.quantidadeParcelas} (${financeiro.quantidadeParcelas === 1 ? 'uma única parcela' : `${financeiro.quantidadeParcelas} parcelas mensais sucessivas`})</strong> no valor de <strong>${formatMoney(financeiro.valorParcela)}</strong>${financeiro.quantidadeParcelas > 1 ? ' cada' : ''}, ${apenasCartao ? 'com lançamentos processados na fatura do cartão conforme cronograma oficial a seguir:' : 'com vencimentos discriminados no cronograma oficial a seguir:'}
@@ -3923,20 +3923,20 @@ export const gerarHtmlContrato = (snapshot: ContratoSnapshot): string => {
       ` : `
         <p class="paragrafo">
           ${todasIguais ? (() => {
-            const diffCentavos = Math.round((valorTotalReal - (financeiro.quantidadeParcelas * financeiro.valorParcela)) * 100);
-            const temAjusteCentavos = diffCentavos > 0 && diffCentavos < 100 && financeiro.quantidadeParcelas > 1;
-            const textoCentavos = temAjusteCentavos
-              ? ` (sendo o valor nominal de <strong>${formatMoney(financeiro.valorParcela)}</strong> com as ${diffCentavos} primeiras parcelas ajustadas em <strong>${formatMoney(financeiro.valorParcela + 0.01)}</strong> para exata conciliação contábil dos centavos)`
-              : '';
-            return `
+        const diffCentavos = Math.round((valorTotalReal - (financeiro.quantidadeParcelas * financeiro.valorParcela)) * 100);
+        const temAjusteCentavos = diffCentavos > 0 && diffCentavos < 100 && financeiro.quantidadeParcelas > 1;
+        const textoCentavos = temAjusteCentavos
+          ? ` (sendo o valor nominal de <strong>${formatMoney(financeiro.valorParcela)}</strong> com as ${diffCentavos} primeiras parcelas ajustadas em <strong>${formatMoney(financeiro.valorParcela + 0.01)}</strong> para exata conciliação contábil dos centavos)`
+          : '';
+        return `
             O plano financeiro compreende a quitação em <strong>${financeiro.quantidadeParcelas} (${financeiro.quantidadeParcelas === 1 ? 'uma única parcela' : `${financeiro.quantidadeParcelas} parcelas mensais sucessivas`})</strong> no valor de <strong>${formatMoney(financeiro.valorParcela)}</strong>${financeiro.quantidadeParcelas > 1 ? ' cada' : ''}${textoCentavos}, ${apenasCartao ? 'com lançamentos processados na fatura do cartão conforme discriminado no cronograma a seguir:' : 'com vencimentos conforme discriminado no cronograma a seguir:'}
             `;
-          })() : `
+      })() : `
             O plano financeiro compreende as etapas e parcelas discriminadas detalhadamente com seus respectivos valores, vencimentos e formas no cronograma a seguir:
           `}
         </p>
       `;
-      })()}
+    })()}
 
       ${temAlgumPix ? (() => {
       // Seleciona chave PIX válida real da clínica e rejeita expressamente valores padrão ou fictícios
@@ -3959,8 +3959,8 @@ export const gerarHtmlContrato = (snapshot: ContratoSnapshot): string => {
       const isEntradaPaga = parcelasDeEntrada.length > 0
         ? parcelasDeEntrada.every((p) => Boolean(p.status && /quitad|pago|paga/i.test(p.status)))
         : (parcelaEntrada?.status
-            ? /quitad|pago|paga/i.test(parcelaEntrada.status)
-            : (/quitad|pago|paga/i.test(financeiro.formaPagamento || '') || /quitad|pago|paga/i.test(orcamento?.formasPagamento || '')));
+          ? /quitad|pago|paga/i.test(parcelaEntrada.status)
+          : (/quitad|pago|paga/i.test(financeiro.formaPagamento || '') || /quitad|pago|paga/i.test(orcamento?.formasPagamento || '')));
 
       const parcelasPixNaoPagas = (parcelasEfetivas || []).filter((p) => {
         const isCartao = isMetodoCartao(p.metodo, p.descricao) || (p.vencimento && /fatura/i.test(p.vencimento));
@@ -4757,8 +4757,16 @@ export function gerarTokenAcesso(): string {
  */
 export function obterBaseUrlOficial(): string {
   if (typeof window !== 'undefined') {
-    const host = window.location.hostname;
-    if (host === 'localhost' || host === '127.0.0.1' || host.startsWith('192.168.')) {
+    const host = window.location.hostname.toLowerCase();
+    const isHomologEnv = String((import.meta as any)?.env?.VITE_APP_ENV || '').toLowerCase() === 'homologacao';
+    if (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host.startsWith('192.168.') ||
+      host.endsWith('.pages.dev') ||
+      host.includes('homolog') ||
+      isHomologEnv
+    ) {
       return window.location.origin;
     }
   }
@@ -4889,7 +4897,7 @@ export async function emitirContratoPersistido(
             estadoCivil: temValorValido(snapshotFinal.paciente?.estadoCivil) ? snapshotFinal.paciente.estadoCivil : (pDb.estado_civil || ''),
           };
         }
-      } catch (_) {}
+      } catch (_) { }
     }
 
     // Bloqueio rigoroso de emissão de NOVO contrato com dados financeiros incompletos ou divergentes
@@ -5100,7 +5108,7 @@ export async function emitirContratoPersistido(
             atualizado_em: new Date().toISOString(),
           })
           .eq('id', orcId)
-          .then(() => {});
+          .then(() => { });
       } catch (_) { }
     }
 

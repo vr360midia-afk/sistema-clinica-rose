@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "node scripts/pre-build-check.cjs && vite build",
+    "build:homolog": "node scripts/pre-build-check.cjs --homolog && vite build --mode homologacao",
     "build:dev": "vite build --mode development",
     "lint": "eslint .",
     "preview": "vite preview",

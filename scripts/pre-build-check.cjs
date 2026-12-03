@@ -1,21 +1,70 @@
 const { loadEnv } = require('vite');
 
 /**
- * SCRIPT DE VERIFICAÇÃO PRÉ-BUILD DE SEGURANÇA
- * Executado antes de qualquer compilação de produção (npm run build).
- * 
+ * SCRIPT DE VERIFICAÇÃO PRÉ-BUILD DE SEGURANÇA (PRODUÇÃO vs HOMOLOGAÇÃO)
+ *
  * Regras Obrigatórias:
- * 1. O build de produção DEVE conter explicitamente o projeto Supabase 'skonxcdojbkbfnfemayz'.
- * 2. Bloqueia imediatamente o build caso o ambiente esteja apontando para homologação ou vazio.
+ * 1. Em modo PRODUÇÃO (branch 'main' ou padrão): EXIGE 'skonxcdojbkbfnfemayz' e BLOQUEIA homologação.
+ * 2. Em modo HOMOLOGAÇÃO / PREVIEW (branch !== 'main' no Cloudflare Pages, VITE_APP_ENV='homologacao',
+ *    ou flag --homolog): EXIGE 'fsroaymkuopapwlnknhl' e BLOQUEIA produção ('skonxcdojbkbfnfemayz').
  */
 
-const mode = process.env.NODE_ENV || 'production';
-const env = loadEnv('production', process.cwd(), '');
+const PROD_REF = 'skonxcdojbkbfnfemayz';
+const HOMOLOG_REF = 'fsroaymkuopapwlnknhl';
 
+const cfBranch = (process.env.CF_PAGES_BRANCH || '').trim();
+const isCliHomolog = process.argv.includes('--homolog') || process.env.npm_lifecycle_event === 'build:homolog';
+const isEnvHomolog = (process.env.VITE_APP_ENV || '').toLowerCase() === 'homologacao';
+const isPreviewBranch = Boolean(cfBranch && cfBranch !== 'main');
+
+const isHomologTarget = isCliHomolog || isEnvHomolog || isPreviewBranch;
+
+if (isHomologTarget) {
+  const envHomolog = loadEnv('homologacao', process.cwd(), '');
+  const targetUrl =
+    (process.env.VITE_SUPABASE_URL && process.env.VITE_SUPABASE_URL.includes(HOMOLOG_REF)
+      ? process.env.VITE_SUPABASE_URL
+      : envHomolog.VITE_SUPABASE_URL) || '';
+  const targetKey =
+    (process.env.VITE_SUPABASE_URL && process.env.VITE_SUPABASE_URL.includes(HOMOLOG_REF)
+      ? process.env.VITE_SUPABASE_PUBLISHABLE_KEY || process.env.VITE_SUPABASE_ANON_KEY
+      : envHomolog.VITE_SUPABASE_PUBLISHABLE_KEY || envHomolog.VITE_SUPABASE_ANON_KEY) || '';
+
+  console.log('\n================================================================================');
+  console.log('🧪 VERIFICAÇÃO PRÉ-BUILD DE SEGURANÇA — AMBIENTE ISOLADO DE HOMOLOGAÇÃO');
+  console.log('================================================================================');
+
+  if (!targetUrl || !targetKey) {
+    console.error('\n❌ [FALHA CRÍTICA PRÉ-BUILD] Variáveis de homologação não configuradas!');
+    process.exit(1);
+  }
+
+  if (targetUrl.includes(PROD_REF)) {
+    console.error(`\n❌ [BLOQUEIO DE SEGURANÇA] Build de HOMOLOGAÇÃO tentou usar produção (${PROD_REF})!`);
+    process.exit(1);
+  }
+
+  if (!targetUrl.includes(HOMOLOG_REF)) {
+    console.error(`\n❌ [FALHA CRÍTICA DE DESTINO] Build de homologação exige '${HOMOLOG_REF}'!`);
+    console.error(`URL detectada: ${targetUrl}`);
+    process.exit(1);
+  }
+
+  console.log(`✓ Projeto Supabase Confirmado: ${HOMOLOG_REF} (HOMOLOGAÇÃO ISOLADA)`);
+  console.log(`✓ Endpoint Validado:          ${targetUrl}`);
+  console.log(`✓ Chave Pública (anon):       ${targetKey.slice(0, 16)}...`);
+  if (cfBranch) console.log(`✓ Branch Cloudflare Pages:    ${cfBranch} (Preview Isolado)`);
+  console.log('✓ Proteção Produção:          ATIVO — ZERO credenciais de produção no bundle');
+  console.log('================================================================================\n');
+  process.exit(0);
+}
+
+// ==============================================================================
+// MODO PRODUÇÃO OFICIAL (main)
+// ==============================================================================
+const env = loadEnv('production', process.cwd(), '');
 const targetUrl = env.VITE_SUPABASE_URL || '';
 const targetKey = env.VITE_SUPABASE_PUBLISHABLE_KEY || env.VITE_SUPABASE_ANON_KEY || '';
-
-const PROD_REF = 'skonxcdojbkbfnfemayz';
 
 console.log('\n================================================================================');
 console.log('🔒 VERIFICAÇÃO PRÉ-BUILD DE SEGURANÇA (CLOUDFLARE PAGES / PRODUÇÃO)');
@@ -23,13 +72,11 @@ console.log('===================================================================
 
 if (!targetUrl) {
   console.error('\n❌ [FALHA CRÍTICA PRÉ-BUILD] VITE_SUPABASE_URL não configurada no ambiente de produção!');
-  console.error('O build foi cancelado preventivamente para evitar a geração de um bundle com falha.\n');
   process.exit(1);
 }
 
 if (!targetKey) {
   console.error('\n❌ [FALHA CRÍTICA PRÉ-BUILD] Chave pública do Supabase não configurada no ambiente de produção!');
-  console.error('O build foi cancelado preventivamente.\n');
   process.exit(1);
 }
 
@@ -47,4 +94,3 @@ console.log('✓ Destino de Produção:         Cloudflare Pages (app.lentesemre
 console.log('================================================================================\n');
 
 process.exit(0);
-

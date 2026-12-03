@@ -151,7 +151,7 @@ function sanitizarFormasPagamentoRawServidor(raw: any): any {
       try {
         const parsed = JSON.parse(t);
         return JSON.stringify(sanitizarObjetoPublicoServidor(parsed));
-      } catch (_) {}
+      } catch (_) { }
     }
     return sanitizarTextoPublicoServidor(raw);
   }
@@ -432,8 +432,8 @@ function gerarParcelasServidor(cond: any, total: number, dataIso = new Date().to
         descricao: qtd === 1 && entVal === 0
           ? 'Pagamento Único via PIX'
           : (entVal > 0
-              ? (qtd === 1 ? 'Saldo via PIX Parcelado' : 'Parcela ' + (i + 1) + ' de ' + qtd + ' do Saldo (PIX Parcelado)')
-              : 'Parcela ' + (i + 1) + ' de ' + qtd + ' (PIX Parcelado)'),
+            ? (qtd === 1 ? 'Saldo via PIX Parcelado' : 'Parcela ' + (i + 1) + ' de ' + qtd + ' do Saldo (PIX Parcelado)')
+            : 'Parcela ' + (i + 1) + ' de ' + qtd + ' (PIX Parcelado)'),
         vencimento: venc,
         valor: v,
         metodo: 'PIX Parcelado',
@@ -501,6 +501,19 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
+function resolverOriginPublico(req: Request): string {
+  const reqOrigin = (req.headers.get("origin") || "").trim().replace(/\/+$/, "");
+  if (
+    reqOrigin &&
+    /^https?:\/\/(localhost(:\d+)?|127\.0\.0\.1(:\d+)?|192\.168\.\d+\.\d+(:\d+)?|[a-z0-9-]+\.pages\.dev|[a-z0-9.-]*lentesemresinamaceio\.com\.br)$/i.test(
+      reqOrigin
+    )
+  ) {
+    return reqOrigin;
+  }
+  return "https://app.lentesemresinamaceio.com.br";
+}
+
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
     status,
@@ -546,7 +559,7 @@ function formatarEnderecoCompleto(input?: any): string {
     if (s.startsWith("{") && s.endsWith("}")) {
       try {
         return formatarEnderecoCompleto(JSON.parse(s));
-      } catch (_) {}
+      } catch (_) { }
     }
     return s;
   }
@@ -659,7 +672,7 @@ Deno.serve(async (req) => {
               break;
             }
           }
-        } catch (_) {}
+        } catch (_) { }
       }
 
       return { row, norm };
@@ -757,7 +770,7 @@ Deno.serve(async (req) => {
             favorecidoPix: cfg.favorecido_pix || cfg.favorecidoPix || cfg.nome_clinica || null,
           };
         }
-      } catch (_) {}
+      } catch (_) { }
 
       // Dados complementares: Paciente
       let pacienteNome = finalRow.paciente_nome || snap.pacienteNome || "Paciente";
@@ -765,7 +778,7 @@ Deno.serve(async (req) => {
         try {
           const { data: pac } = await supabase.from("pacientes").select("nome").eq("id", finalRow.paciente_id).maybeSingle();
           if (pac?.nome) pacienteNome = pac.nome;
-        } catch (_) {}
+        } catch (_) { }
       }
 
       // Dados do Contrato (se já houver contrato gerado e orçamento estiver aprovado)
@@ -792,11 +805,11 @@ Deno.serve(async (req) => {
             contratoStatus = snapC.status || "pendente";
             const tokC = snapC.token || effectiveContratoToken;
             if (tokC) {
-              const origin = "https://app.lentesemresinamaceio.com.br";
+              const origin = resolverOriginPublico(req);
               contratoLink = `${origin}/contrato/${contratoIdentificador}?token=${encodeURIComponent(tokC)}`;
             }
           }
-        } catch (_) {}
+        } catch (_) { }
       }
 
       const identificadorOficial =
@@ -873,7 +886,7 @@ Deno.serve(async (req) => {
         return json({ ok: false, error: "Token de acesso inválido", code: "INVALID_TOKEN" }, 403);
       }
 
-      const origin = "https://app.lentesemresinamaceio.com.br";
+      const origin = resolverOriginPublico(req);
       const nowIso = new Date().toISOString();
 
       // 1. Se já está aprovado, retorna confirmação idempotente com dados do contrato vinculado
@@ -901,7 +914,7 @@ Deno.serve(async (req) => {
               const tok = cSnap.token || existingContratoToken;
               existingContratoLink = `${origin}/contrato/${cSnap.contratoId || exDoc.id}?token=${encodeURIComponent(tok)}`;
             }
-          } catch (_) {}
+          } catch (_) { }
         }
 
         return json({
@@ -951,7 +964,7 @@ Deno.serve(async (req) => {
         try {
           const { data: pRow } = await supabase.from("pacientes").select("*").eq("id", row.paciente_id).maybeSingle();
           if (pRow) pacienteDados = { ...pacienteDados, ...pRow };
-        } catch (_) {}
+        } catch (_) { }
       }
 
       let clinicaDados: any = {
@@ -988,7 +1001,7 @@ Deno.serve(async (req) => {
             tipoChavePix: cRow.tipo_chave_pix || cRow.tipoChavePix || clinicaDados.tipoChavePix,
           };
         }
-      } catch (_) {}
+      } catch (_) { }
 
       // Se a chave PIX obtida for fictícia ou inválida, anula para impedir cobranças indevidas
       if (clinicaDados.chavePix && !validarChavePixServidor(clinicaDados.chavePix, clinicaDados.tipoChavePix)) {
@@ -1022,10 +1035,10 @@ Deno.serve(async (req) => {
           if (authDoc && authDoc.length > 0) {
             autorizacaoAtiva = authDoc[0].itens;
           }
-        } catch (_) {}
+        } catch (_) { }
       }
 
-            // 4. Geração do Contrato correspondente vinculado (COM IDEMPOTÊNCIA ESTRITA E RESISTÊNCIA A CONCORRÊNCIA - GARANTIA 2)
+      // 4. Geração do Contrato correspondente vinculado (COM IDEMPOTÊNCIA ESTRITA E RESISTÊNCIA A CONCORRÊNCIA - GARANTIA 2)
       // Se o orçamento já possui contrato_id persistido ou se já existe contrato vinculado a este orçamento,
       // preserva a identidade do contrato existente em vez de gerar um novo código aleatório e duplicata.
       const codeDeterministic = norm.code8 || String(row.id).replace(/[^a-zA-Z0-9]/g, "").slice(0, 8).toUpperCase();
@@ -1046,7 +1059,7 @@ Deno.serve(async (req) => {
           contratoId = contratoExistente.identificador || contratoExistente.itens?.contratoId || contratoId;
           contratoToken = contratoExistente.itens?.token || contratoExistente.itens?.contratoToken || contratoToken;
         }
-      } catch (_) {}
+      } catch (_) { }
 
       // TRAVA DE CONCORRÊNCIA ATÔMICA (GARANTIA 2):
       // Se nenhum contrato existe ainda, tenta marcar atomicamente o orçamento para aprovação.
@@ -1094,7 +1107,7 @@ Deno.serve(async (req) => {
                 message: "Orçamento aprovado simultaneamente com sucesso e idempotência garantida.",
               });
             }
-          } catch (_) {}
+          } catch (_) { }
         }
       }
 
@@ -1253,7 +1266,7 @@ Deno.serve(async (req) => {
             },
             criado_em: nowIso,
             atualizado_em: nowIso,
-          }).catch(() => {});
+          }).catch(() => { });
         }
       } catch (cErr) {
         console.error("[orcamento-publico] Erro ao persistir contrato automático:", cErr);
@@ -1295,7 +1308,7 @@ Deno.serve(async (req) => {
           }
           formasPagamentoAtualizadas = JSON.stringify(cloned);
         }
-      } catch (_) {}
+      } catch (_) { }
 
       const condicaoEscolhidaPublica = sanitizarObjetoPublicoServidor(condicaoEscolhida);
 
@@ -1351,7 +1364,7 @@ Deno.serve(async (req) => {
             status: "Em Tratamento",
             atualizado_em: nowIso,
           }).eq("id", row.paciente_id);
-        } catch (_) {}
+        } catch (_) { }
       }
 
       console.log(`[orcamento-publico] Orçamento id=${row.id} aprovado com contrato vinculado ${contratoId}`);

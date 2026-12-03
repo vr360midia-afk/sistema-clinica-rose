@@ -37,6 +37,7 @@ import VisualizarOrcamento from '@/pages/VisualizarOrcamento';
 import VerificarRecibo from '@/pages/VerificarRecibo';
 import ConfirmarAtendimentoPublico from '@/pages/ConfirmarAtendimentoPublico';
 import NotFound from '@/pages/NotFound';
+import HomologacaoBanner from '@/components/HomologacaoBanner';
 
 /**
  * Recuperador inteligente de rotas profundas para compatibilidade total com
@@ -136,6 +137,7 @@ function App() {
             <Router>
               <SpaRedirectHandler />
               <div className="App min-h-screen bg-background text-foreground transition-colors duration-200">
+                <HomologacaoBanner />
                 <Routes>
               {/* Rotas Públicas */}
               <Route path="/auth" element={<Auth />} />
