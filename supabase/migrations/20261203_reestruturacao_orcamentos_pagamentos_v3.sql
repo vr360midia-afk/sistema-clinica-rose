@@ -14,8 +14,67 @@
 -- 1. COLUNAS ADITIVAS EM ORCAMENTOS E TRANSACOES (IDEMPOTENTES)
 -- ------------------------------------------------------------------------------
 
+CREATE TABLE IF NOT EXISTS public.transacoes (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL,
+  tipo text NOT NULL,
+  descricao text NULL,
+  valor numeric NOT NULL DEFAULT 0,
+  categoria text NULL,
+  data date NOT NULL DEFAULT CURRENT_DATE,
+  paciente_id uuid NULL,
+  paciente_nome text NULL,
+  status text NULL DEFAULT 'pendente',
+  consulta_id uuid NULL,
+  metodo_pagamento text NULL,
+  vencimento text NULL,
+  observacoes text NULL,
+  taxa_cartao_percentual numeric NULL,
+  taxa_cartao_valor numeric NULL,
+  parcelas integer NULL,
+  valor_parcela numeric NULL,
+  valor_liquido numeric NULL,
+  parceiro_id uuid NULL,
+  parceiro_nome text NULL,
+  valor_parceiro numeric NULL,
+  orcamento_id uuid NULL,
+  comprovantes jsonb NULL DEFAULT '[]'::jsonb,
+  criado_em timestamptz NOT NULL DEFAULT now(),
+  atualizado_em timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.transacoes ENABLE ROW LEVEL SECURITY;
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.transacoes TO authenticated, service_role;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname = 'public' AND tablename = 'transacoes'
+  ) THEN
+    CREATE POLICY "transacoes_authenticated_clinica"
+      ON public.transacoes
+      FOR ALL
+      TO authenticated
+      USING (user_id = auth.uid() OR user_id = public.clinica_id())
+      WITH CHECK (user_id = auth.uid() OR user_id = public.clinica_id());
+  END IF;
+END $$;
+
 ALTER TABLE public.orcamentos
+  ADD COLUMN IF NOT EXISTS titulo text,
+  ADD COLUMN IF NOT EXISTS paciente_nome text,
+  ADD COLUMN IF NOT EXISTS formas_pagamento text,
+  ADD COLUMN IF NOT EXISTS validade text,
+  ADD COLUMN IF NOT EXISTS observacoes text,
   ADD COLUMN IF NOT EXISTS ocultar_valor_total boolean DEFAULT false;
+
+ALTER TABLE public.configuracoes
+  ADD COLUMN IF NOT EXISTS chave_pix text,
+  ADD COLUMN IF NOT EXISTS tipo_chave_pix text,
+  ADD COLUMN IF NOT EXISTS favorecido_pix text,
+  ADD COLUMN IF NOT EXISTS banco_pix text;
 
 ALTER TABLE public.transacoes
   ADD COLUMN IF NOT EXISTS obrigacao_id text;
@@ -320,3 +379,5 @@ BEGIN
   );
 END;
 $$;
+
+NOTIFY pgrst, 'reload schema';

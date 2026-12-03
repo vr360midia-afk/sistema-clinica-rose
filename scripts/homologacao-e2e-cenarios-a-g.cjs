@@ -132,10 +132,12 @@ async function main() {
   }
 
   // Garantir role admin + clínica configurada com chave PIX válida fictícia
-  await supabase.from('user_roles').upsert(
-    { user_id: testUserId, role: 'admin', clinica_id: testUserId },
-    { onConflict: 'user_id' }
-  ).catch(() => {});
+  try {
+    await supabase.from('user_roles').upsert(
+      { user_id: testUserId, role: 'admin', clinica_id: testUserId },
+      { onConflict: 'user_id' }
+    );
+  } catch {}
 
   const { data: cfgExist } = await supabase.from('configuracoes').select('*').limit(1).maybeSingle();
   if (cfgExist?.id) {
@@ -167,8 +169,8 @@ async function main() {
   if (signInErr || !signInData.session) throw new Error('Falha no login autenticado em Homologação: ' + signInErr?.message);
   console.log('[OK] Login autenticado validado para:', TEST_EMAIL);
 
-  // 3. Limpar registros fictícios anteriores [HOMOLOG-V3]
-  const { data: oldPacs } = await supabase.from('pacientes').select('id').ilike('nome', '%[HOMOLOG-V3]%');
+  // 3. Limpar registros fictícios anteriores HOMOLOG-V3
+  const { data: oldPacs } = await supabase.from('pacientes').select('id').like('nome', '%HOMOLOG-V3%');
   if (oldPacs && oldPacs.length > 0) {
     const oldIds = oldPacs.map((p: any) => p.id);
     await supabase.from('transacoes').delete().in('paciente_id', oldIds);
@@ -393,6 +395,7 @@ async function main() {
         cpf: '123.456.789-0' + (cenariosDef.indexOf(c) + 1),
         telefone: '(82) 99999-000' + (cenariosDef.indexOf(c) + 1),
         email: \`ficticio.\${c.codigo.toLowerCase()}@homolog.local\`,
+        endereco: 'Av. Álvaro Otacílio, 1000 - Ponta Verde, Maceió - AL, 57035-180',
         status: 'Em Tratamento',
       })
       .select('*')
