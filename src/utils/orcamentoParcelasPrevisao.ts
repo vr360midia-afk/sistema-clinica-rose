@@ -8,6 +8,7 @@
 
 import { extrairAnoMes, isDataNoMesAno, ehTransacaoPaga, ehTransacaoPendente } from './financeiroCalculos';
 import { calcularSaldoOrcamento } from './orcamentoSaldo';
+import { extrairNegociacaoV3Direta, gerarResumoFinanceiroContratual } from './composicaoFinanceira';
 
 export interface ParcelaProgramada {
   orcamentoId: string;
@@ -108,6 +109,50 @@ export function extrairTodasParcelasOrcamento(orcamento: any, transacoes: any[] 
   const mesFechamentoStr = `${String(amAprovacao.mes + 1).padStart(2, '0')}/${amAprovacao.ano}`;
 
   const formasRaw = orcamento.formasPagamento || (orcamento as any).formas_pagamento || '';
+
+  // 0. Fonte Única Canônica V3: extrai obrigações diretas do paciente com datas exatas (exclui cartão/parceria/Capim da inadimplência)
+  const negV3 = extrairNegociacaoV3Direta(formasRaw);
+  if (negV3 && negV3.propostas.length > 0) {
+    const propAtiva =
+      negV3.propostas.find((p) => p.id === negV3.propostaAprovadaId) ||
+      negV3.propostas.find((p) => p.aprovada) ||
+      negV3.propostas[0];
+    if (propAtiva) {
+      const resumoV3 = gerarResumoFinanceiroContratual(propAtiva);
+      const diretas = resumoV3.cronograma.filter((l) => l.obrigacaoDiretaClinica && l.dataVencimentoIso);
+      diretas.forEach((linha, idx) => {
+        const amParcela = extrairAnoMes(linha.dataVencimentoIso);
+        if (!amParcela) return;
+        const txPagaMatch = transVinculadas.find((t) => {
+          if (!ehTransacaoPaga(t)) return false;
+          const obs = String(t.observacoes || '');
+          if (obs.includes(`[obr:${linha.obrigacaoId}]`)) return true;
+          const amT = extrairAnoMes(t.data || t.dataPagamento);
+          return amT && amT.ano === amParcela.ano && amT.mes === amParcela.mes && Math.abs(Number(t.valor || 0) - linha.valor) < 0.05;
+        });
+        const isRecebida = linha.situacao === 'recebido' || Boolean(txPagaMatch);
+        const isPacienteOutroMes = amParcela.ano !== amAprovacao.ano || amParcela.mes !== amAprovacao.mes;
+        parcelas.push({
+          orcamentoId: orcamento.id,
+          pacienteId: orcamento.pacienteId,
+          pacienteNome: orcamento.pacienteNome || 'Paciente',
+          numeroParcela: idx + 1,
+          totalParcelas: diretas.length,
+          valor: txPagaMatch ? Number(txPagaMatch.valor || linha.valor) : linha.valor,
+          dataVencimento: linha.dataVencimentoIso!,
+          dataBr: linha.vencimento,
+          ano: amParcela.ano,
+          mes0Indexed: amParcela.mes,
+          metodo: linha.meio === 'boleto_parcelado' ? 'boleto' : linha.meio,
+          status: isRecebida ? 'pago' : 'a_vencer',
+          origemFechamentoAnoMes: mesFechamentoStr,
+          isPacienteOutroMes,
+          descricao: linha.descricao,
+        });
+      });
+      if (parcelas.length > 0) return parcelas;
+    }
+  }
 
   // 1. Parser de Vencimentos Explícitos em texto: ex: "(Vencimentos: 05/11/2026, 05/12/2026, 05/01/2027...)"
   if (typeof formasRaw === 'string' && /Vencimentos:/i.test(formasRaw)) {

@@ -24,6 +24,7 @@ import { useConfiguracoes } from '@/hooks/useConfiguracoes';
 import { useConfiguracoesContrato } from '@/hooks/useConfiguracoesContrato';
 import { useOrcamentos } from '@/hooks/useOrcamentos';
 import { extrairTodasParcelasOrcamento } from '@/utils/orcamentoParcelasPrevisao';
+import { transacaoGeraInadimplenciaPaciente } from '@/utils/sincronizacaoFinanceira';
 import { gerarPayloadPix } from '@/utils/pixPayload';
 import { openWhatsApp } from '@/lib/whatsapp';
 import { formatMoney } from '@/utils/exportCsv';
@@ -60,8 +61,9 @@ export const Inadimplencia = () => {
     const hoje = new Date();
     hoje.setHours(0, 0, 0, 0);
 
+    // Somente obrigações diretas do paciente (exclui cartão autorizado/operadora, Capim e parceria — Req 11 & 13)
     const pendentesTransacoes = (transacoes || [])
-      .filter((t) => t && t.tipo === 'receita' && (t?.status === 'pendente' || t?.status === 'vencido'))
+      .filter((t) => t && t.tipo === 'receita' && (t?.status === 'pendente' || t?.status === 'vencido') && transacaoGeraInadimplenciaPaciente(t))
       .map((t) => {
         const venc = new Date((t.vencimento as any) || t.data);
         const dias = diasAtraso(venc);

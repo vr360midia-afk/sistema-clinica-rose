@@ -153,7 +153,7 @@ export const CardSimulacaoTaxasCartao: React.FC<CardSimulacaoTaxasCartaoProps> =
             </span>
           ) : (
             <span className="text-[9px] text-emerald-700 dark:text-emerald-300 font-semibold block">
-              Entrada líquida no caixa
+              Receita líquida total estimada (não representa caixa recebido)
             </span>
           )}
         </div>

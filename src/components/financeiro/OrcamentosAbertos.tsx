@@ -41,6 +41,8 @@ import { useDentalSystem } from '@/context/DentalSystemContext';
 import { useConfiguracoes } from '@/hooks/useConfiguracoes';
 import { useConfiguracoesContrato } from '@/hooks/useConfiguracoesContrato';
 import { gerarPayloadPix } from '@/utils/pixPayload';
+import { construirUrlPublicaOrcamento } from '@/utils/orcamentoEngine';
+import { parseCondicoesPagamento, gerarTextoWhatsAppCondicoes, obterTextoCondicaoParaContrato } from '@/utils/orcamentoCondicoes';
 import { openWhatsApp } from '@/lib/whatsapp';
 import { calcularSaldoOrcamento } from '@/utils/orcamentoSaldo';
 import { isDataNoMesString, ehTransacaoPaga } from '@/utils/financeiroCalculos';
@@ -138,17 +140,30 @@ export const OrcamentosAbertos = ({ selectedMonth, onLancarPagamento, initialVis
     const primeiroNome = (paciente?.nome || orc.pacienteNome || 'Cliente').trim().split(' ')[0];
     const valorNum = Number(orc.total || 0);
     const tituloPlano = orc.titulo || 'Plano de Tratamento';
-    const linkProposta = orc.tokenAssinatura
-      ? `${window.location.origin}/orcamento-online/${orc.tokenAssinatura}`
-      : null;
+    const linkProposta =
+      orc.tokenAssinatura && (orc.identificador || orc.id)
+        ? construirUrlPublicaOrcamento({
+            pacienteNome: paciente?.nome || orc.pacienteNome || 'paciente',
+            identificador: orc.identificador || `ORC-${orc.id.slice(0, 8).toUpperCase()}`,
+            token: orc.tokenAssinatura,
+          })
+        : null;
+
+    const condicoesParsed = parseCondicoesPagamento(orc.formasPagamento, valorNum);
+    const textoCondicoes =
+      condicoesParsed.length > 0
+        ? gerarTextoWhatsAppCondicoes(condicoesParsed, valorNum)
+        : orc.formasPagamento
+          ? `💳 *Condições Previstas:* ${obterTextoCondicaoParaContrato(orc.formasPagamento)}`
+          : null;
 
     const linhas = [
       `Olá, ${primeiroNome}! Tudo bem? Esperamos que sim.`,
       '',
       `Passando da equipe da *${nomeClinica}* para saber se você conseguiu analisar a proposta do seu tratamento:`,
       `📋 *Plano:* ${tituloPlano}`,
-      `💰 *Valor Total da Proposta:* ${formatMoney(valorNum)}`,
-      orc.formasPagamento ? `💳 *Condições Previstas:* ${orc.formasPagamento}` : null,
+      !orc.ocultarValorTotal ? `💰 *Valor Total da Proposta:* ${formatMoney(valorNum)}` : null,
+      !orc.ocultarValorTotal ? textoCondicoes : null,
       '',
       linkProposta
         ? `🔗 *Você pode revisar a proposta completa e aprovar online pelo link:*\n${linkProposta}\n`
@@ -591,12 +606,15 @@ export const OrcamentosAbertos = ({ selectedMonth, onLancarPagamento, initialVis
                 const isRascunho = orc.status === 'rascunho' || orc.status === 'em_revisao';
                 const itensCount = Array.isArray(orc.itens) ? orc.itens.length : 0;
 
-                const condicoesTexto =
+                const condicoesTextoRaw =
                   orc.formasPagamento ||
                   (orc as any).formas_pagamento ||
                   (orc as any).condicaoEscolhida?.descricao ||
                   (orc as any).condicaoEscolhida?.nome ||
                   (orc.observacoes ? orc.observacoes.slice(0, 60) + '...' : null);
+                const condicoesTexto = condicoesTextoRaw
+                  ? obterTextoCondicaoParaContrato(condicoesTextoRaw)
+                  : null;
 
                 return (
                   <div

@@ -13,15 +13,20 @@ const chavePaciente = (o: { pacienteId?: string | null; pacienteNome?: string | 
 
 const ehReceitaPaga = (t: any) => {
   if (t?.tipo !== 'receita') return false;
+  const metodo = String(t?.metodoPagamento || t?.metodo_pagamento || '').toLowerCase().trim();
+  // Parceria é compensação, NUNCA recebimento em dinheiro!
+  if (metodo === 'parceria') return false;
   const s = String(t?.status || '').toLowerCase().trim();
   return s === 'pago' || s === 'quitado' || s === 'paga' || s === 'quitada' || s === 'concluido';
 };
 
 const ehReceitaPendente = (t: any) => {
   if (t?.tipo !== 'receita') return false;
+  const metodo = String(t?.metodoPagamento || t?.metodo_pagamento || '').toLowerCase().trim();
+  if (metodo === 'parceria') return false;
   const s = String(t?.status || '').toLowerCase().trim();
-  if (s === 'cancelado' || s === 'cancelada' || s === 'estornado' || s === 'estornada') return false;
-  return s === 'pendente' || s === 'vencido' || s === 'aguardando' || s === '';
+  if (s === 'cancelado' || s === 'cancelada' || s === 'estornado' || s === 'estornada' || s === 'parceria') return false;
+  return s === 'pendente' || s === 'vencido' || s === 'aguardando' || s === 'autorizado' || s === 'aguardando_repasse' || s === '';
 };
 
 /**

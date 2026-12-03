@@ -36,6 +36,7 @@ import { useOrcamentos, Orcamento } from '@/hooks/useOrcamentos';
 import { useDentalSystem } from '@/context/DentalSystemContext';
 import { calcularSaldoOrcamento } from '@/utils/orcamentoSaldo';
 import { ehTransacaoPaga, ehTransacaoPendente, isDataNoMesString } from '@/utils/financeiroCalculos';
+import { transacaoGeraInadimplenciaPaciente } from '@/utils/sincronizacaoFinanceira';
 import { formatMoney } from '@/utils/exportCsv';
 import { ModalReceberPagamento } from './ModalReceberPagamento';
 import { ModalConciliarOrcamento } from './ModalConciliarOrcamento';
@@ -154,8 +155,9 @@ export const TratamentosEmPagamento = ({ selectedMonth, onLancarPagamento }: Pro
         const pendentes = transacoesVinculadas.filter((t) => ehTransacaoPendente(t));
         const pagas = transacoesVinculadas.filter((t) => ehTransacaoPaga(t));
 
-        // Detecta parcelas vencidas
+        // Detecta parcelas vencidas (SOMENTE obrigações diretas do paciente — cartão autorizado, Capim e Parceria NÃO geram inadimplência contra o paciente)
         const hasVencida = pendentes.some((t) => {
+          if (!transacaoGeraInadimplenciaPaciente(t as any)) return false;
           const dt = t.vencimento ? new Date(t.vencimento) : new Date(t.data);
           dt.setHours(0, 0, 0, 0);
           return dt < hoje;

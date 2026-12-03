@@ -56,6 +56,9 @@ export function isDataNoMesString(data: any, mesAnoStr: string): boolean {
  */
 export function ehTransacaoPaga(t: any): boolean {
   if (!t) return false;
+  const metodo = String(t.metodoPagamento || t.metodo_pagamento || '').toLowerCase().trim();
+  // Parceria é compensação e não entra como recebimento em dinheiro no caixa
+  if (t.tipo === 'receita' && metodo === 'parceria') return false;
   const s = String(t.status || '').toLowerCase().trim();
   return s === 'pago' || s === 'quitado' || s === 'paga' || s === 'quitada' || s === 'concluido';
 }
@@ -65,9 +68,11 @@ export function ehTransacaoPaga(t: any): boolean {
  */
 export function ehTransacaoPendente(t: any): boolean {
   if (!t) return false;
+  const metodo = String(t.metodoPagamento || t.metodo_pagamento || '').toLowerCase().trim();
+  if (t.tipo === 'receita' && metodo === 'parceria') return false;
   const s = String(t.status || '').toLowerCase().trim();
-  if (s === 'cancelado' || s === 'cancelada' || s === 'estornado' || s === 'estornada') return false;
-  return s === 'pendente' || s === 'vencido' || s === 'aguardando' || s === '';
+  if (s === 'cancelado' || s === 'cancelada' || s === 'estornado' || s === 'estornada' || s === 'parceria') return false;
+  return s === 'pendente' || s === 'vencido' || s === 'aguardando' || s === 'autorizado' || s === 'aguardando_repasse' || s === '';
 }
 
 export interface ResumoFinanceiroMes {

@@ -34,6 +34,18 @@ import {
   type CondicaoPagamento,
   type ItemFormaComposta,
 } from './orcamentoCondicoes';
+import {
+  type PropostaComercialCanonica,
+  type ResumoFinanceiroContratual,
+  gerarResumoFinanceiroContratual,
+  gerarDescricaoEstruturadaProposta,
+  sanitizarPropostaParaPublico,
+  converterCondicaoLegadaParaPropostaV3,
+  reaisParaCentavos,
+  formatarCentavos,
+  isMeioCartao,
+  isMeioPix,
+} from './composicaoFinanceira';
 
 export {
   identificarTipoDocumento,
@@ -92,6 +104,11 @@ export interface ContratoParcela {
   status?: string;
   payloadPix?: string;
   qrCodePixUrl?: string;
+  obrigacaoId?: string;
+  agrupado?: boolean;
+  meioCanonico?: string;
+  situacaoCanonica?: string;
+  permiteQrCodePix?: boolean;
 }
 
 export interface ContratoDadosPaciente {
@@ -222,6 +239,8 @@ export interface ContratoDadosFinanceiro {
   valorParcela: number;
   metodoParcelamento?: string;
   cardsPagamento?: ContratoCardPagamento[];
+  propostaV3?: PropostaComercialCanonica;
+  resumoContratual?: ResumoFinanceiroContratual;
 }
 
 export interface ContratoTermoUsoImagem {
@@ -496,6 +515,8 @@ export const limparFormaPagamentoParaContrato = (texto?: any): string => {
   }
 
   const limpo = String(str)
+    // 0. Remove tags de taxa entre colchetes como "[taxa: R$ 544,00 / 13.6%]" ou "[taxa: 2.5%]"
+    .replace(/\s*\[\s*taxa\s*:[^\]]*\]/gi, '')
     // 1. Remove blocos de taxa como "(Taxa PagBank: 10.7% / R$ 267,50)", "(Taxa 10.7%: R$ 267,50)", "(Taxa: 10.7%)", etc.
     .replace(/\s*\(\s*Taxa[^)]*\)/gi, '')
     // 2. Remove padrões como " - Taxa 10.7%: R$ 267,50"
@@ -535,6 +556,47 @@ export const limparFormaPagamentoParaContrato = (texto?: any): string => {
 export const obterCardsResumoPagamento = (snapshot?: Partial<ContratoSnapshot> | null): ContratoCardPagamento[] => {
   if (!snapshot || !snapshot.financeiro) return [];
   const financeiro = snapshot.financeiro;
+
+  // FONTE ÚNICA CANÔNICA V3 (Req 9):
+  // Apresenta cada meio de pagamento pelo nome correto, UMA ÚNICA VEZ, sem duplicar cartão
+  // e sem nomenclaturas genéricas ("Forma 1", "Parcelamento Restante", "PIX Final").
+  const propostaV3: PropostaComercialCanonica | undefined =
+    financeiro.propostaV3 || (financeiro as any)?.condicaoEscolhida?.propostaV3;
+  const resumoV3: ResumoFinanceiroContratual | undefined =
+    financeiro.resumoContratual || (propostaV3 ? gerarResumoFinanceiroContratual(propostaV3) : undefined);
+
+  if (resumoV3 && Array.isArray(resumoV3.blocos) && resumoV3.blocos.length > 0) {
+    return resumoV3.blocos.map((bloco) => {
+      const rotulo = bloco.finalidadeLabel
+        ? `${bloco.meioNome} (${bloco.finalidadeLabel}):`
+        : `${bloco.meioNome}:`;
+      const isQuitado =
+        bloco.situacao === 'recebido' ||
+        bloco.situacao === 'liquidado_operadora' ||
+        bloco.situacao === 'repasse_recebido' ||
+        bloco.situacao === 'cumprido';
+      const tipoCard: ContratoCardPagamento['tipo'] =
+        bloco.finalidadeLabel === 'Entrada'
+          ? 'entrada'
+          : isMeioCartao(bloco.meio) || bloco.meio === 'pix_parcelado' || bloco.meio === 'boleto_parcelado'
+            ? 'parcelamento'
+            : resumoV3.blocos.length === 1
+              ? 'unico'
+              : 'final';
+
+      return {
+        id: bloco.id,
+        rotulo,
+        valorFormatado: bloco.resumoPrincipal,
+        tipo: tipoCard,
+        metodo: bloco.meioNome,
+        detalhe: bloco.detalheVencimento,
+        pago: isQuitado,
+        statusBadge: bloco.situacaoLabel,
+      };
+    });
+  }
+
   const formasTexto = limparFormaPagamentoParaContrato(
     obterTextoCondicaoParaContrato(financeiro.formaPagamento || snapshot.orcamento?.formasPagamento) || ''
   ).trim();
@@ -1140,6 +1202,38 @@ export interface ParamsGerarParcelasCronograma {
  * 4. PIX Parcelado (parcelas mensais sucessivas com QR Code por parcela)
  * A soma das parcelas corresponde rigorosamente ao valor total contratado.
  */
+function resolverPropostaV3DeCondicao(
+  condicao: CondicaoPagamento | null | undefined,
+  total: number
+): PropostaComercialCanonica | null {
+  if (!condicao) return null;
+  if (condicao.propostaV3 && Array.isArray(condicao.propostaV3.formas) && condicao.propostaV3.formas.length > 0) {
+    return condicao.propostaV3;
+  }
+  const totalCent = reaisParaCentavos(total || condicao.valorTotal || 0);
+  // Se houver formasCompostas explícitas válidas, prioriza elas sobre resíduos de entrada_saldo
+  if (Array.isArray(condicao.formasCompostas) && condicao.formasCompostas.some((f) => Number(f?.valor) > 0)) {
+    return converterCondicaoLegadaParaPropostaV3(
+      { ...condicao, valorTotal: total || condicao.valorTotal },
+      totalCent
+    );
+  }
+  // Se o texto descritivo contiver formas compostas estruturadas que batem com o total, extrai antes de converter
+  if (condicao.descricao) {
+    const extraidas = extrairFormasCompostasDeTextoEstrito(condicao.descricao, total || condicao.valorTotal || 0);
+    if (extraidas && extraidas.length > 0) {
+      return converterCondicaoLegadaParaPropostaV3(
+        { ...condicao, tipo: 'personalizado', valorTotal: total || condicao.valorTotal, formasCompostas: extraidas },
+        totalCent
+      );
+    }
+  }
+  return converterCondicaoLegadaParaPropostaV3(
+    { ...condicao, valorTotal: total || condicao.valorTotal },
+    totalCent
+  );
+}
+
 export function gerarParcelasCronogramaFinanceiro(params: ParamsGerarParcelasCronograma): {
   parcelas: ContratoParcela[];
   entrada: number;
@@ -1148,6 +1242,72 @@ export function gerarParcelasCronogramaFinanceiro(params: ParamsGerarParcelasCro
   metodoParcelamento: string;
 } {
   const { condicao, total, hoje = new Date(), dataAprovacao, clinica, contratoId = '' } = params;
+
+  // FONTE ÚNICA CANÔNICA V3 (Req 7, 8, 9, 10, 11):
+  // - Converte automaticamente condições legadas (v1/v2) quando gerando novo contrato/cronograma
+  // - Cartão agrupado em 1 única linha por transação (SEM QR Code PIX)
+  // - PIX Parcelado / Boleto Parcelado com parcelas individuais e centavos determinísticos
+  // - QR Code PIX gerado EXCLUSIVAMENTE para obrigações PIX não quitadas e não canceladas
+  const propostaEfetivaV3 = resolverPropostaV3DeCondicao(condicao, total);
+  if (propostaEfetivaV3 && Array.isArray(propostaEfetivaV3.formas) && propostaEfetivaV3.formas.length > 0) {
+    const resumo = gerarResumoFinanceiroContratual(propostaEfetivaV3);
+    const chaveValida =
+      clinica?.chavePix &&
+      clinica.chavePix !== 'Chave da clínica sob consulta' &&
+      validarChavePix(clinica.chavePix).valido
+        ? clinica.chavePix
+        : '';
+
+    const parcelasV3: ContratoParcela[] = resumo.cronograma.map((linha) => {
+      let payloadPix: string | undefined;
+      let qrCodePixUrl: string | undefined;
+
+      if (linha.permiteQrCodePix && chaveValida && linha.valor > 0) {
+        const pay = gerarPayloadPix({
+          chave: chaveValida,
+          tipoChave: clinica?.tipoChavePix,
+          nomeFavorecido: clinica?.favorecidoPix || clinica?.nome,
+          cidade:
+            clinica?.cidade && !clinica.cidade.toUpperCase().includes('SAO PAULO')
+              ? clinica.cidade
+              : 'MACEIO',
+          valor: linha.valor,
+          descricao: `Parc ${linha.numero} CTR-${contratoId}`.slice(0, 25),
+        });
+        payloadPix = pay || undefined;
+        qrCodePixUrl = pay ? gerarQrCodePixUrl(pay, 280) : undefined;
+      }
+
+      return {
+        numero: linha.numero,
+        descricao: linha.descricao,
+        vencimento: linha.vencimento,
+        valor: linha.valor,
+        metodo: linha.meioNome,
+        status: linha.situacaoLabel,
+        payloadPix,
+        qrCodePixUrl,
+        obrigacaoId: linha.obrigacaoId,
+        agrupado: linha.agrupado,
+        meioCanonico: linha.meio,
+        situacaoCanonica: linha.situacao,
+        permiteQrCodePix: linha.permiteQrCodePix,
+      };
+    });
+
+    const entradaV3 = propostaEfetivaV3.formas
+      .filter((f) => f.finalidade === 'entrada' || f.finalidade === 'sinal')
+      .reduce((acc, f) => acc + f.valor, 0);
+
+    return {
+      parcelas: parcelasV3,
+      entrada: Number(entradaV3.toFixed(2)),
+      quantidadeParcelas: parcelasV3.length,
+      valorParcela: parcelasV3[0]?.valor || total,
+      metodoParcelamento: parcelasV3[0]?.metodo || 'PIX',
+    };
+  }
+
   const primDataVenc = condicao.dataPrimeiroVencimento ? parseDataIsoOuBr(condicao.dataPrimeiroVencimento) : null;
   const diaVencPadrao = Math.min(31, Math.max(1, condicao.diaVencimento || (primDataVenc ? primDataVenc.getDate() : 10)));
   const dataBaseVenc = primDataVenc || hoje;
@@ -2144,7 +2304,7 @@ export const mapearDadosContrato = ({
   // Extrai a condição de pagamento estruturada e aprovada com rastreabilidade total
   const formasRaw = orcamento?.formasPagamento || orcamento?.formas_pagamento || '';
   const condicoesParsed = parseCondicoesPagamento(formasRaw, totalAprovadoBase);
-  const condicaoAtiva: CondicaoPagamento | null =
+  let condicaoAtiva: CondicaoPagamento | null =
     extrairCondicaoEscolhida(orcamento) ||
     (orcamento && typeof orcamento === 'object' && 'condicaoEscolhida' in orcamento && (orcamento as any).condicaoEscolhida) ||
     obterCondicaoAtiva(condicoesParsed);
@@ -2212,6 +2372,12 @@ export const mapearDadosContrato = ({
   const hoje = new Date();
 
   if (condicaoAtiva) {
+    if (!condicaoAtiva.propostaV3) {
+      const resolvida = resolverPropostaV3DeCondicao(condicaoAtiva, total);
+      if (resolvida) {
+        condicaoAtiva = { ...condicaoAtiva, propostaV3: resolvida };
+      }
+    }
     // 4.1 Utiliza prioritariamente a condição de pagamento comercialmente aprovada pelo paciente
     const cronoGerado = gerarParcelasCronogramaFinanceiro({
       condicao: condicaoAtiva,
@@ -2602,12 +2768,14 @@ export const mapearDadosContrato = ({
     if (isCartao) {
       return {
         ...parc,
-        vencimento: 'Fatura do Cartão',
+        vencimento: parc.meioCanonico === 'cartao_debito' ? (parc.vencimento || 'Débito à vista') : 'Fatura do cartão',
+        payloadPix: undefined,
+        qrCodePixUrl: undefined,
       };
     }
 
-    const isPaga = Boolean(parc.status && /paga|pago|quitad/i.test(parc.status));
-    if (isPaga) {
+    const isPaga = Boolean(parc.status && /paga|pago|quitad|recebido|liquidado|repasse recebido|cancelad/i.test(parc.status));
+    if (isPaga || parc.permiteQrCodePix === false) {
       return {
         ...parc,
         payloadPix: undefined,
@@ -2615,8 +2783,9 @@ export const mapearDadosContrato = ({
       };
     }
 
-    const isPix = isMetodoPix(parc.metodo, parc.descricao) || (formaTemPix && !/boleto|dinheiro|transfer/i.test(parc.metodo || ''));
-    if (chavePixParaParcela && isPix && parc.valor > 0) {
+    const isNaoPix = /boleto|dinheiro|transfer|capim|parceria/i.test(parc.metodo || '');
+    const isPix = !isNaoPix && (isMetodoPix(parc.metodo, parc.descricao) || (formaTemPix && !parc.metodo));
+    if (chavePixParaParcela && isPix && parc.valor > 0 && !parc.payloadPix) {
       const payload = gerarPayloadPix({
         chave: chavePixParaParcela,
         tipoChave: dadosClinica?.tipoChavePix,
@@ -2684,6 +2853,16 @@ export const mapearDadosContrato = ({
     entrada = 0;
   }
 
+  const propostaV3Sanitizada = condicaoAtiva?.propostaV3
+    ? sanitizarPropostaParaPublico(condicaoAtiva.propostaV3)
+    : undefined;
+  const resumoContratualV3 = propostaV3Sanitizada
+    ? gerarResumoFinanceiroContratual(propostaV3Sanitizada)
+    : undefined;
+  const formaLimpaFinal = propostaV3Sanitizada
+    ? gerarDescricaoEstruturadaProposta(propostaV3Sanitizada)
+    : formaLimpa;
+
   const dadosFinanceiro: ContratoDadosFinanceiro = {
     subtotal,
     desconto,
@@ -2691,8 +2870,8 @@ export const mapearDadosContrato = ({
     total,
     valorTotal: total,
     totalExtenso,
-    formaPagamento: formaLimpa,
-    entrada,
+    formaPagamento: formaLimpaFinal,
+    entrada: propostaV3Sanitizada ? 0 : entrada,
     parcelas: parcelas.map((p) => {
       let m = p.metodo ? limparFormaPagamentoParaContrato(p.metodo) : p.metodo;
       let d = limparFormaPagamentoParaContrato(p.descricao);
@@ -2711,6 +2890,8 @@ export const mapearDadosContrato = ({
     quantidadeParcelas,
     valorParcela,
     metodoParcelamento: parcelamentoMetodoDetectado ? limparFormaPagamentoParaContrato(parcelamentoMetodoDetectado) : undefined,
+    propostaV3: propostaV3Sanitizada,
+    resumoContratual: resumoContratualV3,
   };
 
   // Detecção e estruturação do modelo de contrato (Endodontia / Lentes / Geral)
@@ -3691,7 +3872,47 @@ export const gerarHtmlContrato = (snapshot: ContratoSnapshot): string => {
         })()}"</strong>.
       </p>
 
-      ${financeiro.entrada > 0 ? `
+      ${(() => {
+        const resumoV3Html: ResumoFinanceiroContratual | null =
+          financeiro.resumoContratual ||
+          (financeiro.propostaV3 ? gerarResumoFinanceiroContratual(financeiro.propostaV3) : null);
+
+        if (resumoV3Html && resumoV3Html.blocos.length > 0) {
+          const blocosHtml = resumoV3Html.blocos
+            .map(
+              (b) => `
+              <div style="padding: 8px 10px; border: 1px solid #e5e7eb; border-radius: 6px; background: #ffffff; margin-bottom: 6px; page-break-inside: avoid; break-inside: avoid;">
+                <div style="display: flex; justify-content: space-between; align-items: baseline; gap: 8px;">
+                  <strong style="font-size: 11.5px; color: #111827;">${b.meioNome}${b.finalidadeLabel ? ` (${b.finalidadeLabel})` : ''}</strong>
+                  <strong style="font-size: 12px; color: #111827;">${formatarCentavos(b.valorCentavos)}</strong>
+                </div>
+                <div style="font-size: 10.5px; color: #374151; margin-top: 2px;">${b.resumoPrincipal}</div>
+                <div style="font-size: 10px; color: #4b5563; margin-top: 2px;">${b.detalheVencimento}</div>
+                <div style="font-size: 10px; color: #1f2937; margin-top: 2px;"><strong>Situação:</strong> ${b.situacaoLabel}</div>
+              </div>
+            `
+            )
+            .join('');
+
+          return `
+            <div class="evitar-corte" style="margin: 10px 0; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 8px; background-color: #f8fafc; font-family: Arial, sans-serif; page-break-inside: avoid; break-inside: avoid;">
+              <div style="font-size: 10.5px; font-weight: bold; text-transform: uppercase; letter-spacing: 0.5px; color: #0f172a; margin-bottom: 8px;">
+                Composição Financeira Oficial do Tratamento
+              </div>
+              ${blocosHtml}
+              <div style="margin-top: 8px; padding-top: 8px; border-top: 1px solid #cbd5e1; font-size: 10.5px; color: #111827; line-height: 1.55;">
+                <div style="display: flex; justify-content: space-between;"><span><strong>Total contratado:</strong></span><strong>${formatarCentavos(resumoV3Html.totalContratadoCentavos)}</strong></div>
+                ${resumoV3Html.valorAutorizadoCartaoCentavos > 0 ? `<div style="display: flex; justify-content: space-between; color: #0369a1;"><span>Valor autorizado no cartão:</span><strong>${formatarCentavos(resumoV3Html.valorAutorizadoCartaoCentavos)}</strong></div>` : ''}
+                ${resumoV3Html.valorLiquidadoCartaoCentavos > 0 ? `<div style="display: flex; justify-content: space-between; color: #047857;"><span>Valor liquidado no cartão pela operadora:</span><strong>${formatarCentavos(resumoV3Html.valorLiquidadoCartaoCentavos)}</strong></div>` : ''}
+                ${resumoV3Html.valorFinanciamentoExternoCentavos > 0 ? `<div style="display: flex; justify-content: space-between; color: #1d4ed8;"><span>Financiamento externo (obrigação perante a financeira Capim):</span><strong>${formatarCentavos(resumoV3Html.valorFinanciamentoExternoCentavos)}</strong></div>` : ''}
+                ${resumoV3Html.valorParceriaCentavos > 0 ? `<div style="display: flex; justify-content: space-between; color: #6d28d9;"><span>Compensação por parceria (sem desembolso financeiro):</span><strong>${formatarCentavos(resumoV3Html.valorParceriaCentavos)}</strong></div>` : ''}
+                <div style="display: flex; justify-content: space-between; color: #0f172a;"><span><strong>Saldo a pagar diretamente à clínica:</strong></span><strong>${formatarCentavos(resumoV3Html.saldoDiretoClinicaCentavos)}</strong></div>
+              </div>
+            </div>
+          `;
+        }
+
+        return financeiro.entrada > 0 ? `
         <p class="paragrafo">
           ${todasIguais ? `
             O plano financeiro pactuado compreende o pagamento de uma <strong>Entrada inicial de ${formatMoney(financeiro.entrada)}</strong> e o saldo remanescente de <strong>${formatMoney(valorTotalReal - financeiro.entrada)}</strong> dividido em <strong>${financeiro.quantidadeParcelas} (${financeiro.quantidadeParcelas === 1 ? 'uma única parcela' : `${financeiro.quantidadeParcelas} parcelas mensais sucessivas`})</strong> no valor de <strong>${formatMoney(financeiro.valorParcela)}</strong>${financeiro.quantidadeParcelas > 1 ? ' cada' : ''}, ${apenasCartao ? 'com lançamentos processados na fatura do cartão conforme cronograma oficial a seguir:' : 'com vencimentos discriminados no cronograma oficial a seguir:'}
@@ -3714,7 +3935,8 @@ export const gerarHtmlContrato = (snapshot: ContratoSnapshot): string => {
             O plano financeiro compreende as etapas e parcelas discriminadas detalhadamente com seus respectivos valores, vencimentos e formas no cronograma a seguir:
           `}
         </p>
-      `}
+      `;
+      })()}
 
       ${temAlgumPix ? (() => {
       // Seleciona chave PIX válida real da clínica e rejeita expressamente valores padrão ou fictícios
@@ -3802,6 +4024,16 @@ export const gerarHtmlContrato = (snapshot: ContratoSnapshot): string => {
         `;
       }
 
+      // Evita QR Code PIX duplicado: quando a tabela de cronograma abaixo já apresenta os QR Codes
+      // individuais das obrigações PIX a vencer, exibe acima apenas os dados cadastrais da chave PIX.
+      if (parcelasPixNaoPagas.length > 0 && parcelasEfetivas.length > 0) {
+        return `
+      <div class="box-pix evitar-corte" style="margin: 8px 0; padding: 8px 12px; border: 1px dashed #0284c7; background-color: #f0f9ff; border-radius: 6px; font-family: Arial, sans-serif; font-size: 10.5px; color: #0c4a6e; page-break-inside: avoid !important; break-inside: avoid !important;">
+        <strong>Dados Oficiais PIX da Clínica:</strong> Chave <span style="font-family: monospace; font-weight: bold;">${chavePixContrato}</span> • Favorecido: <strong>${clinica?.favorecidoPix || clinica?.nome}</strong>${clinica?.bancoPix ? ` • ${clinica.bancoPix}` : ''}. Os QR Codes individuais (padrão Bacen) constam exclusivamente nas linhas PIX a vencer do cronograma abaixo.
+      </div>
+        `;
+      }
+
       return `
       <!-- Detalhamento Oficial para Pagamento via PIX com QR Code -->
       <div class="box-pix evitar-corte" style="margin: 8px 0; padding: 10px 14px; border: 1.5px dashed #0284c7; background-color: #f0f9ff; border-radius: 8px; font-family: Arial, sans-serif; font-size: 11px; color: #0369a1; page-break-inside: avoid !important; break-inside: avoid !important;">
@@ -3877,22 +4109,23 @@ export const gerarHtmlContrato = (snapshot: ContratoSnapshot): string => {
         <tbody>
           ${parcelasEfetivas.map((parc) => {
       const isCartao = isMetodoCartao(parc.metodo, parc.descricao) || (parc.vencimento && /fatura/i.test(parc.vencimento));
-      const vencTexto = isCartao ? 'Fatura do Cartão' : (parc.vencimento || '-');
-      const isOutroMetodoNaoPix = /boleto|dinheiro|transfer|capim/i.test(parc.metodo || '');
-      const isPix = !isCartao && !isOutroMetodoNaoPix && (isMetodoPix(parc.metodo, parc.descricao) || (!parc.metodo && temAlgumPix));
-      const temStatusExplicitoNaoPago = Boolean(parc.status && /pendente|vencer|autoriz|vencid/i.test(parc.status));
+      const vencTexto = isCartao ? (parc.meioCanonico === 'cartao_debito' ? (parc.vencimento || 'Débito à vista') : 'Fatura do cartão') : (parc.vencimento || '-');
+      const isOutroMetodoNaoPix = /boleto|dinheiro|transfer|capim|parceria/i.test(parc.metodo || '');
+      const isPix = parc.permiteQrCodePix !== false && !isCartao && !isOutroMetodoNaoPix && (isMetodoPix(parc.metodo, parc.descricao) || (!parc.metodo && temAlgumPix));
+      const temStatusExplicitoNaoPago = Boolean(parc.status && /pendente|vencer|autoriz|vencid|aguardando|parcial|aprovad|formaliz|recusad|estornad|cancelad/i.test(parc.status));
       const isPaga = Boolean(
-        (parc.status && /paga|pago|quitad/i.test(parc.status)) ||
-        (parc.descricao && /quitad|pago|paga/i.test(parc.descricao)) ||
-        (parc.metodo && /quitad|pago|paga/i.test(parc.metodo)) ||
-        (!temStatusExplicitoNaoPago && /quitad|pago|paga/i.test(financeiro.formaPagamento || '') && (parcelasEfetivas?.length === 1 || !parc.descricao?.toLowerCase().includes('entrada'))) ||
-        (!temStatusExplicitoNaoPago && /quitad|pago|paga/i.test(orcamento?.formasPagamento || '') && (parcelasEfetivas?.length === 1 || !parc.descricao?.toLowerCase().includes('entrada')))
+        (parc.status && /^(paga|pago|quitad[oa]|recebido|liquidado pela operadora|repasse recebido)$/i.test(parc.status.trim())) ||
+        parc.situacaoCanonica === 'recebido' ||
+        parc.situacaoCanonica === 'liquidado_operadora' ||
+        parc.situacaoCanonica === 'repasse_recebido' ||
+        (!temStatusExplicitoNaoPago && parc.status && /paga|pago|quitad/i.test(parc.status))
       );
+      const isCancelada = Boolean(parc.status && /cancelad|estornad|recusad/i.test(parc.status));
 
-      let parcPayload = isPaga ? '' : (parc.payloadPix || '');
-      let parcQrCode = isPaga ? '' : (parc.qrCodePixUrl || '');
+      let parcPayload = isPaga || isCancelada || !isPix ? '' : (parc.payloadPix || '');
+      let parcQrCode = isPaga || isCancelada || !isPix ? '' : (parc.qrCodePixUrl || '');
 
-      if (!isPaga && isPix && !parcPayload && clinica?.chavePix && clinica?.chavePix !== 'Chave da clínica sob consulta' && parc.valor > 0) {
+      if (!isPaga && !isCancelada && isPix && !parcPayload && clinica?.chavePix && clinica?.chavePix !== 'Chave da clínica sob consulta' && parc.valor > 0) {
         const numIdContrato = orcamento?.numeroIdentificador || snapshot?.contratoId || '';
         parcPayload = gerarPayloadPix({
           chave: clinica?.chavePix || '',
@@ -3905,17 +4138,21 @@ export const gerarHtmlContrato = (snapshot: ContratoSnapshot): string => {
         parcQrCode = parcPayload ? gerarQrCodePixUrl(parcPayload, 280) : '';
       }
 
+      const descColuna = limparFormaPagamentoParaContrato(parc.descricao || `Parcela ${parc.numero}`);
+      const metodoColuna = parc.metodo ? limparFormaPagamentoParaContrato(parc.metodo) : '';
+      const mostrarMetodoAposDesc = metodoColuna && !descColuna.toLowerCase().includes(metodoColuna.toLowerCase());
+
       return `
             <tr class="evitar-corte" style="page-break-inside: avoid !important; break-inside: avoid !important;">
               <td class="col-num">${parc.numero}</td>
-              <td><strong>${limparFormaPagamentoParaContrato(parc.descricao || `Parcela ${parc.numero}`)}</strong> ${parc.metodo ? `— ${limparFormaPagamentoParaContrato(parc.metodo)}` : ''}</td>
+              <td><strong>${descColuna}</strong>${mostrarMetodoAposDesc ? ` — ${metodoColuna}` : ''}</td>
               <td style="text-align: center;"><strong>${vencTexto}</strong></td>
               <td class="col-money"><strong>${formatMoney(parc.valor)}</strong></td>
               ${temAlgumPix ? `
                 <td style="text-align: center; vertical-align: middle; padding: 4px 6px;">
                   ${isPaga ? `
                     <span style="display: inline-block; padding: 2px 6px; background: #ecfdf5; color: #059669; border: 1px solid #a7f3d0; border-radius: 4px; font-size: 9.5px; font-weight: bold;">
-                      ✔ Quitado
+                      ✔ ${parc.status || 'Recebido'}
                     </span>
                   ` : isPix && parcQrCode ? `
                     <div style="display: flex; flex-direction: column; align-items: center; gap: 3px;">
@@ -3934,7 +4171,7 @@ export const gerarHtmlContrato = (snapshot: ContratoSnapshot): string => {
                   `}
                 </td>
               ` : ''}
-              <td style="text-align: center; font-size: 10.5px;">${isPaga ? `<strong style="color: #059669;">Quitada</strong>` : (parc.status === 'Autorizado' ? `<strong style="color: #0284c7;">Autorizado</strong>` : `<span style="color: #64748b;">${parc.status || 'Pendente'}</span>`)}</td>
+              <td style="text-align: center; font-size: 10.5px;">${isPaga ? `<strong style="color: #059669;">${parc.status || 'Recebido'}</strong>` : (parc.status === 'Autorizado' ? `<strong style="color: #0284c7;">Autorizado</strong>` : `<span style="color: #64748b;">${parc.status || 'A vencer'}</span>`)}</td>
             </tr>
           `;
     }).join('')}

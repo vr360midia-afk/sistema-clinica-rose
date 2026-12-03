@@ -37,6 +37,7 @@ import { useConfiguracoes } from '@/hooks/useConfiguracoes';
 import { useOrcamentos } from '@/hooks/useOrcamentos';
 import { useMaquinasCartao, calcularTaxaCartao, sanitizarTaxaCartaoTransacao } from '@/hooks/useMaquinasCartao';
 import { calcularSaldosOrcamentos } from '@/utils/orcamentoSaldo';
+import { calcularPosicaoFinanceiraDetalhada } from '@/utils/sincronizacaoFinanceira';
 import { 
   calcularResumoFinanceiroMes, 
   isDataNoMesString, 
@@ -88,6 +89,7 @@ const Financeiro = () => {
 
   const [filtroTipo, setFiltroTipo] = useState<'todos' | 'receita' | 'despesa' | 'pix' | 'cartao' | 'pago' | 'pendente'>('todos');
   const [buscaTexto, setBuscaTexto] = useState('');
+  const [posicaoDetalhadaAberta, setPosicaoDetalhadaAberta] = useState(false);
   const {
     contas,
     contasAtivas,
@@ -339,6 +341,15 @@ const Financeiro = () => {
   const totalOrcamentosAberto = resumoFinanceiro.totalOrcamentosAberto;
   const totalAReceber = resumoFinanceiro.totalAReceber;
   const totalPendenteCartao = resumoFinanceiro.totalPendenteCartao;
+
+  const posicaoDetalhada = useMemo(
+    () =>
+      calcularPosicaoFinanceiraDetalhada({
+        orcamentos: (orcamentos || []) as any[],
+        transacoes: (transacoes || []) as any[],
+      }),
+    [transacoes, orcamentos]
+  );
 
   const getPacienteName = (pacienteId: string) => {
     const paciente = pacientes.find(p => p.id === pacienteId);
@@ -777,6 +788,86 @@ const Financeiro = () => {
           </Card>
         </div>
  
+        {/* Posição Financeira Detalhada por Natureza (Item 13) */}
+        <Card className="border-slate-200/80 dark:border-slate-800 bg-card/80">
+          <button
+            type="button"
+            onClick={() => setPosicaoDetalhadaAberta((prev) => !prev)}
+            className="w-full px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-left hover:bg-muted/40 transition-colors rounded-lg"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-xs font-semibold text-foreground">
+                Posição Financeira por Natureza
+              </span>
+              <span className="text-[11px] text-muted-foreground hidden sm:inline">
+                (Paciente · Operadoras · Financeiras · Parcerias · Taxas · Inadimplência)
+              </span>
+            </div>
+            <div className="flex items-center gap-2 text-[11px] font-medium">
+              <span className="text-emerald-700 dark:text-emerald-400">
+                Recebido: {formatMoney(posicaoDetalhada.efetivamenteRecebido)}
+              </span>
+              {posicaoDetalhada.aReceberOperadoras > 0 && (
+                <span className="text-blue-700 dark:text-blue-400 hidden md:inline">
+                  · Operadoras: {formatMoney(posicaoDetalhada.aReceberOperadoras)}
+                </span>
+              )}
+              {posicaoDetalhada.inadimplenciaPaciente > 0 && (
+                <span className="text-rose-600 dark:text-rose-400 hidden md:inline">
+                  · Inadimplência: {formatMoney(posicaoDetalhada.inadimplenciaPaciente)}
+                </span>
+              )}
+              <ChevronRight className={`h-4 w-4 text-muted-foreground transition-transform ${posicaoDetalhadaAberta ? 'rotate-90' : ''}`} />
+            </div>
+          </button>
+          {posicaoDetalhadaAberta && (
+            <CardContent className="pt-1 pb-3 px-4 border-t border-border/60">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 pt-2 text-xs">
+                <div className="rounded-md border p-2 bg-background">
+                  <div className="text-[10px] text-muted-foreground">Valor contratado</div>
+                  <div className="font-bold text-foreground">{formatMoney(posicaoDetalhada.valorContratado)}</div>
+                </div>
+                <div className="rounded-md border p-2 bg-background">
+                  <div className="text-[10px] text-muted-foreground">A receber do paciente</div>
+                  <div className="font-bold text-amber-700 dark:text-amber-400">{formatMoney(posicaoDetalhada.aReceberDiretoPaciente)}</div>
+                </div>
+                <div className="rounded-md border p-2 bg-background">
+                  <div className="text-[10px] text-muted-foreground">Cartão autorizado (bruto)</div>
+                  <div className="font-bold text-blue-700 dark:text-blue-400">{formatMoney(posicaoDetalhada.cartaoAutorizado)}</div>
+                </div>
+                <div className="rounded-md border p-2 bg-background">
+                  <div className="text-[10px] text-muted-foreground">A receber de operadoras</div>
+                  <div className="font-bold text-blue-600 dark:text-blue-300">{formatMoney(posicaoDetalhada.aReceberOperadoras)}</div>
+                </div>
+                <div className="rounded-md border p-2 bg-background">
+                  <div className="text-[10px] text-muted-foreground">A receber de financeiras</div>
+                  <div className="font-bold text-indigo-700 dark:text-indigo-400">{formatMoney(posicaoDetalhada.aReceberFinanceiras)}</div>
+                </div>
+                <div className="rounded-md border p-2 bg-background">
+                  <div className="text-[10px] text-muted-foreground">Efetivamente recebido</div>
+                  <div className="font-bold text-emerald-700 dark:text-emerald-400">{formatMoney(posicaoDetalhada.efetivamenteRecebido)}</div>
+                </div>
+                <div className="rounded-md border p-2 bg-background">
+                  <div className="text-[10px] text-muted-foreground">Taxas de cartão</div>
+                  <div className="font-bold text-slate-700 dark:text-slate-300">{formatMoney(posicaoDetalhada.taxasCartao)}</div>
+                </div>
+                <div className="rounded-md border p-2 bg-background">
+                  <div className="text-[10px] text-muted-foreground">Compensação por parceria</div>
+                  <div className="font-bold text-violet-700 dark:text-violet-400">{formatMoney(posicaoDetalhada.compensacoesParceria)}</div>
+                </div>
+                <div className="rounded-md border p-2 bg-background">
+                  <div className="text-[10px] text-muted-foreground">Estornos</div>
+                  <div className="font-bold text-rose-700 dark:text-rose-400">{formatMoney(posicaoDetalhada.estornos)}</div>
+                </div>
+                <div className="rounded-md border p-2 bg-background">
+                  <div className="text-[10px] text-muted-foreground">Inadimplência real</div>
+                  <div className="font-bold text-red-600 dark:text-red-400">{formatMoney(posicaoDetalhada.inadimplenciaPaciente)}</div>
+                </div>
+              </div>
+            </CardContent>
+          )}
+        </Card>
+
         {/* Raio-X & Conciliação de Maquininhas de Cartão (InfinitePay vs PagBank vs Outras) */}
         <RaioXMaquininhas
           transacoesMes={filteredTransacoes}

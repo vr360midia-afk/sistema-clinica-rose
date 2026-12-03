@@ -11,6 +11,7 @@
     "preview": "vite preview",
     "test:contrato": "node scripts/test-contrato-links.cjs",
     "test:contrato-composto": "node scripts/test-contrato-formas-compostas.cjs",
+    "test:hotfix-23": "node scripts/test-hotfix-23-cenarios.cjs",
     "test:gemini": "node scripts/test-gemini-integration.cjs",
     "test:jornada": "node scripts/test-jornada-orcamento-contrato.cjs",
     "test:menu": "node scripts/test-menu-config.cjs",

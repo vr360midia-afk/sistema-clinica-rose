@@ -119,6 +119,7 @@ import {
   obterPdfContratoOficialDefinitivo,
   dispararDownloadPdfOficial,
 } from '@/utils/contratoPdfOficial';
+import { planejarSincronizacaoFinanceiraIdempotente } from '@/utils/sincronizacaoFinanceira';
 
 interface ContratoModalProps {
   isOpen: boolean;
@@ -137,7 +138,7 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
   const { configuracoes } = useConfiguracoes();
   const { configContrato, autorizacaoAtiva } = useConfiguracoesContrato();
   const { dentistas } = useDentistas();
-  const { transacoes, addTransacao, deleteTransacao, updatePaciente, pacientes } = useDentalSystem();
+  const { transacoes, addTransacao, updateTransacao, deleteTransacao, updatePaciente, pacientes } = useDentalSystem();
   const { documentos, salvarDocumento } = useDocumentosClinicos(patient?.id);
   const { parceiros } = useParceiros();
 
@@ -628,125 +629,53 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
     if (!orcamentoAtual || !snapshotAtual) return;
     try {
       setSincronizandoFinanceiro(true);
-      const transPagas = transacoesOrcamento.filter((t: any) => t.status === 'pago');
-      for (const t of transacoesOrcamento) {
-        if (t.status !== 'pago') {
-          try {
-            await deleteTransacao(t.id);
-          } catch (e) {
-            console.error('Erro ao deletar transação antiga:', e);
-          }
-        }
-      }
-
       const configMaquinas = carregarConfiguracoesMaquinasSync(null);
-      let totalTaxasCartao = 0;
-      let totalTaxasCartaoQuitadas = 0;
-      let operadoraTaxasNome = '';
+      const opPadrao =
+        configMaquinas.operadoras.find((o) => o.id === configMaquinas.operadoraPadraoId) ||
+        configMaquinas.operadoras[0];
 
-      for (const p of snapshotAtual.financeiro.parcelas) {
-        const isEntrada = (p?.descricao || '').toLowerCase().includes('entrada');
-        const jaPaga = transPagas.some((jp: any) => 
-          jp.descricao === `${orcamentoAtual.titulo}: ${p.descricao}` ||
-          (isEntrada && (jp.descricao || '').toLowerCase().includes('entrada'))
-        );
-        if (jaPaga) continue;
+      // Sincronização financeira IDEMPOTENTE por obrigacaoId (Req 11 & 13):
+      // - Preserva integralmente recebimentos já pagos e despesas vinculadas (ex: repasse/taxas)
+      // - Atualiza pendentes/autorizadas in-place sem criar duplicidades
+      // - Usa data de vencimento real (sem colapsar parcelas futuras no mês atual)
+      const planoSync = planejarSincronizacaoFinanceiraIdempotente({
+        orcamento: {
+          ...orcamentoAtual,
+          pacienteId: patient?.id || orcamentoAtual.pacienteId,
+          pacienteNome: patient?.nome || orcamentoAtual.pacienteNome,
+        },
+        propostaAprovada: snapshotAtual.financeiro?.propostaV3 || null,
+        transacoesExistentes: transacoes || [],
+        contratoId: snapshotAtual.contratoId,
+        operadoras: configMaquinas.operadoras,
+        operadoraPadrao: opPadrao,
+      });
 
-        let dataVenc = new Date();
-        if (p.vencimento && p.vencimento.includes('/')) {
-          const [dia, mes, ano] = p.vencimento.split('/');
-          dataVenc = new Date(Number(ano), Number(mes) - 1, Number(dia), 12, 0, 0);
-        } else {
-          const parcIdxMatch = (p.descricao || '').match(/\((\d+)\/\d+/);
-          const mesOffset = parcIdxMatch ? Number(parcIdxMatch[1]) : (typeof p.numero === 'number' ? p.numero : 1);
-          dataVenc = somarMesesSeguro(new Date(), mesOffset);
+      for (const remId of planoSync.removerIds) {
+        try {
+          await deleteTransacao(remId);
+        } catch (e) {
+          console.error('Erro ao remover obrigação desatualizada:', e);
         }
+      }
 
-        let metodoFinal: any = 'pix';
-        const descLower = (p.metodo || p.descricao || '').toLowerCase();
-        const isCartao = descLower.includes('cartao') || descLower.includes('cartão') || descLower.includes('crédito') || descLower.includes('debito');
-        if (isCartao) {
-          metodoFinal = 'cartao';
-        } else if (descLower.includes('pix_parcelado') || descLower.includes('pix mensal') || descLower.includes('pix parcelado')) {
-          metodoFinal = 'pix_parcelado';
-        } else if (descLower.includes('pix')) {
-          metodoFinal = 'pix';
-        } else if (descLower.includes('dinheiro')) {
-          metodoFinal = 'dinheiro';
-        } else if (descLower.includes('boleto')) {
-          metodoFinal = 'boleto';
-        } else if (descLower.includes('transferencia') || descLower.includes('transferência')) {
-          metodoFinal = 'transferencia';
-        }
-
-        const isQuitada = (p?.status || '').toLowerCase().includes('quitad') || (p?.status || '').toLowerCase().includes('pago');
-
-        let taxaPercItem: number | undefined = undefined;
-        let taxaValorItem: number | undefined = undefined;
-        let liquidoItem: number | undefined = undefined;
-
-        if (isCartao) {
-          const valorParcBruto = Number(p.valor || 0);
-          const infoCartao = extrairDetalhesCartaoDeTexto(
-            `${orcamentoAtual.formasPagamento || orcamentoAtual.formas_pagamento || ''} ${p.descricao || ''}`,
-            configMaquinas.operadoras,
-            configMaquinas.operadoraPadraoId
-          );
-          const parcBarraMatch = (p.descricao || '').match(/\(\s*\d{1,2}\s*\/\s*(\d{1,2})\b/);
-          const qtdParcCartao = parcBarraMatch
-            ? Math.max(1, parseInt(parcBarraMatch[1], 10))
-            : Math.max(1, infoCartao.parcelas || 1);
-          const op = infoCartao.operadora || configMaquinas.operadoras[0];
-          operadoraTaxasNome = op?.nome || 'Cartão';
-          const calc = calcularTaxaCartao(op, qtdParcCartao, valorParcBruto, infoCartao.isDebito);
-          const percValidado =
-            typeof infoCartao.taxaPercentual === 'number' && infoCartao.taxaPercentual > 0 && infoCartao.taxaPercentual < 45
-              ? infoCartao.taxaPercentual
-              : calc.taxaPercentual;
-          taxaPercItem = percValidado;
-          taxaValorItem = Number(((valorParcBruto * percValidado) / 100).toFixed(2));
-          liquidoItem = Math.max(0, Number((valorParcBruto - taxaValorItem).toFixed(2)));
-          
-          if (isQuitada && taxaValorItem > 0) {
-            totalTaxasCartaoQuitadas += taxaValorItem;
+      for (const upd of planoSync.atualizar) {
+        try {
+          if (updateTransacao) {
+            await updateTransacao(upd.transacaoId, upd.payloadTransacao);
           }
+        } catch (e) {
+          console.error('Erro ao atualizar obrigação financeira:', e);
         }
-
-        await addTransacao({
-          pacienteId: patient.id,
-          valor: p.valor,
-          tipo: 'receita',
-          status: isQuitada ? 'pago' : 'pendente',
-          metodoPagamento: metodoFinal,
-          data: new Date(),
-          vencimento: dataVenc,
-          descricao: `${orcamentoAtual.titulo}: ${p.descricao}`,
-          categoria: 'Tratamentos',
-          orcamentoId: orcamentoAtual.id,
-          taxaCartaoPercentual: taxaPercItem,
-          taxaCartaoValor: taxaValorItem,
-          valorLiquido: liquidoItem,
-        });
       }
 
-      if (configMaquinas.lancarTaxaComoDespesa !== false && totalTaxasCartaoQuitadas > 0) {
-        const catDespesa = configMaquinas.categoriaDespesaPadrao || 'Taxas de Cartão';
-        await addTransacao({
-          pacienteId: patient.id,
-          valor: Number(totalTaxasCartaoQuitadas.toFixed(2)),
-          tipo: 'despesa',
-          status: 'pago',
-          metodoPagamento: 'cartao',
-          data: new Date(),
-          vencimento: new Date(),
-          descricao: `Taxa da Máquina (${operadoraTaxasNome}) - Contrato: ${orcamentoAtual.titulo}`,
-          categoria: catDespesa,
-          orcamentoId: orcamentoAtual.id,
-        });
-        toast.success(`Financeiro sincronizado! Receitas geradas e taxa de ${formatMoney(totalTaxasCartaoQuitadas)} da maquininha (${operadoraTaxasNome}) lançada como DESPESA no Caixa!`);
-      } else {
-        toast.success('Financeiro sincronizado com sucesso com as parcelas do orçamento (Vendas e A Receber atualizados)!');
+      for (const ins of planoSync.inserir) {
+        await addTransacao(ins.payloadTransacao);
       }
+
+      toast.success(
+        `Financeiro sincronizado de forma idempotente! ${planoSync.inserir.length} criada(s), ${planoSync.atualizar.length} atualizada(s), ${planoSync.preservadasPagasIds.length} paga(s) preservada(s).`
+      );
     } catch (err) {
       console.error('Erro ao sincronizar financeiro:', err);
       toast.error('Erro ao sincronizar parcelas no Financeiro');

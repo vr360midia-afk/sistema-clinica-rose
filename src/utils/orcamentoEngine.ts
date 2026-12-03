@@ -8,7 +8,9 @@ import {
   obterTextoCondicaoParaContrato,
   filtrarApenasCondicaoEscolhida,
   serializarCondicoesPagamento,
+  sanitizarTextoPublicoCondicao,
 } from './orcamentoCondicoes';
+import { sanitizarObjetoParaPublico } from './composicaoFinanceira';
 import {
   mapearDadosContrato,
   emitirContratoPersistido,
@@ -819,9 +821,19 @@ export async function obterOrcamentoPublico(
       historicoVersoes: effectiveHistorico,
       validade: row.validade,
       observacoes: row.observacoes,
-      formasPagamentoRaw: row.formas_pagamento,
-      condicoes: parsedConds,
-      condicaoEscolhida: effectiveCondicao,
+      formasPagamentoRaw:
+        typeof row.formas_pagamento === 'string'
+          ? (() => {
+              try {
+                const parsed = JSON.parse(row.formas_pagamento);
+                return JSON.stringify(sanitizarObjetoParaPublico(parsed));
+              } catch {
+                return sanitizarTextoPublicoCondicao(row.formas_pagamento);
+              }
+            })()
+          : sanitizarObjetoParaPublico(row.formas_pagamento),
+      condicoes: sanitizarObjetoParaPublico(parsedConds),
+      condicaoEscolhida: sanitizarObjetoParaPublico(effectiveCondicao),
       aprovadoEm: effectiveAprovadoEm,
       pacienteId: row.paciente_id,
       pacienteNome: row.paciente_nome || 'Paciente',
@@ -1268,9 +1280,12 @@ export async function aprovarOrcamentoPublico(params: {
           const dadosOrc = await obterOrcamentoPublico(orcamentoId || identificador, token);
           const o = dadosOrc.ok && dadosOrc.orcamento ? dadosOrc.orcamento : null;
 
-          const modeloContrato = isContratoLenteResina(o?.titulo || '')
+          const fakeSnapModelo = {
+            orcamento: { titulo: o?.titulo || '', itens: o?.itens || [] },
+          } as any;
+          const modeloContrato = isContratoLenteResina(fakeSnapModelo)
             ? 'lentes_resina'
-            : isContratoEndodontia(o?.titulo || '')
+            : isContratoEndodontia(fakeSnapModelo)
               ? 'endodontia'
               : 'geral';
 

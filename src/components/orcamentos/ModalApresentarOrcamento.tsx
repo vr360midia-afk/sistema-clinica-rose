@@ -84,6 +84,15 @@ import {
 } from '@/utils/orcamentoCondicoes';
 import { somarMesesSeguro } from '@/utils/documentoFormat';
 import CardSimulacaoTaxasCartao, { BadgeLiquidoInternoCartao } from '@/components/orcamentos/CardSimulacaoTaxasCartao';
+import { ConstrutorPagamentoUniversal } from '@/components/orcamentos/ConstrutorPagamentoUniversal';
+import {
+  type PropostaComercialCanonica,
+  converterCondicaoLegadaParaPropostaV3,
+  converterPropostaV3ParaCondicaoCompativel,
+  reaisParaCentavos,
+  validarPropostaComercial,
+  gerarDescricaoEstruturadaProposta,
+} from '@/utils/composicaoFinanceira';
 
 const formatIsoDate = (d: Date) => {
   const year = d.getFullYear();
@@ -372,51 +381,96 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
   };
 
   const handleAbrirNovaCondicao = () => {
-    const novoId = String(Date.now());
-    const pDef = 6;
+    const baseCent = reaisParaCentavos(total);
+    const prop = converterCondicaoLegadaParaPropostaV3(
+      {
+        id: String(Date.now()),
+        titulo: `Opção ${condicoes.length + 1}: Cartão de crédito em 6x`,
+        tipo: 'cartao',
+        parcelas: 6,
+        valorTotal: total,
+        tipoCartao: 'credito',
+      },
+      baseCent
+    );
     setCondicaoEmEdicao({
-      id: novoId,
-      titulo: `Opção ${condicoes.length + 1}: Parcelado em ${pDef}x`,
+      id: prop.id,
+      titulo: prop.titulo,
       tipo: 'cartao',
-      parcelas: pDef,
+      parcelas: 6,
       valorTotal: total,
       tipoCartao: 'credito',
       destaque: false,
       selecionada: false,
+      propostaV3: prop,
     });
     setModalCondicaoOpen(true);
   };
 
   const handleAbrirEditarCondicao = (c: CondicaoPagamento) => {
-    let formas = c.formasCompostas;
-    if ((!formas || formas.length === 0) && (c.tipo === 'personalizado' || !c.tipo)) {
-      formas = parseTextoParaFormasCompostas(c.descricao || '', total);
-    }
-    setCondicaoEmEdicao({ ...c, formasCompostas: formas });
+    const propostaV3 =
+      c.propostaV3 || converterCondicaoLegadaParaPropostaV3(c, reaisParaCentavos(total || c.valorTotal || 0));
+    setCondicaoEmEdicao({ ...c, propostaV3 });
     setModalCondicaoOpen(true);
   };
 
   const handleSalvarCondicaoEmEdicao = () => {
     if (!condicaoEmEdicao || !condicaoEmEdicao.titulo?.trim()) {
-      toast.error('Informe um título para a condição (ex: Opção 1: À Vista no PIX).');
+      toast.error('Informe um título para a condição (ex: Opção 1: PIX à vista).');
       return;
     }
+
+    if (condicaoEmEdicao.propostaV3) {
+      const propAtualizada: PropostaComercialCanonica = {
+        ...condicaoEmEdicao.propostaV3,
+        titulo: condicaoEmEdicao.titulo.trim(),
+        recomendada: Boolean(condicaoEmEdicao.destaque ?? condicaoEmEdicao.propostaV3.recomendada),
+      };
+      const val = validarPropostaComercial(propAtualizada);
+      if (!val.valido) {
+        toast.error('Divergência na composição de pagamento', { description: val.erros[0] });
+        return;
+      }
+      const compat = converterPropostaV3ParaCondicaoCompativel(propAtualizada) as CondicaoPagamento;
+      const condFinal: CondicaoPagamento = {
+        ...condicaoEmEdicao,
+        ...compat,
+        id: condicaoEmEdicao.id || propAtualizada.id,
+        titulo: propAtualizada.titulo,
+        descricao: gerarDescricaoEstruturadaProposta(propAtualizada),
+        destaque: Boolean(propAtualizada.recomendada),
+        selecionada: condicaoEmEdicao.selecionada ?? false,
+        propostaV3: propAtualizada,
+      };
+      setCondicoes((prev) => {
+        const idx = prev.findIndex((c) => c.id === condFinal.id);
+        if (idx >= 0) {
+          const copy = [...prev];
+          copy[idx] = condFinal;
+          return copy;
+        }
+        return [...prev, condFinal];
+      });
+      if (condFinal.selecionada) setCondicaoSelecionadaId(condFinal.id);
+      setModalCondicaoOpen(false);
+      setCondicaoEmEdicao(null);
+      toast.success('Condição de pagamento salva!');
+      return;
+    }
+
     const isPersonalizadoComposto =
       (condicaoEmEdicao.tipo || 'personalizado') === 'personalizado' &&
       Array.isArray(condicaoEmEdicao.formasCompostas) &&
       condicaoEmEdicao.formasCompostas.length > 0;
     const descAuto = calcularDescricaoCondicao(condicaoEmEdicao, total);
     const condFinal: CondicaoPagamento = {
+      ...condicaoEmEdicao,
       id: condicaoEmEdicao.id || String(Date.now()),
       titulo: condicaoEmEdicao.titulo.trim(),
       tipo: condicaoEmEdicao.tipo || 'personalizado',
-      descontoPercentual: condicaoEmEdicao.descontoPercentual,
-      descontoValor: condicaoEmEdicao.descontoValor,
       valorTotal: typeof condicaoEmEdicao.valorTotal === 'number' && condicaoEmEdicao.valorTotal > 0 ? condicaoEmEdicao.valorTotal : total,
       parcelas: isPersonalizadoComposto ? undefined : condicaoEmEdicao.parcelas,
       valorParcela: isPersonalizadoComposto ? undefined : condicaoEmEdicao.valorParcela,
-      operadoraCartaoId: condicaoEmEdicao.operadoraCartaoId,
-      tipoCartao: condicaoEmEdicao.tipoCartao,
       valorEntrada: isPersonalizadoComposto ? undefined : condicaoEmEdicao.valorEntrada,
       metodoEntrada: isPersonalizadoComposto ? undefined : condicaoEmEdicao.metodoEntrada,
       saldoTipoPrazo: isPersonalizadoComposto ? undefined : condicaoEmEdicao.saldoTipoPrazo,
@@ -424,7 +478,6 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
       saldoParcelas: isPersonalizadoComposto ? undefined : condicaoEmEdicao.saldoParcelas,
       saldoMetodo: isPersonalizadoComposto ? undefined : condicaoEmEdicao.saldoMetodo,
       saldoValorParcela: isPersonalizadoComposto ? undefined : condicaoEmEdicao.saldoValorParcela,
-      diaVencimento: condicaoEmEdicao.diaVencimento,
       formasCompostas: isPersonalizadoComposto ? condicaoEmEdicao.formasCompostas : undefined,
       descricao: condicaoEmEdicao.descricao?.trim() || descAuto,
       destaque: !!condicaoEmEdicao.destaque,
@@ -589,10 +642,10 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
         `📋 *${orcamento.titulo}*`,
         '',
         ...orcamento.itens.map((i) => `• ${i.nome} ${i.quantidade > 1 ? `(${i.quantidade}x) ` : ''}— ${formatMoney(i.valor * i.quantidade)}`),
-        desconto > 0 ? `Desconto especial: -${formatMoney(desconto)}` : null,
-        `*Valor Total: ${formatMoney(total)}*`,
+        !orcamento.ocultarValorTotal && desconto > 0 ? `Desconto especial: -${formatMoney(desconto)}` : null,
+        !orcamento.ocultarValorTotal ? `*Valor Total: ${formatMoney(total)}*` : `_Opções terapêuticas alternativas — valores discriminados individualmente acima._`,
         '',
-        gerarTextoWhatsAppCondicoes(condicoes, total),
+        !orcamento.ocultarValorTotal ? gerarTextoWhatsAppCondicoes(condicoes, total) : null,
       ];
 
       if (temPix && chavePixOficial) {
@@ -843,6 +896,7 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
         desconto: descontoFinal,
         total: totalFinal,
         formasPagamento: formasPagamentoFinal,
+        condicaoEscolhida,
         status: 'aprovado',
       };
 
@@ -853,6 +907,7 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
           itens: orcamento.itens,
           desconto: descontoFinal,
           formasPagamento: formasPagamentoFinal,
+          condicaoEscolhida,
           status: 'aprovado',
         });
       }
@@ -1781,1410 +1836,155 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
           </div>
         </DialogContent>
       </Dialog>
-      {/* Modal Dialog para Criar ou Editar uma Condição de Pagamento */}
+      {/* Modal Dialog Universal para Criar ou Editar uma Proposta Comercial */}
       <Dialog open={modalCondicaoOpen} onOpenChange={setModalCondicaoOpen}>
-        <DialogContent className="max-w-lg w-full p-5 space-y-4 max-h-[90vh] overflow-y-auto">
+        <DialogContent className="max-w-2xl w-[95vw] p-5 space-y-4 max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base font-bold text-foreground">
               <Pencil className="h-4 w-4 text-primary" />
               {condicaoEmEdicao?.id && condicoes.some((c) => c.id === condicaoEmEdicao.id)
-                ? 'Editar Condição de Negociação'
-                : 'Nova Condição de Negociação'}
+                ? 'Editar Proposta Comercial'
+                : 'Nova Proposta Comercial'}
             </DialogTitle>
             <DialogDescription className="text-xs text-muted-foreground">
-              Configure os detalhes desta proposta comercial para apresentar ao paciente.
+              Combine quantas formas de pagamento precisar. O valor distribuído deve corresponder exatamente ao valor negociado.
             </DialogDescription>
           </DialogHeader>
 
-          {condicaoEmEdicao && (
-            <div className="space-y-3.5 text-xs">
-              <div className="space-y-1">
-                <Label className="text-xs font-semibold">Título da Condição / Proposta:</Label>
-                <Input
-                  value={condicaoEmEdicao.titulo || ''}
-                  onChange={(e) => setCondicaoEmEdicao((prev) => ({ ...prev, titulo: e.target.value }))}
-                  placeholder="Ex: Opção 1: À Vista no PIX (10% OFF)"
-                  className="h-9 text-xs font-medium"
-                />
-              </div>
+          {condicaoEmEdicao && (() => {
+            const propV3Atual =
+              condicaoEmEdicao.propostaV3 ||
+              converterCondicaoLegadaParaPropostaV3(condicaoEmEdicao, reaisParaCentavos(total || condicaoEmEdicao.valorTotal || 0));
 
-              <div className="space-y-1">
-                <Label className="text-xs font-semibold">Tipo de Pagamento:</Label>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                  {(
-                    [
-                      { id: 'a_vista', label: 'À Vista (PIX)' },
-                      { id: 'cartao', label: 'Cartão de Crédito' },
-                      { id: 'entrada_saldo', label: 'Entrada + Saldo' },
-                      { id: 'pix_parcelado', label: 'PIX Parcelado' },
-                      { id: 'boleto', label: 'Boleto' },
-                      { id: 'financiamento_capim', label: 'Financ. Capim' },
-                      { id: 'personalizado', label: 'Personalizado' },
-                    ] as const
-                  ).map((t) => (
-                    <Button
-                      key={t.id}
-                      type="button"
-                      size="sm"
-                      variant={condicaoEmEdicao.tipo === t.id ? 'default' : 'outline'}
-                      onClick={() => {
-                        const novoTipo = t.id as TipoCondicaoPagamento;
-                        const copy: Partial<CondicaoPagamento> = { ...condicaoEmEdicao, tipo: novoTipo };
-                        if (novoTipo === 'a_vista' && !copy.descontoPercentual) {
-                          copy.descontoPercentual = 10;
-                          copy.descontoValor = Number(((total * 10) / 100).toFixed(2));
-                          copy.valorTotal = Math.max(0, total - copy.descontoValor);
-                        } else if (novoTipo === 'cartao' && !copy.parcelas) {
-                          copy.parcelas = 6;
-                          copy.valorTotal = total;
-                          copy.valorParcela = Number((total / 6).toFixed(2));
-                        } else if (novoTipo === 'entrada_saldo') {
-                          copy.valorEntrada = copy.valorEntrada || Math.round(total * 0.3);
-                          copy.saldoParcelas = copy.saldoParcelas || 5;
-                          copy.saldoMetodo = 'cartao';
-                        } else if (novoTipo === 'financiamento_capim') {
-                          copy.parcelas = copy.parcelas || 12;
-                          copy.taxaJuros = copy.taxaJuros ?? 1.99;
-                          copy.valorEntrada = copy.valorEntrada ?? 0;
-                          copy.valorTotal = total;
-                          const s = Math.max(0, total - (copy.valorEntrada || 0));
-                          copy.valorFinanciado = s;
-                          copy.valorParcela = Number((s / (copy.parcelas || 12)).toFixed(2));
-                        } else if (novoTipo === 'personalizado') {
-                          copy.valorEntrada = undefined;
-                          copy.metodoEntrada = undefined;
-                          copy.saldoTipoPrazo = undefined;
-                          copy.saldoPrazoDias = undefined;
-                          copy.saldoParcelas = undefined;
-                          copy.saldoMetodo = undefined;
-                          copy.saldoValorParcela = undefined;
-                          copy.situacaoEntrada = undefined;
-                          copy.situacaoSaldo = undefined;
-                          copy.parcelas = undefined;
-                          copy.valorParcela = undefined;
-                          if (!copy.formasCompostas || copy.formasCompostas.length === 0) {
-                            copy.formasCompostas = parseTextoParaFormasCompostas(copy.descricao || '', total);
-                          }
-                        }
-                        copy.descricao = calcularDescricaoCondicao(copy, total);
-                        setCondicaoEmEdicao(copy);
+            return (
+              <div className="space-y-4 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+                  <div className="sm:col-span-6 space-y-1">
+                    <Label className="text-xs font-semibold">Título da Proposta</Label>
+                    <Input
+                      value={condicaoEmEdicao.titulo || ''}
+                      onChange={(e) =>
+                        setCondicaoEmEdicao((prev) => ({
+                          ...prev,
+                          titulo: e.target.value,
+                          propostaV3: prev?.propostaV3 ? { ...prev.propostaV3, titulo: e.target.value } : propV3Atual,
+                        }))
+                      }
+                      placeholder="Ex: Opção 1: Cartão + PIX"
+                      className="h-8 text-xs font-semibold"
+                    />
+                  </div>
+                  <div className="sm:col-span-3 space-y-1">
+                    <Label className="text-xs">Desconto (R$)</Label>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={propV3Atual.desconto || ''}
+                      onChange={(e) => {
+                        const descCent = reaisParaCentavos(e.target.value);
+                        const finalCent = Math.max(0, propV3Atual.valorBaseCentavos - descCent + propV3Atual.acrescimoCentavos);
+                        setCondicaoEmEdicao((prev) => ({
+                          ...prev,
+                          descontoValor: descCent / 100,
+                          valorTotal: finalCent / 100,
+                          propostaV3: {
+                            ...propV3Atual,
+                            descontoCentavos: descCent,
+                            desconto: descCent / 100,
+                            valorFinalCentavos: finalCent,
+                            valorFinal: finalCent / 100,
+                          },
+                        }));
                       }}
-                      className={cn(
-                        'h-8 text-[11px] font-medium px-2 justify-center',
-                        condicaoEmEdicao.tipo === t.id ? 'bg-primary text-primary-foreground font-bold' : 'border-border/70'
-                      )}
-                    >
-                      {t.label}
-                    </Button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Campo Editável de Valor Total da Condição */}
-              <div className="space-y-1.5 p-3 rounded-xl bg-muted/30 border border-border/80">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <DollarSign className="h-4 w-4 text-emerald-600" />
-                    <Label className="text-xs font-bold text-foreground">
-                      Valor Total Desta Condição (R$):
-                    </Label>
+                      className="h-8 text-xs"
+                    />
                   </div>
-                  {Number(condicaoEmEdicao.valorTotal ?? total) !== Number(total) && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const updated = recalcularValoresCondicaoComNovoTotal(condicaoEmEdicao, total, total);
-                        setCondicaoEmEdicao(updated);
-                        toast.info(`Valor resetado para o total base (${formatMoney(total)})`);
+                  <div className="sm:col-span-3 space-y-1">
+                    <Label className="text-xs font-bold text-primary">Valor Final (R$)</Label>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={propV3Atual.valorFinal || ''}
+                      onChange={(e) => {
+                        const finalCent = reaisParaCentavos(e.target.value);
+                        const diff = propV3Atual.valorBaseCentavos - finalCent;
+                        setCondicaoEmEdicao((prev) => ({
+                          ...prev,
+                          valorTotal: finalCent / 100,
+                          descontoValor: diff > 0 ? diff / 100 : 0,
+                          propostaV3: {
+                            ...propV3Atual,
+                            descontoCentavos: diff > 0 ? diff : 0,
+                            desconto: diff > 0 ? diff / 100 : 0,
+                            acrescimoCentavos: diff < 0 ? Math.abs(diff) : 0,
+                            acrescimo: diff < 0 ? Math.abs(diff) / 100 : 0,
+                            valorFinalCentavos: finalCent,
+                            valorFinal: finalCent / 100,
+                          },
+                        }));
                       }}
-                      className="text-[10px] text-primary hover:underline font-semibold"
-                    >
-                      Resetar p/ Total Base ({formatMoney(total)})
-                    </button>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <Input
-                    type="number"
-                    step="0.01"
-                    min={0}
-                    value={condicaoEmEdicao.valorTotal ?? total}
-                    onChange={(e) => {
-                      const vNovo = Math.max(0, Number(e.target.value) || 0);
-                      const updated = recalcularValoresCondicaoComNovoTotal(condicaoEmEdicao, vNovo, total);
-                      setCondicaoEmEdicao(updated);
-                    }}
-                    className="h-9 font-extrabold text-sm text-foreground bg-background"
-                    placeholder="0,00"
-                  />
-
-                  {(() => {
-                    const v = Number(condicaoEmEdicao.valorTotal ?? total);
-                    const diff = v - total;
-                    if (Math.abs(diff) < 0.05) {
-                      return (
-                        <Badge variant="outline" className="text-[10px] whitespace-nowrap border-border text-muted-foreground shrink-0">
-                          Igual ao total base
-                        </Badge>
-                      );
-                    }
-                    if (diff < 0) {
-                      const perc = Math.round((Math.abs(diff) / total) * 100);
-                      return (
-                        <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 text-[10px] whitespace-nowrap shrink-0">
-                          Desconto de {formatMoney(Math.abs(diff))} ({perc}% OFF)
-                        </Badge>
-                      );
-                    }
-                    const perc = Math.round((diff / total) * 100);
-                    return (
-                      <Badge className="bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/30 text-[10px] whitespace-nowrap shrink-0">
-                        Acréscimo de {formatMoney(diff)} (+{perc}%)
-                      </Badge>
-                    );
-                  })()}
-                </div>
-              </div>
-
-              {/* Campos específicos por Tipo */}
-              {condicaoEmEdicao.tipo === 'a_vista' && (
-                <div className="p-3 rounded-xl bg-muted/40 border border-border/70 space-y-2.5">
-                  <div className="flex justify-between items-center">
-                    <Label className="text-xs font-semibold">Desconto à vista (%):</Label>
-                    <div className="flex gap-1">
-                      {[0, 5, 8, 10, 15].map((p) => (
-                        <button
-                          key={p}
-                          type="button"
-                          onClick={() => {
-                            const valDesc = Number(((total * p) / 100).toFixed(2));
-                            const vTotal = Math.max(0, total - valDesc);
-                            const updated: Partial<CondicaoPagamento> = {
-                              ...condicaoEmEdicao,
-                              descontoPercentual: p,
-                              descontoValor: valDesc,
-                              valorTotal: vTotal,
-                            };
-                            updated.descricao = calcularDescricaoCondicao(updated, total);
-                            setCondicaoEmEdicao(updated);
-                          }}
-                          className={cn(
-                            'px-2 py-0.5 rounded text-[10px] font-bold border transition-colors',
-                            condicaoEmEdicao.descontoPercentual === p
-                              ? 'bg-primary text-primary-foreground border-primary'
-                              : 'bg-background text-muted-foreground border-border/60 hover:text-foreground'
-                          )}
-                        >
-                          {p === 0 ? '0%' : `${p}%`}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="space-y-1">
-                      <Label className="text-[11px] text-muted-foreground">% Desconto</Label>
-                      <Input
-                        type="number"
-                        min={0}
-                        max={100}
-                        value={condicaoEmEdicao.descontoPercentual ?? ''}
-                        onChange={(e) => {
-                          const p = Math.max(0, Number(e.target.value) || 0);
-                          const valDesc = Number(((total * p) / 100).toFixed(2));
-                          const vTotal = Math.max(0, total - valDesc);
-                          const updated: Partial<CondicaoPagamento> = {
-                            ...condicaoEmEdicao,
-                            descontoPercentual: p,
-                            descontoValor: valDesc,
-                            valorTotal: vTotal,
-                          };
-                          updated.descricao = calcularDescricaoCondicao(updated, total);
-                          setCondicaoEmEdicao(updated);
-                        }}
-                        className="h-8 text-xs font-semibold"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <Label className="text-[11px] text-muted-foreground">Valor Final à Vista</Label>
-                      <div className="h-8 px-3 rounded-md bg-background border border-border flex items-center font-bold text-emerald-600">
-                        {formatMoney(condicaoEmEdicao.valorTotal || total)}
-                      </div>
-                    </div>
+                      className="h-8 text-xs font-black text-primary"
+                    />
                   </div>
                 </div>
-              )}
 
-              {condicaoEmEdicao.tipo === 'cartao' && (
-                <div className="p-3 rounded-xl bg-muted/40 border border-border/70 space-y-2.5">
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="space-y-1">
-                      <Label className="text-xs font-semibold">Qtd. de Parcelas:</Label>
-                      <select
-                        value={condicaoEmEdicao.parcelas || 1}
-                        onChange={(e) => {
-                          const p = Number(e.target.value) || 1;
-                          const vTotal = condicaoEmEdicao.valorTotal || total;
-                          const valParc = Number((vTotal / p).toFixed(2));
-                          const updated: Partial<CondicaoPagamento> = {
-                            ...condicaoEmEdicao,
-                            parcelas: p,
-                            valorParcela: valParc,
-                          };
-                          updated.descricao = calcularDescricaoCondicao(updated, total);
-                          setCondicaoEmEdicao(updated);
-                        }}
-                        className="w-full h-8 px-2 text-xs font-semibold rounded-md bg-background border border-border"
-                      >
-                        {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 18, 24].map((n) => (
-                          <option key={n} value={n}>
-                            {n === 1 ? '1x (À vista)' : `${n}x de ${formatMoney((condicaoEmEdicao.valorTotal || total) / n)}`}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="space-y-1">
-                      <Label className="text-xs font-semibold">Modalidade:</Label>
-                      <select
-                        value={condicaoEmEdicao.tipoCartao || 'credito'}
-                        onChange={(e) => {
-                          const t = e.target.value as 'credito' | 'debito';
-                          const updated: Partial<CondicaoPagamento> = {
-                            ...condicaoEmEdicao,
-                            tipoCartao: t,
-                            parcelas: t === 'debito' ? 1 : condicaoEmEdicao.parcelas || 1,
-                          };
-                          updated.descricao = calcularDescricaoCondicao(updated, total);
-                          setCondicaoEmEdicao(updated);
-                        }}
-                        className="w-full h-8 px-2 text-xs font-semibold rounded-md bg-background border border-border"
-                      >
-                        <option value="credito">Crédito</option>
-                        <option value="debito">Débito</option>
-                      </select>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {condicaoEmEdicao.tipo === 'entrada_saldo' && (() => {
-                const vTotal = typeof condicaoEmEdicao.valorTotal === 'number' && condicaoEmEdicao.valorTotal > 0 ? condicaoEmEdicao.valorTotal : total;
-                const entAtual = Math.min(vTotal, Math.max(0, condicaoEmEdicao.valorEntrada || 0));
-                const saldoAtual = Math.max(0, vTotal - entAtual);
-                const parcAtual = condicaoEmEdicao.saldoParcelas || 1;
-                return (
-                  <div className="p-3 rounded-xl bg-muted/40 border border-border/70 space-y-2.5">
-                    {/* Chips de porcentagem rápida de entrada */}
-                    <div className="flex items-center justify-between flex-wrap gap-1">
-                      <Label className="text-[11px] font-semibold text-muted-foreground">
-                        Atalhos de Entrada (% do Total com Desconto):
-                      </Label>
-                      <div className="flex items-center gap-1">
-                        {[10, 20, 30, 40, 50, 70].map((perc) => (
-                          <button
-                            key={perc}
-                            type="button"
-                            onClick={() => {
-                              const ent = Number(((vTotal * perc) / 100).toFixed(2));
-                              const saldo = Math.max(0, Number((vTotal - ent).toFixed(2)));
-                              const updated: Partial<CondicaoPagamento> = {
-                                ...condicaoEmEdicao,
-                                valorEntrada: ent,
-                                saldoValorParcela: Number((saldo / parcAtual).toFixed(2)),
-                              };
-                              updated.descricao = calcularDescricaoCondicao(updated, total);
-                              setCondicaoEmEdicao(updated);
-                            }}
-                            className="px-1.5 py-0.5 text-[10px] rounded bg-background hover:bg-primary/20 hover:text-primary font-bold border border-border"
-                          >
-                            {perc}%
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2">
-                      <div className="space-y-1">
-                        <Label className="text-xs font-semibold">Valor da Entrada (R$):</Label>
-                        <Input
-                          type="number"
-                          min={0}
-                          max={vTotal}
-                          step="0.01"
-                          value={condicaoEmEdicao.valorEntrada ?? ''}
-                          onChange={(e) => {
-                            const ent = Math.max(0, Number(e.target.value) || 0);
-                            const saldo = Math.max(0, vTotal - ent);
-                            const updated: Partial<CondicaoPagamento> = {
-                              ...condicaoEmEdicao,
-                              valorEntrada: ent,
-                              saldoValorParcela: Number((saldo / parcAtual).toFixed(2)),
-                            };
-                            updated.descricao = calcularDescricaoCondicao(updated, total);
-                            setCondicaoEmEdicao(updated);
-                          }}
-                          className="h-8 text-xs font-semibold"
-                          placeholder="Ex: 500.00"
-                        />
-                      </div>
-                      <div className="space-y-1">
-                        <Label className="text-xs font-semibold">Forma da Entrada:</Label>
-                        <select
-                          value={condicaoEmEdicao.metodoEntrada || 'pix'}
-                          onChange={(e) => {
-                            const met = e.target.value as any;
-                            const updated: Partial<CondicaoPagamento> = {
-                              ...condicaoEmEdicao,
-                              metodoEntrada: met,
-                            };
-                            updated.descricao = calcularDescricaoCondicao(updated, total);
-                            setCondicaoEmEdicao(updated);
-                          }}
-                          className="w-full h-8 px-2 text-xs font-semibold rounded-md bg-background border border-border"
-                        >
-                          <option value="pix">PIX</option>
-                          <option value="dinheiro">Dinheiro</option>
-                          <option value="cartao_debito">Cartão de Débito</option>
-                          <option value="cartao_credito">Cartão de Crédito</option>
-                          <option value="transferencia">Transferência</option>
-                        </select>
-                      </div>
-                    </div>
-
-                    {/* Modalidade do Saldo: Dias, Parcelas ou Conclusão */}
-                    <div className="pt-2 border-t border-border/60 space-y-2">
-                      <div className="flex items-center justify-between">
-                        <Label className="text-[11px] font-semibold">Como o saldo será pago?</Label>
-                        <select
-                          value={condicaoEmEdicao.saldoTipoPrazo || (condicaoEmEdicao.saldoPrazoDias ? 'dias' : 'parcelas')}
-                          onChange={(e) => {
-                            const stp = e.target.value as 'dias' | 'parcelas' | 'conclusao';
-                            const updated: Partial<CondicaoPagamento> = {
-                              ...condicaoEmEdicao,
-                              saldoTipoPrazo: stp,
-                            };
-                            if (stp === 'dias') {
-                              updated.saldoPrazoDias = updated.saldoPrazoDias || 30;
-                            }
-                            updated.descricao = calcularDescricaoCondicao(updated, total);
-                            setCondicaoEmEdicao(updated);
-                          }}
-                          className="h-7 px-2 text-[11px] font-semibold rounded bg-background border border-primary/50"
-                        >
-                          <option value="dias">Prazo em Dias (ex: em 30 dias)</option>
-                          <option value="parcelas">Parcelado em vezes mensais</option>
-                          <option value="conclusao">Na Conclusão do Tratamento</option>
-                        </select>
-                      </div>
-
-                      {(condicaoEmEdicao.saldoTipoPrazo === 'dias' || (!condicaoEmEdicao.saldoTipoPrazo && condicaoEmEdicao.saldoPrazoDias)) && (
-                        <div className="space-y-1.5 p-2 rounded bg-background border border-border/70">
-                          <div className="flex items-center justify-between gap-1 flex-wrap">
-                            <span className="text-[10px] text-muted-foreground font-medium">Atalhos de prazo:</span>
-                            <div className="flex items-center gap-1">
-                              {[15, 30, 45, 60, 90].map((dias) => (
-                                <button
-                                  key={dias}
-                                  type="button"
-                                  onClick={() => {
-                                    const updated: Partial<CondicaoPagamento> = {
-                                      ...condicaoEmEdicao,
-                                      saldoTipoPrazo: 'dias',
-                                      saldoPrazoDias: dias,
-                                    };
-                                    updated.descricao = calcularDescricaoCondicao(updated, total);
-                                    setCondicaoEmEdicao(updated);
-                                  }}
-                                  className="px-1.5 py-0.5 text-[10px] rounded bg-muted hover:bg-primary/20 hover:text-primary font-semibold border border-border"
-                                >
-                                  {dias} dias
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                          <div className="grid grid-cols-2 gap-2">
-                            <div className="space-y-1">
-                              <Label className="text-[11px]">Prazo em Dias:</Label>
-                              <Input
-                                type="number"
-                                min={1}
-                                max={365}
-                                value={condicaoEmEdicao.saldoPrazoDias || 30}
-                                onChange={(e) => {
-                                  const d = Number(e.target.value) || 30;
-                                  const updated: Partial<CondicaoPagamento> = {
-                                    ...condicaoEmEdicao,
-                                    saldoTipoPrazo: 'dias',
-                                    saldoPrazoDias: d,
-                                  };
-                                  updated.descricao = calcularDescricaoCondicao(updated, total);
-                                  setCondicaoEmEdicao(updated);
-                                }}
-                                className="h-8 text-xs font-bold"
-                              />
-                            </div>
-                            <div className="space-y-1">
-                              <Label className="text-[11px]">Forma do Saldo:</Label>
-                              <select
-                                value={condicaoEmEdicao.saldoMetodo || 'cartao'}
-                                onChange={(e) => {
-                                  const sm = e.target.value as any;
-                                  const updated: Partial<CondicaoPagamento> = {
-                                    ...condicaoEmEdicao,
-                                    saldoMetodo: sm,
-                                  };
-                                  updated.descricao = calcularDescricaoCondicao(updated, total);
-                                  setCondicaoEmEdicao(updated);
-                                }}
-                                className="w-full h-8 px-2 text-xs font-semibold rounded-md bg-background border border-border"
-                              >
-                                <option value="cartao">Cartão de Crédito</option>
-                                <option value="pix_parcelado">PIX</option>
-                                <option value="boleto">Boleto Bancário</option>
-                              </select>
-                            </div>
-                          </div>
-                        </div>
-                      )}
-
-                      {(condicaoEmEdicao.saldoTipoPrazo === 'parcelas' || (!condicaoEmEdicao.saldoTipoPrazo && !condicaoEmEdicao.saldoPrazoDias)) && (() => {
-                        const ent = condicaoEmEdicao.valorEntrada || 0;
-                        const saldo = Math.max(0, vTotal - ent);
-                        const qtd = Math.max(1, condicaoEmEdicao.saldoParcelas || 1);
-                        const diaVenc = condicaoEmEdicao.diaVencimento || 10;
-                        const metodoAtual = condicaoEmEdicao.saldoMetodo || 'cartao';
-                        const valParc = Number((saldo / qtd).toFixed(2));
-
-                        return (
-                          <div className="space-y-2.5 p-3 rounded-lg bg-background border border-primary/40">
-                            {/* 1. Forma do Saldo em Botões Rápidos */}
-                            <div className="space-y-1">
-                              <Label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-                                <CreditCard className="w-3.5 h-3.5 text-primary" /> Forma de Pagamento do Saldo Restante:
-                              </Label>
-                              <div className="grid grid-cols-3 gap-1.5">
-                                {[
-                                  { id: 'boleto', label: 'Boleto Bancário', icon: FileText },
-                                  { id: 'pix_parcelado', label: 'PIX Parcelado', icon: DollarSign },
-                                  { id: 'cartao', label: 'Cartão de Crédito', icon: CreditCard },
-                                ].map((m) => {
-                                  const IconComponent = m.icon;
-                                  const isSel = metodoAtual === m.id;
-                                  return (
-                                    <button
-                                      key={m.id}
-                                      type="button"
-                                      onClick={() => {
-                                        const updated: Partial<CondicaoPagamento> = {
-                                          ...condicaoEmEdicao,
-                                          saldoTipoPrazo: 'parcelas',
-                                          saldoMetodo: m.id as any,
-                                        };
-                                        updated.descricao = calcularDescricaoCondicao(updated, total);
-                                        setCondicaoEmEdicao(updated);
-                                      }}
-                                      className={`py-1.5 px-2 rounded-md text-xs font-bold border transition-all flex items-center justify-center gap-1.5 ${
-                                        isSel
-                                          ? 'bg-primary text-primary-foreground border-primary shadow-sm'
-                                          : 'bg-muted/50 hover:bg-muted text-muted-foreground border-border'
-                                      }`}
-                                    >
-                                      <IconComponent className="w-3.5 h-3.5" />
-                                      <span>{m.label}</span>
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            </div>
-
-                            {/* 2. Quantas Vezes (Atalhos + Dropdown) */}
-                            <div className="space-y-1">
-                              <div className="flex items-center justify-between">
-                                <Label className="text-xs font-semibold text-foreground">
-                                  Quantas vezes deseja parcelar o saldo ({formatMoney(saldo)}):
-                                </Label>
-                                <span className="text-[11px] font-extrabold text-primary">
-                                  {qtd}x de {formatMoney(valParc)}
-                                </span>
-                              </div>
-
-                              <div className="flex items-center gap-1 flex-wrap">
-                                {[1, 2, 3, 4, 5, 6, 8, 10, 12, 18, 24].map((n) => {
-                                  const isSel = qtd === n;
-                                  return (
-                                    <button
-                                      key={n}
-                                      type="button"
-                                      onClick={() => {
-                                        const updated: Partial<CondicaoPagamento> = {
-                                          ...condicaoEmEdicao,
-                                          saldoTipoPrazo: 'parcelas',
-                                          saldoParcelas: n,
-                                          saldoValorParcela: Number((saldo / n).toFixed(2)),
-                                        };
-                                        updated.descricao = calcularDescricaoCondicao(updated, total);
-                                        setCondicaoEmEdicao(updated);
-                                      }}
-                                      className={`px-2 py-1 text-xs rounded font-bold border transition-colors ${
-                                        isSel
-                                          ? 'bg-primary text-primary-foreground border-primary'
-                                          : 'bg-muted/40 hover:bg-muted text-foreground border-border'
-                                      }`}
-                                    >
-                                      {n}x
-                                    </button>
-                                  );
-                                })}
-                              </div>
-
-                              <div className="grid grid-cols-2 gap-2 pt-1">
-                                <div className="space-y-1">
-                                  <Label className="text-[10px] text-muted-foreground font-medium">Ou selecione na lista:</Label>
-                                  <select
-                                    value={qtd}
-                                    onChange={(e) => {
-                                      const parc = Number(e.target.value) || 1;
-                                      const updated: Partial<CondicaoPagamento> = {
-                                        ...condicaoEmEdicao,
-                                        saldoTipoPrazo: 'parcelas',
-                                        saldoParcelas: parc,
-                                        saldoValorParcela: Number((saldo / parc).toFixed(2)),
-                                      };
-                                      updated.descricao = calcularDescricaoCondicao(updated, total);
-                                      setCondicaoEmEdicao(updated);
-                                    }}
-                                    className="w-full h-8 px-2 text-xs font-semibold rounded-md bg-background border border-border"
-                                  >
-                                    {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20, 24].map((n) => (
-                                      <option key={n} value={n}>
-                                        {n === 1 ? `1x de ${formatMoney(saldo)}` : `${n}x de ${formatMoney(saldo / n)} (Saldo: ${formatMoney(saldo)})`}
-                                      </option>
-                                    ))}
-                                  </select>
-                                </div>
-
-                                {/* 3. Dia de Vencimento Mensal */}
-                                <div className="space-y-1">
-                                  <Label className="text-[10px] text-muted-foreground font-medium">Dia de Vencimento Mensal:</Label>
-                                  <select
-                                    value={diaVenc}
-                                    onChange={(e) => {
-                                      const d = Number(e.target.value) || 10;
-                                      let novaDataPrimeiroVenc = condicaoEmEdicao.dataPrimeiroVencimento;
-                                      if (novaDataPrimeiroVenc) {
-                                        const parsed = parseDateSafe(novaDataPrimeiroVenc);
-                                        parsed.setDate(Math.min(d, 28));
-                                        novaDataPrimeiroVenc = formatIsoDate(parsed);
-                                      } else {
-                                        const hoje = new Date();
-                                        const proximoMes = somarMesesSeguro(hoje, 1, d);
-                                        novaDataPrimeiroVenc = formatIsoDate(proximoMes);
-                                      }
-                                      const updated: Partial<CondicaoPagamento> = {
-                                        ...condicaoEmEdicao,
-                                        saldoTipoPrazo: 'parcelas',
-                                        diaVencimento: d,
-                                        dataPrimeiroVencimento: novaDataPrimeiroVenc,
-                                      };
-                                      updated.descricao = calcularDescricaoCondicao(updated, total);
-                                      setCondicaoEmEdicao(updated);
-                                    }}
-                                    className="w-full h-8 px-2 text-xs font-semibold rounded-md bg-background border border-border"
-                                  >
-                                    {[1, 5, 10, 15, 20, 25, 26, 28, 30].map((d) => (
-                                      <option key={d} value={d}>
-                                        Todo dia {d} do mês
-                                      </option>
-                                    ))}
-                                  </select>
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })()}
-                    </div>
-                  </div>
-                );
-              })()}
-
-              {condicaoEmEdicao.tipo === 'pix_parcelado' && (() => {
-                const vTotal = typeof condicaoEmEdicao.valorTotal === 'number' && condicaoEmEdicao.valorTotal > 0 ? condicaoEmEdicao.valorTotal : total;
-                const ent = Math.min(vTotal, Math.max(0, condicaoEmEdicao.valorEntrada || 0));
-                const saldo = Math.max(0, vTotal - ent);
-                const qtd = Math.max(1, Math.min(10, condicaoEmEdicao.parcelas || 3));
-                const valParc = Number((saldo / qtd).toFixed(2));
-                return (
-                  <div className="p-3 rounded-xl bg-muted/40 border border-border/70 space-y-3">
-                    <div className="flex items-center justify-between pb-1 border-b border-border/60">
-                      <span className="text-xs font-bold text-primary flex items-center gap-1.5">
-                        <DollarSign className="w-3.5 h-3.5" /> Configuração do PIX Parcelado (1x a 10x)
-                      </span>
-                      <span className="text-xs font-extrabold text-foreground">
-                        Total: {formatMoney(vTotal)}
-                      </span>
-                    </div>
-
-                    {/* Opção de Entrada */}
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-2 rounded-lg bg-background border border-border/60">
-                      <div className="space-y-1">
-                        <Label className="text-[11px] font-semibold">Entrada no PIX (R$):</Label>
-                        <Input
-                          type="number"
-                          step="0.01"
-                          min={0}
-                          max={vTotal}
-                          placeholder="0,00"
-                          value={condicaoEmEdicao.valorEntrada || ''}
-                          onChange={(e) => {
-                            const val = Math.min(vTotal, Math.max(0, Number(e.target.value) || 0));
-                            const s = Math.max(0, vTotal - val);
-                            const updated: Partial<CondicaoPagamento> = {
-                              ...condicaoEmEdicao,
-                              valorEntrada: val,
-                              valorParcela: Number((s / qtd).toFixed(2)),
-                            };
-                            updated.descricao = calcularDescricaoCondicao(updated, total);
-                            setCondicaoEmEdicao(updated);
-                          }}
-                          className="h-8 text-xs font-bold"
-                        />
-                      </div>
-                      <div className="space-y-1">
-                        <Label className="text-[11px] font-semibold">Data da Entrada:</Label>
-                        <Input
-                          type="date"
-                          value={condicaoEmEdicao.dataEntrada || formatIsoDate(new Date())}
-                          onChange={(e) => {
-                            const updated = { ...condicaoEmEdicao, dataEntrada: e.target.value };
-                            updated.descricao = calcularDescricaoCondicao(updated, total);
-                            setCondicaoEmEdicao(updated);
-                          }}
-                          className="h-8 text-xs font-semibold"
-                        />
-                      </div>
-                      <div className="space-y-1">
-                        <Label className="text-[11px] font-semibold">Situação da Entrada:</Label>
-                        <select
-                          value={condicaoEmEdicao.situacaoEntrada || 'A vencer'}
-                          onChange={(e) => {
-                            const updated = { ...condicaoEmEdicao, situacaoEntrada: e.target.value as any };
-                            updated.descricao = calcularDescricaoCondicao(updated, total);
-                            setCondicaoEmEdicao(updated);
-                          }}
-                          className="w-full h-8 px-2 text-xs font-semibold rounded-md bg-background border border-border"
-                        >
-                          <option value="A vencer">A vencer</option>
-                          <option value="Quitada">Quitada (Confirmada)</option>
-                        </select>
-                      </div>
-                    </div>
-
-                    {/* Saldo Restante e Parcelas (1x a 10x) */}
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-2 rounded-lg bg-background border border-border/60">
-                      <div className="space-y-1">
-                        <Label className="text-[11px] font-semibold">Parcelas no PIX (1x a 10x):</Label>
-                        <select
-                          value={qtd}
-                          onChange={(e) => {
-                            const p = Math.max(1, Math.min(10, Number(e.target.value) || 1));
-                            const updated: Partial<CondicaoPagamento> = {
-                              ...condicaoEmEdicao,
-                              parcelas: p,
-                              valorParcela: Number((saldo / p).toFixed(2)),
-                            };
-                            updated.descricao = calcularDescricaoCondicao(updated, total);
-                            setCondicaoEmEdicao(updated);
-                          }}
-                          className="w-full h-8 px-2 text-xs font-bold rounded-md bg-background border border-primary/60 text-primary"
-                        >
-                          {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
-                            <option key={n} value={n}>
-                              {n === 1 ? `1x à vista de ${formatMoney(saldo)}` : `${n}x mensais de ${formatMoney(saldo / n)}`}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div className="space-y-1">
-                        <Label className="text-[11px] font-semibold">Dia de Vencimento:</Label>
-                        <select
-                          value={condicaoEmEdicao.diaVencimento || 10}
-                          onChange={(e) => {
-                            const d = Number(e.target.value) || 10;
-                            const updated: Partial<CondicaoPagamento> = {
-                              ...condicaoEmEdicao,
-                              diaVencimento: d,
-                            };
-                            updated.descricao = calcularDescricaoCondicao(updated, total);
-                            setCondicaoEmEdicao(updated);
-                          }}
-                          className="w-full h-8 px-2 text-xs font-semibold rounded-md bg-background border border-border"
-                        >
-                          {[1, 5, 10, 15, 20, 25, 28, 30].map((d) => (
-                            <option key={d} value={d}>
-                              Todo dia {d}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div className="space-y-1">
-                        <Label className="text-[11px] font-semibold">Saldo Restante:</Label>
-                        <div className="h-8 px-2 flex items-center justify-between font-bold text-xs bg-muted/40 rounded border border-border">
-                          <span>{formatMoney(saldo)}</span>
-                          <span className="text-[10px] text-muted-foreground font-medium">({qtd}x de {formatMoney(valParc)})</span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })()}
-
-              {/* Detalhes de Financiamento Capim */}
-              {condicaoEmEdicao.tipo === 'financiamento_capim' && (() => {
-                const vTotal = typeof condicaoEmEdicao.valorTotal === 'number' && condicaoEmEdicao.valorTotal > 0 ? condicaoEmEdicao.valorTotal : total;
-                const ent = Math.min(vTotal, Math.max(0, condicaoEmEdicao.valorEntrada || 0));
-                const financiado = Math.max(0, vTotal - ent);
-                const p = Math.max(1, condicaoEmEdicao.parcelas || 12);
-                const valParc = condicaoEmEdicao.valorParcela && condicaoEmEdicao.valorParcela > 0
-                  ? condicaoEmEdicao.valorParcela
-                  : Number((financiado / p).toFixed(2));
-                return (
-                  <div className="p-3 rounded-xl bg-muted/40 border border-border/70 space-y-3">
-                    <div className="flex items-center justify-between pb-1 border-b border-border/60">
-                      <span className="text-xs font-bold text-primary flex items-center gap-1.5">
-                        <DollarSign className="w-3.5 h-3.5" /> Configuração Financiamento Capim
-                      </span>
-                      <span className="text-xs font-extrabold text-foreground">
-                        Total: {formatMoney(vTotal)}
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-2 rounded-lg bg-background border border-border/60">
-                      <div className="space-y-1">
-                        <Label className="text-[11px] font-semibold">Parcelas Capim:</Label>
-                        <select
-                          value={p}
-                          onChange={(e) => {
-                            const parc = Number(e.target.value) || 12;
-                            const updated: Partial<CondicaoPagamento> = {
-                              ...condicaoEmEdicao,
-                              parcelas: parc,
-                              valorFinanciado: financiado,
-                              valorParcela: Number((financiado / parc).toFixed(2)),
-                            };
-                            updated.descricao = calcularDescricaoCondicao(updated, total);
-                            setCondicaoEmEdicao(updated);
-                          }}
-                          className="w-full h-8 px-2 text-xs font-bold rounded-md bg-background border border-primary/60 text-primary"
-                        >
-                          {[1, 2, 3, 4, 5, 6, 8, 10, 12, 14, 16, 18, 20, 24, 30, 36].map((n) => (
-                            <option key={n} value={n}>
-                              {n}x parcelas
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div className="space-y-1">
-                        <Label className="text-[11px] font-semibold">Taxa de Juros (% a.m.):</Label>
-                        <Input
-                          type="number"
-                          step="0.01"
-                          min={0}
-                          placeholder="Ex: 1.99"
-                          value={condicaoEmEdicao.taxaJuros ?? ''}
-                          onChange={(e) => {
-                            const tx = Number(e.target.value) || 0;
-                            const updated: Partial<CondicaoPagamento> = {
-                              ...condicaoEmEdicao,
-                              taxaJuros: tx,
-                            };
-                            updated.descricao = calcularDescricaoCondicao(updated, total);
-                            setCondicaoEmEdicao(updated);
-                          }}
-                          className="h-8 text-xs font-bold"
-                        />
-                      </div>
-
-                      <div className="space-y-1">
-                        <Label className="text-[11px] font-semibold">Entrada (R$ opcional):</Label>
-                        <Input
-                          type="number"
-                          step="0.01"
-                          min={0}
-                          max={vTotal}
-                          placeholder="0,00"
-                          value={condicaoEmEdicao.valorEntrada || ''}
-                          onChange={(e) => {
-                            const valEnt = Math.min(vTotal, Math.max(0, Number(e.target.value) || 0));
-                            const saldoFin = Math.max(0, vTotal - valEnt);
-                            const updated: Partial<CondicaoPagamento> = {
-                              ...condicaoEmEdicao,
-                              valorEntrada: valEnt,
-                              valorFinanciado: saldoFin,
-                              valorParcela: Number((saldoFin / p).toFixed(2)),
-                            };
-                            updated.descricao = calcularDescricaoCondicao(updated, total);
-                            setCondicaoEmEdicao(updated);
-                          }}
-                          className="h-8 text-xs"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-2 rounded-lg bg-background border border-border/60">
-                      <div className="space-y-1">
-                        <Label className="text-[11px] font-semibold">Valor de Cada Parcela (R$):</Label>
-                        <Input
-                          type="number"
-                          step="0.01"
-                          min={0}
-                          value={condicaoEmEdicao.valorParcela ?? valParc}
-                          onChange={(e) => {
-                            const vp = Number(e.target.value) || 0;
-                            const updated: Partial<CondicaoPagamento> = {
-                              ...condicaoEmEdicao,
-                              valorParcela: vp,
-                            };
-                            updated.descricao = calcularDescricaoCondicao(updated, total);
-                            setCondicaoEmEdicao(updated);
-                          }}
-                          className="h-8 text-xs font-bold text-primary"
-                        />
-                      </div>
-
-                      <div className="space-y-1">
-                        <Label className="text-[11px] font-semibold">Valor Financiado:</Label>
-                        <div className="h-8 px-2 flex items-center justify-between font-bold text-xs bg-muted/40 rounded border border-border">
-                          <span>{formatMoney(financiado)}</span>
-                          <span className="text-[10px] text-muted-foreground font-medium">({p}x de {formatMoney(condicaoEmEdicao.valorParcela ?? valParc)})</span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })()}
-
-              {/* Construtor Visual Personalizado com Todas as Formas de Pagamento */}
-              {condicaoEmEdicao.tipo === 'personalizado' && (() => {
-                const formas: ItemFormaComposta[] =
-                  condicaoEmEdicao.formasCompostas && condicaoEmEdicao.formasCompostas.length > 0
-                    ? condicaoEmEdicao.formasCompostas
-                    : parseTextoParaFormasCompostas(condicaoEmEdicao.descricao || '', total);
-
-                const totalAlvo = typeof condicaoEmEdicao.valorTotal === 'number' && condicaoEmEdicao.valorTotal > 0 ? condicaoEmEdicao.valorTotal : total;
-                const somaValores = formas.reduce((acc, f) => acc + (Number(f.valor) || 0), 0);
-                const diferenca = Number((totalAlvo - somaValores).toFixed(2));
-                const diferencaAbs = Math.abs(diferenca);
-                const estaBalanceado = Math.abs(diferenca) < 0.05;
-
-                const handleAtualizarFormaComposta = (idx: number, campos: Partial<ItemFormaComposta>) => {
-                  const novasFormas = formas.map((item, i) => {
-                    if (i !== idx) return item;
-                    const atualizado = { ...item, ...campos };
-                    if (campos.metodo === 'cartao' && !atualizado.tipoCartao) {
-                      atualizado.tipoCartao = 'credito';
-                    }
-                    return atualizado;
-                  });
-                  const descAuto = montarTextoFormasCompostas(novasFormas, total);
-                  setCondicaoEmEdicao((prev) => ({
-                    ...prev,
-                    formasCompostas: novasFormas,
-                    descricao: descAuto,
-                  }));
-                };
-
-                const handleAdicionarFormaComposta = () => {
-                  const valorSugerido = Math.max(0, diferenca);
-                  const novoItem: ItemFormaComposta = {
-                    id: String(Date.now()),
-                    rotulo: formas.length === 1 ? 'Restante' : `Forma ${formas.length + 1}`,
-                    metodo: 'cartao',
-                    valor: valorSugerido,
-                    parcelas: 3,
-                    tipoCartao: 'credito',
-                    situacao: 'Autorizado',
-                  };
-                  const novasFormas = [...formas, novoItem];
-                  const descAuto = montarTextoFormasCompostas(novasFormas, total);
-                  setCondicaoEmEdicao((prev) => ({
-                    ...prev,
-                    formasCompostas: novasFormas,
-                    descricao: descAuto,
-                  }));
-                };
-
-                const handleRemoverFormaComposta = (idx: number) => {
-                  if (formas.length <= 1) {
-                    toast.error('Mantenha pelo menos uma forma de pagamento.');
-                    return;
+                <ConstrutorPagamentoUniversal
+                  proposta={propV3Atual}
+                  onChange={(novaProp) =>
+                    setCondicaoEmEdicao((prev) => ({
+                      ...prev,
+                      titulo: prev?.titulo || novaProp.titulo,
+                      valorTotal: novaProp.valorFinal,
+                      descontoValor: novaProp.desconto,
+                      propostaV3: novaProp,
+                    }))
                   }
-                  const novasFormas = formas.filter((_, i) => i !== idx);
-                  const descAuto = montarTextoFormasCompostas(novasFormas, total);
-                  setCondicaoEmEdicao((prev) => ({
-                    ...prev,
-                    formasCompostas: novasFormas,
-                    descricao: descAuto,
-                  }));
-                };
-
-                const handlePreencherRestante = (idx: number) => {
-                  const somaOutras = formas.filter((_, i) => i !== idx).reduce((s, f) => s + (Number(f.valor) || 0), 0);
-                  const valorSobra = Math.max(0, Number((total - somaOutras).toFixed(2)));
-                  handleAtualizarFormaComposta(idx, { valor: valorSobra });
-                  toast.success(`Valor ajustado para ${formatMoney(valorSobra)}!`);
-                };
-
-                return (
-                  <div className="p-3.5 rounded-xl bg-muted/40 border border-border/80 space-y-3">
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <div>
-                        <Label className="text-xs font-bold text-foreground flex items-center gap-1.5">
-                          <Wallet className="h-3.5 w-3.5 text-primary" />
-                          Composição com Todas as Formas de Pagamento
-                        </Label>
-                        <p className="text-[11px] text-muted-foreground">
-                          Combine entradas, cartões, PIX, dinheiro e boletos livremente.
-                        </p>
-                      </div>
-                      <Badge variant="outline" className="text-[10px] font-semibold border-primary/40 text-primary">
-                        {formas.length} {formas.length === 1 ? 'forma' : 'formas'} combinadas
-                      </Badge>
-                    </div>
-
-                    {/* Cards de cada forma */}
-                    <div className="space-y-2.5">
-                      {formas.map((forma, idx) => {
-                        const isCartao = forma.metodo === 'cartao';
-                        const isDebito = isCartao && forma.tipoCartao === 'debito';
-                        const isPixParc = forma.metodo === 'pix_parcelado';
-                        const isBoleto = forma.metodo === 'boleto';
-                        const parcelas = forma.parcelas || 1;
-
-                        return (
-                          <div
-                            key={forma.id || idx}
-                            className="p-2.5 rounded-lg bg-background border border-border/70 space-y-2 shadow-xs"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-1.5 flex-1 max-w-xs">
-                                <span className="h-5 w-5 rounded-full bg-primary/10 text-primary font-bold text-[10px] flex items-center justify-center shrink-0">
-                                  {idx + 1}
-                                </span>
-                                <Input
-                                  value={forma.rotulo || ''}
-                                  onChange={(e) => handleAtualizarFormaComposta(idx, { rotulo: e.target.value })}
-                                  placeholder="Ex: Entrada, Restante..."
-                                  className="h-7 text-xs font-semibold"
-                                />
-                              </div>
-
-                              <div className="flex items-center gap-1">
-                                {['Entrada', 'Restante', 'Parcela 2'].map((rot) => (
-                                  <button
-                                    key={rot}
-                                    type="button"
-                                    onClick={() => handleAtualizarFormaComposta(idx, { rotulo: rot })}
-                                    className="px-1.5 py-0.5 text-[9px] rounded bg-muted hover:bg-primary/20 hover:text-primary font-medium text-muted-foreground"
-                                  >
-                                    {rot}
-                                  </button>
-                                ))}
-                                {formas.length > 1 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleRemoverFormaComposta(idx)}
-                                    className="p-1 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded transition-colors ml-1"
-                                    title="Remover esta forma"
-                                  >
-                                    <Trash2 className="h-3.5 w-3.5" />
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-
-                            {/* Grid de Configurações da Linha */}
-                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                              {/* Meio / Método */}
-                              <div className="space-y-1">
-                                <Label className="text-[10px] text-muted-foreground">Forma de Pagamento:</Label>
-                                <select
-                                  value={forma.metodo}
-                                  onChange={(e) => {
-                                    const m = e.target.value as any;
-                                    const sitPadrao = m === 'cartao' ? 'Autorizado' : 'A vencer';
-                                    handleAtualizarFormaComposta(idx, { metodo: m, situacao: sitPadrao });
-                                  }}
-                                  className="w-full h-8 px-2 text-xs font-semibold rounded bg-background border border-border"
-                                >
-                                  <option value="cartao">Cartão de Crédito</option>
-                                  <option value="pix">PIX</option>
-                                  <option value="dinheiro">Dinheiro</option>
-                                  <option value="cartao_debito">Cartão de Débito</option>
-                                  <option value="pix_parcelado">PIX Parcelado</option>
-                                  <option value="boleto">Boleto Bancário</option>
-                                  <option value="transferencia">Transferência</option>
-                                </select>
-                              </div>
-
-                              {/* Valor */}
-                              <div className="space-y-1">
-                                <div className="flex justify-between items-center">
-                                  <Label className="text-[10px] text-muted-foreground">Valor (R$):</Label>
-                                  {!estaBalanceado && (
-                                    <button
-                                      type="button"
-                                      onClick={() => handlePreencherRestante(idx)}
-                                      className="text-[9px] text-primary hover:underline font-semibold"
-                                      title="Ajusta para o saldo faltante do orçamento"
-                                    >
-                                      Cobrir Saldo
-                                    </button>
-                                  )}
-                                </div>
-                                <Input
-                                  type="number"
-                                  step="0.01"
-                                  min={0}
-                                  value={forma.valor || ''}
-                                  onChange={(e) => handleAtualizarFormaComposta(idx, { valor: Number(e.target.value) || 0 })}
-                                  className="h-8 text-xs font-bold text-foreground"
-                                  placeholder="0,00"
-                                />
-                              </div>
-
-                              {/* Detalhes de Parcelas ou Situação */}
-                              {isCartao && !isDebito ? (
-                                <div className="space-y-1">
-                                  <Label className="text-[10px] text-muted-foreground">Parcelas no Cartão:</Label>
-                                  <select
-                                    value={forma.parcelas || 1}
-                                    onChange={(e) => handleAtualizarFormaComposta(idx, { parcelas: Number(e.target.value) || 1 })}
-                                    className="w-full h-8 px-2 text-xs font-semibold rounded bg-background border border-border"
-                                  >
-                                    {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 18].map((n) => (
-                                      <option key={n} value={n}>
-                                        {n === 1 ? '1x (À vista)' : `${n}x de ${formatMoney(forma.valor / n)}`}
-                                      </option>
-                                    ))}
-                                  </select>
-                                </div>
-                              ) : isPixParc || isBoleto ? (
-                                <div className="space-y-1">
-                                  <Label className="text-[10px] text-muted-foreground">Parcelas ({isPixParc ? 'PIX' : 'Boleto'}):</Label>
-                                  <select
-                                    value={forma.parcelas || 1}
-                                    onChange={(e) => handleAtualizarFormaComposta(idx, { parcelas: Number(e.target.value) || 1 })}
-                                    className="w-full h-8 px-2 text-xs font-semibold rounded bg-background border border-border"
-                                  >
-                                    {[1, 2, 3, 4, 5, 6, 8, 10, 12].map((n) => (
-                                      <option key={n} value={n}>
-                                        {n === 1 ? '1x à vista' : `${n}x de ${formatMoney(forma.valor / n)}`}
-                                      </option>
-                                    ))}
-                                  </select>
-                                </div>
-                              ) : (
-                                <div className="space-y-1">
-                                  <Label className="text-[10px] text-muted-foreground">Situação:</Label>
-                                  <select
-                                    value={forma.situacao || 'A vencer'}
-                                    onChange={(e) => handleAtualizarFormaComposta(idx, { situacao: e.target.value as any })}
-                                    className="w-full h-8 px-2 text-xs font-semibold rounded bg-background border border-border"
-                                  >
-                                    <option value="A vencer">● A vencer</option>
-                                    <option value="Quitada">● Quitada</option>
-                                    <option value="Autorizado">● Autorizado</option>
-                                  </select>
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    {/* Botão de Adicionar Forma */}
-                    <div className="flex items-center justify-between gap-2 pt-1 flex-wrap">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={handleAdicionarFormaComposta}
-                        className="h-8 text-xs font-semibold gap-1.5 border-dashed border-primary/50 text-primary hover:bg-primary/10"
-                      >
-                        <Plus className="h-3.5 w-3.5" /> Adicionar Outra Forma de Pagamento
-                      </Button>
-
-                      {/* Barra de Balanço */}
-                      <div className="flex items-center gap-2 text-xs">
-                        <span className="text-muted-foreground text-[11px]">
-                          Soma: <strong>{formatMoney(somaValores)}</strong> / {formatMoney(total)}
-                        </span>
-                        {estaBalanceado ? (
-                          <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 text-[10px] gap-1">
-                            <Check className="h-3 w-3" /> 100% Coberto
-                          </Badge>
-                        ) : diferenca > 0 ? (
-                          <Badge className="bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30 text-[10px]">
-                            Falta cobrir {formatMoney(diferenca)}
-                          </Badge>
-                        ) : (
-                          <Badge className="bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30 text-[10px]">
-                            Excede em {formatMoney(diferencaAbs)}
-                          </Badge>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })()}
-
-              {/* Bloco de Ajuste de Datas e Situação de Pagamento */}
-              <div className="p-3 rounded-xl bg-muted/40 border border-border/80 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <Label className="text-xs font-bold text-foreground flex items-center gap-1.5">
-                    <CalendarDays className="h-4 w-4 text-primary" />
-                    Datas e Situação de Pagamento (Contrato & Caixa)
-                  </Label>
-                  <span className="text-[10px] text-muted-foreground font-medium">
-                    Opcional: defina datas e situações
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {/* Entrada / À Vista */}
-                  {(condicaoEmEdicao.tipo === 'entrada_saldo' ||
-                    condicaoEmEdicao.tipo === 'a_vista' ||
-                    (condicaoEmEdicao.valorEntrada && condicaoEmEdicao.valorEntrada > 0) ||
-                    condicaoEmEdicao.tipo === 'personalizado') && (
-                    <div className="p-2.5 rounded-lg bg-background border border-border/70 space-y-2">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
-                          {condicaoEmEdicao.tipo === 'a_vista' ? 'Pagamento À Vista' : 'Entrada (Sinal)'}
-                        </span>
-                        {condicaoEmEdicao.situacaoEntrada === 'Quitada' ? (
-                          <Badge className="bg-emerald-600 text-white text-[9px] px-1.5 py-0 h-4">
-                            ✓ Quitada no Caixa
-                          </Badge>
-                        ) : (
-                          <Badge variant="outline" className="text-amber-600 border-amber-500/40 text-[9px] px-1.5 py-0 h-4">
-                            A Vencer / Pendente
-                          </Badge>
-                        )}
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-2">
-                        <div className="space-y-1">
-                          <Label className="text-[10px] text-muted-foreground font-medium">Data do Pagamento:</Label>
-                          <Input
-                            type="date"
-                            value={condicaoEmEdicao.dataEntrada || formatIsoDate(new Date())}
-                            onChange={(e) => {
-                              const upd = { ...condicaoEmEdicao, dataEntrada: e.target.value };
-                              upd.descricao = calcularDescricaoCondicao(upd, total);
-                              setCondicaoEmEdicao(upd);
-                            }}
-                            className="h-7 text-xs font-semibold"
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <Label className="text-[10px] text-muted-foreground font-medium">Situação:</Label>
-                          <select
-                            value={condicaoEmEdicao.situacaoEntrada || 'Quitada'}
-                            onChange={(e) => {
-                              const upd = { ...condicaoEmEdicao, situacaoEntrada: e.target.value as any };
-                              upd.descricao = calcularDescricaoCondicao(upd, total);
-                              setCondicaoEmEdicao(upd);
-                            }}
-                            className="w-full h-7 px-1.5 text-xs font-semibold rounded bg-background border border-border"
-                          >
-                            <option value="Quitada">Quitada (Recebida agora)</option>
-                            <option value="A vencer">A vencer (Pendente / A receber)</option>
-                          </select>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Saldo / Parcelas / Cartão */}
-                  {(condicaoEmEdicao.tipo === 'cartao' ||
-                    condicaoEmEdicao.tipo === 'entrada_saldo' ||
-                    condicaoEmEdicao.tipo === 'pix_parcelado' ||
-                    condicaoEmEdicao.tipo === 'boleto' ||
-                    condicaoEmEdicao.tipo === 'personalizado') && (
-                    <div className="p-2.5 rounded-lg bg-background border border-border/70 space-y-2">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[11px] font-bold text-primary">
-                          {condicaoEmEdicao.tipo === 'cartao' ? 'Cartão / Parcelamento' : 'Saldo Restante / Parcelas'}
-                        </span>
-                        <Badge variant="outline" className="text-primary border-primary/40 text-[9px] px-1.5 py-0 h-4">
-                          {condicaoEmEdicao.situacaoSaldo || 'A vencer'}
-                        </Badge>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-2">
-                        <div className="space-y-1">
-                          <Label className="text-[10px] text-muted-foreground font-medium">
-                            {condicaoEmEdicao.tipo === 'entrada_saldo' && condicaoEmEdicao.saldoTipoPrazo === 'dias'
-                              ? 'Data Vencimento Saldo:'
-                              : 'Data 1º Vencimento:'}
-                          </Label>
-                          <Input
-                            type="date"
-                            value={condicaoEmEdicao.dataPrimeiroVencimento || formatIsoDate(somarMesesSeguro(new Date(), 1))}
-                            onChange={(e) => {
-                              const upd = { ...condicaoEmEdicao, dataPrimeiroVencimento: e.target.value };
-                              upd.descricao = calcularDescricaoCondicao(upd, total);
-                              setCondicaoEmEdicao(upd);
-                            }}
-                            className="h-7 text-xs font-semibold"
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <Label className="text-[10px] text-muted-foreground font-medium">Situação do Saldo:</Label>
-                          <select
-                            value={condicaoEmEdicao.situacaoSaldo || (condicaoEmEdicao.tipo === 'cartao' ? 'Autorizado' : 'A vencer')}
-                            onChange={(e) => {
-                              const upd = { ...condicaoEmEdicao, situacaoSaldo: e.target.value as any };
-                              upd.descricao = calcularDescricaoCondicao(upd, total);
-                              setCondicaoEmEdicao(upd);
-                            }}
-                            className="w-full h-7 px-1.5 text-xs font-semibold rounded bg-background border border-border"
-                          >
-                            <option value="A vencer">A vencer no prazo</option>
-                            <option value="Quitado">Quitado antecipado</option>
-                            <option value="Autorizado">Autorizado na máquina</option>
-                          </select>
-                        </div>
-                      </div>
-
-                      {/* Cronograma das Parcelas em Sequência Automática */}
-                      {(() => {
-                        const isEntradaSaldo = condicaoEmEdicao.tipo === 'entrada_saldo';
-                        const parc = isEntradaSaldo ? (condicaoEmEdicao.saldoParcelas || 1) : (condicaoEmEdicao.parcelas || 1);
-                        if (parc <= 1) return null;
-
-                        const ent = isEntradaSaldo ? (condicaoEmEdicao.valorEntrada || 0) : 0;
-                        const vTotal = typeof condicaoEmEdicao.valorTotal === 'number' && condicaoEmEdicao.valorTotal > 0 ? condicaoEmEdicao.valorTotal : total;
-                        const saldo = Math.max(0, vTotal - ent);
-                        const metodoNome = isEntradaSaldo
-                          ? (condicaoEmEdicao.saldoMetodo === 'boleto' ? 'Boleto Bancário' : condicaoEmEdicao.saldoMetodo === 'pix_parcelado' ? 'PIX Parcelado' : 'Cartão de Crédito')
-                          : (condicaoEmEdicao.tipo === 'boleto' ? 'Boleto Bancário' : condicaoEmEdicao.tipo === 'pix_parcelado' ? 'PIX Parcelado' : 'Cartão de Crédito');
-
-                        const sequencia = calcularSequenciaParcelas(
-                          parc,
-                          saldo,
-                          condicaoEmEdicao.dataPrimeiroVencimento,
-                          condicaoEmEdicao.diaVencimento,
-                          metodoNome
-                        );
-
-                        return (
-                          <div className="mt-2 p-2 rounded-lg bg-muted/40 border border-primary/30 space-y-1.5">
-                            <div className="flex items-center justify-between">
-                              <span className="text-[10px] font-bold text-foreground flex items-center gap-1">
-                                <CalendarDays className="h-3 w-3 text-primary" />
-                                Cronograma das Parcelas em Sequência Automática ({parc}x):
-                              </span>
-                              <Badge variant="outline" className="text-[9px] px-1 py-0 h-4 text-emerald-600 border-emerald-500/40 font-semibold">
-                                {condicaoEmEdicao.diaVencimento ? `Todo dia ${condicaoEmEdicao.diaVencimento}` : 'Mensal'}
-                              </Badge>
-                            </div>
-                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 max-h-36 overflow-y-auto">
-                              {sequencia.map((p) => (
-                                <div key={p.numero} className="p-1.5 rounded bg-background border border-border/70 text-[10px] space-y-0.5">
-                                  <div className="flex items-center justify-between font-bold">
-                                    <span className="text-primary">{p.numero}/{parc}</span>
-                                    <span className="text-foreground">{formatMoney(p.valor)}</span>
-                                  </div>
-                                  <div className="flex items-center justify-between text-[9px] text-muted-foreground">
-                                    <span>📅 {p.dataVencimento}</span>
-                                    <span className="truncate max-w-[65px]">{p.metodo}</span>
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        );
-                      })()}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Visão Interna da Clínica — Desconto das Taxas do Cartão */}
-              <CardSimulacaoTaxasCartao
-                condicao={condicaoEmEdicao}
-                totalBase={total}
-                operadoraIdSelecionada={condicaoEmEdicao.operadoraCartaoId}
-                onAlterarOperadora={(opId) =>
-                  setCondicaoEmEdicao((prev) => (prev ? { ...prev, operadoraCartaoId: opId } : null))
-                }
-              />
-
-              {/* Descrição em Texto da Condição */}
-              <div className="space-y-1">
-                <div className="flex justify-between items-center">
-                  <Label className="text-xs font-semibold">Texto Detalhado da Condição:</Label>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const desc = calcularDescricaoCondicao(condicaoEmEdicao, total);
-                      setCondicaoEmEdicao((prev) => ({ ...prev, descricao: desc }));
-                      toast.info('Texto recalculado automaticamente!');
-                    }}
-                    className="text-[10px] text-primary hover:underline font-medium"
-                  >
-                    Recalcular texto
-                  </button>
-                </div>
-                <Textarea
-                  rows={2}
-                  value={condicaoEmEdicao.descricao || ''}
-                  onChange={(e) => setCondicaoEmEdicao((prev) => ({ ...prev, descricao: e.target.value }))}
-                  placeholder="Descrição da condição..."
-                  className="text-xs font-medium"
+                  mostrarModelosRapidos={true}
+                  mostrarSimulacaoInterna={true}
                 />
-              </div>
 
-              {/* Destaque e Seleção */}
-              <div className="flex flex-col sm:flex-row gap-3 pt-1 border-t border-border/60">
-                <label className="flex items-center gap-2 cursor-pointer text-xs">
-                  <input
-                    type="checkbox"
-                    checked={!!condicaoEmEdicao.destaque}
-                    onChange={(e) => setCondicaoEmEdicao((prev) => ({ ...prev, destaque: e.target.checked }))}
-                    className="rounded border-border text-primary focus:ring-primary"
-                  />
-                  <span>Marcar com badge <strong>"★ Mais Escolhida"</strong></span>
-                </label>
+                <div className="flex flex-wrap items-center gap-4 pt-1 border-t border-border/60">
+                  <label className="flex items-center gap-2 cursor-pointer text-xs">
+                    <input
+                      type="checkbox"
+                      checked={!!condicaoEmEdicao.destaque}
+                      onChange={(e) =>
+                        setCondicaoEmEdicao((prev) => ({
+                          ...prev,
+                          destaque: e.target.checked,
+                          propostaV3: prev?.propostaV3
+                            ? { ...prev.propostaV3, recomendada: e.target.checked }
+                            : undefined,
+                        }))
+                      }
+                      className="rounded border-border text-primary"
+                    />
+                    <span>Marcar como <strong>Recomendada</strong></span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer text-xs">
+                    <input
+                      type="checkbox"
+                      checked={!!condicaoEmEdicao.selecionada}
+                      onChange={(e) => setCondicaoEmEdicao((prev) => ({ ...prev, selecionada: e.target.checked }))}
+                      className="rounded border-border text-primary"
+                    />
+                    <span>Definir como <strong>Proposta Padrão</strong></span>
+                  </label>
+                </div>
 
-                <label className="flex items-center gap-2 cursor-pointer text-xs">
-                  <input
-                    type="checkbox"
-                    checked={!!condicaoEmEdicao.selecionada}
-                    onChange={(e) => setCondicaoEmEdicao((prev) => ({ ...prev, selecionada: e.target.checked }))}
-                    className="rounded border-border text-primary focus:ring-primary"
-                  />
-                  <span>Definir como a <strong>Proposta Escolhida</strong></span>
-                </label>
+                <div className="flex justify-end gap-2 pt-2">
+                  <Button variant="outline" size="sm" onClick={() => setModalCondicaoOpen(false)}>
+                    Cancelar
+                  </Button>
+                  <Button size="sm" onClick={handleSalvarCondicaoEmEdicao} className="font-bold">
+                    Salvar Proposta
+                  </Button>
+                </div>
               </div>
-
-              <div className="flex justify-end gap-2 pt-2">
-                <Button variant="outline" size="sm" onClick={() => setModalCondicaoOpen(false)}>
-                  Cancelar
-                </Button>
-                <Button size="sm" onClick={handleSalvarCondicaoEmEdicao} className="font-bold">
-                  Salvar Condição
-                </Button>
-              </div>
-            </div>
-          )}
+            );
+          })()}
         </DialogContent>
       </Dialog>
 

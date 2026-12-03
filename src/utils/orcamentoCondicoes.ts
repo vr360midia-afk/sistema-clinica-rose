@@ -1,5 +1,27 @@
 import { formatMoney } from './exportCsv';
 import { calcularTaxaCartao } from '@/hooks/useMaquinasCartao';
+import {
+  type NegociacaoCanonicaV3,
+  type PropostaComercialCanonica,
+  type FormaPagamentoComposicao,
+  reaisParaCentavos,
+  centavosParaReais,
+  distribuirParcelasCentavos,
+  resumirDistribuicaoParcelas,
+  extrairNegociacaoV3Direta,
+  converterCondicaoLegadaParaPropostaV3,
+  converterPropostaV3ParaCondicaoCompativel,
+  gerarDescricaoEstruturadaProposta,
+  gerarTextoWhatsAppProposta,
+  calcularSimulacaoFinanceiraInterna,
+  sanitizarObjetoParaPublico,
+  aprovarPropostaNaNegociacao,
+  serializarNegociacaoV3,
+  aplicarModeloRapido,
+  isMeioCartao,
+  obterLabelMeio,
+  obterLabelSituacao,
+} from './composicaoFinanceira';
 
 export type TipoCondicaoPagamento =
   | 'a_vista'
@@ -12,14 +34,27 @@ export type TipoCondicaoPagamento =
 
 export interface ItemFormaComposta {
   id: string;
-  rotulo: string; // Ex: "Entrada", "Restante", "Forma 2", etc.
-  metodo: 'pix' | 'cartao' | 'dinheiro' | 'boleto' | 'transferencia' | 'pix_parcelado';
+  obrigacaoId?: string;
+  rotulo: string; // Opcional (ex: "Entrada", "Complemento", "Saldo")
+  metodo:
+    | 'pix'
+    | 'cartao'
+    | 'dinheiro'
+    | 'boleto'
+    | 'transferencia'
+    | 'pix_parcelado'
+    | 'parceria'
+    | 'financiamento_capim';
+  meioCanonico?: FormaPagamentoComposicao['meio'];
   valor: number;
+  valorCentavos?: number;
   parcelas?: number;
   tipoCartao?: 'credito' | 'debito';
   operadoraCartaoId?: string;
   diaVencimento?: number;
-  situacao?: 'A vencer' | 'Quitada' | 'Autorizado';
+  dataPrevista?: string;
+  situacao?: string;
+  situacaoCanonica?: FormaPagamentoComposicao['situacao'];
   prazoDias?: number;
   cartaoAutorizado?: boolean;
   autorizacaoConfirmada?: boolean;
@@ -44,14 +79,14 @@ export interface CondicaoPagamento {
   valorEntrada?: number;
   metodoEntrada?: 'pix' | 'dinheiro' | 'cartao_debito' | 'cartao_credito' | 'transferencia';
   dataEntrada?: string;
-  situacaoEntrada?: 'Quitada' | 'A vencer';
+  situacaoEntrada?: string;
   saldoTipoPrazo?: 'dias' | 'parcelas' | 'conclusao';
   saldoPrazoDias?: number;
   saldoParcelas?: number;
   saldoMetodo?: 'cartao' | 'pix_parcelado' | 'boleto' | 'conclusao';
   saldoValorParcela?: number;
   dataPrimeiroVencimento?: string;
-  situacaoSaldo?: 'A vencer' | 'Quitado' | 'Autorizado';
+  situacaoSaldo?: string;
   diaVencimento?: number;
   taxaJuros?: number; // Taxa de juros do financiamento Capim (% a.m.)
   taxaValor?: number; // Valor das taxas ou acréscimo
@@ -60,6 +95,8 @@ export interface CondicaoPagamento {
   descricao: string;
   formasCompostas?: ItemFormaComposta[];
   selecionada?: boolean;
+  padrao?: boolean;
+  aprovada?: boolean;
   destaque?: boolean;
   pagamentoConfirmado?: boolean;
   comprovado?: boolean;
@@ -70,11 +107,17 @@ export interface CondicaoPagamento {
   codigoAutorizacao?: string;
   entradaConfirmada?: boolean;
   saldoConfirmado?: boolean;
+  /** Estrutura canônica V3 (fonte única da negociação) */
+  propostaV3?: PropostaComercialCanonica;
 }
 
 export interface EstruturaCondicoesPagamento {
   versao: number;
+  schemaVersion?: 3;
   selecionadaId?: string;
+  propostaPadraoId?: string | null;
+  propostaAprovadaId?: string | null;
+  negociacaoV3?: NegociacaoCanonicaV3;
   condicoes: CondicaoPagamento[];
 }
 
@@ -92,6 +135,11 @@ export function calcularDescricaoCondicao(
   cond: Partial<CondicaoPagamento>,
   totalBase: number
 ): string {
+  // Fonte única canônica V3
+  if (cond?.propostaV3) {
+    return gerarDescricaoEstruturadaProposta(cond.propostaV3);
+  }
+
   const tipo = cond.tipo || 'personalizado';
   const total = typeof cond.valorTotal === 'number' && cond.valorTotal > 0 ? cond.valorTotal : totalBase;
 
@@ -109,41 +157,37 @@ export function calcularDescricaoCondicao(
 
         if (descVal === 0 && valComDesc > 0 && perc < 100) {
           const baseEst = (valComDesc / (100 - perc)) * 100;
-          descVal = Number((baseEst - valComDesc).toFixed(2));
+          descVal = centavosParaReais(reaisParaCentavos(baseEst) - reaisParaCentavos(valComDesc));
         } else if (descVal === 0 && totalBase > 0) {
-          descVal = Number(((totalBase * perc) / 100).toFixed(2));
-          if (valComDesc === 0) valComDesc = Math.max(0, totalBase - descVal);
+          descVal = centavosParaReais(Math.round((reaisParaCentavos(totalBase) * perc) / 100));
+          if (valComDesc === 0) valComDesc = Math.max(0, centavosParaReais(reaisParaCentavos(totalBase) - reaisParaCentavos(descVal)));
         } else if (valComDesc === 0 && totalBase > 0) {
-          valComDesc = Math.max(0, totalBase - descVal);
+          valComDesc = Math.max(0, centavosParaReais(reaisParaCentavos(totalBase) - reaisParaCentavos(descVal)));
         }
 
         const textoEconomia = descVal > 0 ? ` (Economia de ${formatMoney(descVal)})` : '';
-        return `Pagamento à vista via PIX com ${perc}% de desconto especial: ${formatMoney(valComDesc)}${textoEconomia}${tagDataEnt}${tagSitEnt}`;
+        return `PIX à vista com ${perc}% de desconto: ${formatMoney(valComDesc)}${textoEconomia}${tagDataEnt}${tagSitEnt}`;
       }
       if (total < totalBase) {
-        const descVal = totalBase - total;
-        const pDesc = Math.round((descVal / totalBase) * 100);
-        return `Pagamento à vista via PIX com desconto especial: ${formatMoney(total)} (Economia de ${formatMoney(descVal)} - ${pDesc}% OFF)${tagDataEnt}${tagSitEnt}`;
+        const descVal = centavosParaReais(reaisParaCentavos(totalBase) - reaisParaCentavos(total));
+        const pDesc = totalBase > 0 ? Math.round((descVal / totalBase) * 100) : 0;
+        return `PIX à vista com desconto: ${formatMoney(total)} (Economia de ${formatMoney(descVal)} - ${pDesc}% OFF)${tagDataEnt}${tagSitEnt}`;
       }
-      if (total > totalBase) {
-        return `Pagamento à vista: ${formatMoney(total)}${tagDataEnt}${tagSitEnt}`;
-      }
-      return `Pagamento à vista via PIX / Transferência: ${formatMoney(total)}${tagDataEnt}${tagSitEnt}`;
+      return `PIX à vista: ${formatMoney(total)}${tagDataEnt}${tagSitEnt}`;
     }
 
     case 'cartao': {
-      const p = Math.max(1, cond.parcelas || 1);
-      const valP = typeof cond.valorParcela === 'number' && cond.valorParcela > 0
-        ? cond.valorParcela
-        : (total > 0 ? Number((total / p).toFixed(2)) : 0);
+      const p = Math.max(1, Math.min(24, cond.parcelas || 1));
       const isDebito = cond.tipoCartao === 'debito';
       if (isDebito) {
-        return `Cartão de Débito à vista: ${formatMoney(total)}${tagDataSaldo}${tagSitSaldo}`;
+        return `Cartão de débito: ${formatMoney(total)}${tagDataSaldo}${tagSitSaldo}`;
       }
       if (p > 1) {
-        return `Parcelamento no Cartão de Crédito em ${p}x de ${formatMoney(valP)} sem juros (Total: ${formatMoney(total)})${tagDataSaldo}${tagSitSaldo}`;
+        const dist = distribuirParcelasCentavos(reaisParaCentavos(total), p);
+        const resumoP = resumirDistribuicaoParcelas(dist);
+        return `Cartão de crédito: ${formatMoney(total)} em ${resumoP}${tagDataSaldo}${tagSitSaldo}`;
       }
-      return `Cartão de Crédito à vista: ${formatMoney(total)}${tagDataSaldo}${tagSitSaldo}`;
+      return `Cartão de crédito à vista: ${formatMoney(total)}${tagDataSaldo}${tagSitSaldo}`;
     }
 
     case 'entrada_saldo': {
@@ -353,7 +397,8 @@ export function recalcularValoresCondicaoComNovoTotal(
 }
 
 /**
- * Monta o descritivo de uma condição composta por múltiplas formas de pagamento
+ * Monta o descritivo limpo de uma condição composta por múltiplas formas de pagamento.
+ * Usa o nome correto do meio, distribuição exata em centavos e nunca força "Autorizado" sem confirmação.
  */
 export function montarTextoFormasCompostas(
   formas: ItemFormaComposta[],
@@ -365,40 +410,58 @@ export function montarTextoFormasCompostas(
   for (const f of formas) {
     if (!f.valor || f.valor <= 0) continue;
     const isDeb = f.tipoCartao === 'debito';
-    const rotulo = f.rotulo?.trim() || 'Parcela';
-    const sitPadrao = f.situacao || (f.metodo === 'cartao' ? 'Autorizado' : 'A vencer');
-    const sitStr = ` [${sitPadrao}]`;
+    const rotuloBruto = (f.rotulo || '').trim();
+    const isRotuloGenerico = !rotuloBruto || /^(forma|op[çc][aã]o|parcela)\s*\d*$/i.test(rotuloBruto);
+    const finalidadeTag = !isRotuloGenerico ? ` (${rotuloBruto})` : '';
+
+    const sitLabel = f.situacaoCanonica
+      ? obterLabelSituacao(f.situacaoCanonica)
+      : f.situacao ||
+        (f.metodo === 'cartao'
+          ? (f.cartaoAutorizado || f.autorizacaoConfirmada || f.nsu || f.codigoAutorizacao ? 'Autorizado' : 'Aguardando transação')
+          : f.metodo === 'financiamento_capim'
+            ? 'Aguardando aprovação'
+            : f.metodo === 'parceria'
+              ? 'Aguardando formalização'
+              : 'A vencer');
+    const sitStr = sitLabel ? ` [${sitLabel}]` : '';
+    const dataStr = f.dataPrevista ? ` — Vencimento: ${formatarDataBr(f.dataPrevista)}` : '';
 
     if (f.metodo === 'cartao') {
       if (isDeb) {
-        partes.push(`${rotulo}: ${formatMoney(f.valor)} via Cartão de Débito${sitStr}`);
+        partes.push(`Cartão de débito${finalidadeTag}: ${formatMoney(f.valor)}${sitStr}`);
       } else {
-        const p = Math.max(1, f.parcelas || 1);
-        const valParc = f.valor / p;
+        const p = Math.max(1, Math.min(24, f.parcelas || 1));
         if (p > 1) {
-          partes.push(`${rotulo}: ${formatMoney(f.valor)} em ${p}x de ${formatMoney(valParc)} no Cartão de Crédito${sitStr}`);
+          const dist = distribuirParcelasCentavos(reaisParaCentavos(f.valor), p);
+          partes.push(`Cartão de crédito${finalidadeTag}: ${formatMoney(f.valor)} em ${resumirDistribuicaoParcelas(dist)}${sitStr}`);
         } else {
-          partes.push(`${rotulo}: ${formatMoney(f.valor)} via Cartão de Crédito à vista${sitStr}`);
+          partes.push(`Cartão de crédito${finalidadeTag}: ${formatMoney(f.valor)} à vista${sitStr}`);
         }
       }
     } else if (f.metodo === 'pix') {
-      partes.push(`${rotulo}: ${formatMoney(f.valor)} via PIX${sitStr}`);
+      partes.push(`PIX${finalidadeTag}: ${formatMoney(f.valor)}${dataStr}${sitStr}`);
     } else if (f.metodo === 'dinheiro') {
-      partes.push(`${rotulo}: ${formatMoney(f.valor)} em Dinheiro${sitStr}`);
+      partes.push(`Dinheiro${finalidadeTag}: ${formatMoney(f.valor)}${dataStr}${sitStr}`);
     } else if (f.metodo === 'pix_parcelado') {
       const p = Math.max(1, f.parcelas || 1);
-      const valParc = f.valor / p;
-      const dia = f.diaVencimento || 10;
-      partes.push(`${rotulo}: ${formatMoney(f.valor)} em ${p}x de ${formatMoney(valParc)} no PIX Parcelado (Vencimento todo dia ${dia})${sitStr}`);
+      const dist = distribuirParcelasCentavos(reaisParaCentavos(f.valor), p);
+      const dia = f.diaVencimento ? ` (todo dia ${f.diaVencimento})` : '';
+      partes.push(`PIX Parcelado${finalidadeTag}: ${formatMoney(f.valor)} em ${resumirDistribuicaoParcelas(dist)}${dia}${sitStr}`);
     } else if (f.metodo === 'boleto') {
       const p = Math.max(1, f.parcelas || 1);
-      const valParc = f.valor / p;
-      const dia = f.diaVencimento || 10;
-      partes.push(`${rotulo}: ${formatMoney(f.valor)} em ${p}x de ${formatMoney(valParc)} no Boleto Bancário (Vencimento todo dia ${dia})${sitStr}`);
+      const dist = distribuirParcelasCentavos(reaisParaCentavos(f.valor), p);
+      const dia = f.diaVencimento ? ` (todo dia ${f.diaVencimento})` : '';
+      partes.push(`Boleto parcelado${finalidadeTag}: ${formatMoney(f.valor)} em ${resumirDistribuicaoParcelas(dist)}${dia}${sitStr}`);
+    } else if (f.metodo === 'parceria') {
+      partes.push(`Parceria${finalidadeTag}: ${formatMoney(f.valor)} (compensação)${sitStr}`);
+    } else if (f.metodo === 'financiamento_capim') {
+      const p = Math.max(1, f.parcelas || 1);
+      partes.push(`Financiamento Capim${finalidadeTag}: ${formatMoney(f.valor)}${p > 1 ? ` (${p}x junto à financeira)` : ''}${sitStr}`);
     } else if (f.metodo === 'transferencia') {
-      partes.push(`${rotulo}: ${formatMoney(f.valor)} via Transferência Bancária${sitStr}`);
+      partes.push(`Transferência Bancária${finalidadeTag}: ${formatMoney(f.valor)}${dataStr}${sitStr}`);
     } else {
-      partes.push(`${rotulo}: ${formatMoney(f.valor)}${sitStr}`);
+      partes.push(`${obterLabelMeio((f.meioCanonico || 'pix') as any)}${finalidadeTag}: ${formatMoney(f.valor)}${sitStr}`);
     }
   }
 
@@ -546,6 +609,24 @@ export function parseCondicoesPagamento(
     return [];
   }
 
+  // Prioridade máxima: Estrutura Canônica V3 (fonte única da negociação)
+  const negociacaoV3 = extrairNegociacaoV3Direta(formasPagamentoStr);
+  if (negociacaoV3 && Array.isArray(negociacaoV3.propostas) && negociacaoV3.propostas.length > 0) {
+    return negociacaoV3.propostas.map((p) => {
+      const conv = converterPropostaV3ParaCondicaoCompativel(p) as CondicaoPagamento;
+      return {
+        ...conv,
+        selecionada: Boolean(
+          (negociacaoV3.propostaAprovadaId && p.id === negociacaoV3.propostaAprovadaId) ||
+            p.aprovada ||
+            (!negociacaoV3.propostaAprovadaId && negociacaoV3.propostaPadraoId && p.id === negociacaoV3.propostaPadraoId)
+        ),
+        padrao: Boolean(negociacaoV3.propostaPadraoId && p.id === negociacaoV3.propostaPadraoId) || Boolean(p.padrao),
+        aprovada: Boolean(negociacaoV3.propostaAprovadaId && p.id === negociacaoV3.propostaAprovadaId) || Boolean(p.aprovada),
+      };
+    });
+  }
+
   // Se já for array ou objeto fornecido diretamente
   if (typeof formasPagamentoStr === 'object') {
     if (Array.isArray(formasPagamentoStr)) {
@@ -636,8 +717,8 @@ export function parseCondicoesPagamento(
             let desc = c.descricao;
 
             // Para orçamentos em aberto / rascunhos onde houve inicialização com total=0:
-            // Saneia os valores zerados usando o totalBase real, sem alterar orçamentos já aprovados/formalizados
-            if (!isSelecionada && totalBase > 0) {
+            // Saneia APENAS os valores zerados usando o totalBase real, sem sobrescrever valores negociados customizados
+            if (!isSelecionada && totalBase > 0 && (!c.valorTotal || c.valorTotal <= 0)) {
               if (c.tipo === 'a_vista') {
                 const perc = typeof c.descontoPercentual === 'number' ? c.descontoPercentual : 0;
                 if (perc > 0 && (!dValor || dValor === 0 || vTotal === totalBase)) {
@@ -1022,14 +1103,57 @@ export function extrairDetalhesCondicaoDeTexto(
 }
 
 /**
- * Serializa a lista de condições para armazenamento seguro em formas_pagamento
+ * Serializa a lista de condições para armazenamento seguro em formas_pagamento.
+ * Quando houver propostas canônicas V3, serializa no envelope V3 versionado com espelho compatível.
  */
 export function serializarCondicoesPagamento(
   condicoes: CondicaoPagamento[],
-  selecionadaId?: string
+  selecionadaId?: string,
+  opcoes?: {
+    modoProcedimentos?: 'cumulativo' | 'alternativas';
+    valorProcedimentosCentavos?: number;
+    propostaPadraoId?: string | null;
+    propostaAprovadaId?: string | null;
+    historicoPropostas?: PropostaComercialCanonica[];
+  }
 ): string {
   if (!condicoes || condicoes.length === 0) {
     return '';
+  }
+
+  const possuiV3 = condicoes.some((c) => Boolean(c.propostaV3));
+  if (possuiV3) {
+    const idAtivo =
+      selecionadaId !== undefined
+        ? (selecionadaId.trim() !== '' ? selecionadaId.trim() : null)
+        : condicoes.find((c) => c.aprovada || c.selecionada)?.id || null;
+
+    const propostas: PropostaComercialCanonica[] = condicoes.map((c) => {
+      const pV3 = c.propostaV3 || converterCondicaoLegadaParaPropostaV3(c, reaisParaCentavos(c.valorTotal || 0));
+      return {
+        ...pV3,
+        padrao: Boolean(opcoes?.propostaPadraoId ? pV3.id === opcoes.propostaPadraoId : c.padrao),
+        aprovada: Boolean(opcoes?.propostaAprovadaId ? pV3.id === opcoes.propostaAprovadaId : c.aprovada),
+      };
+    });
+
+    const neg: NegociacaoCanonicaV3 = {
+      schemaVersion: 3,
+      modoProcedimentos: opcoes?.modoProcedimentos || 'cumulativo',
+      valorProcedimentosCentavos:
+        opcoes?.valorProcedimentosCentavos ?? (propostas[0]?.valorBaseCentavos || 0),
+      propostaPadraoId:
+        opcoes?.propostaPadraoId !== undefined
+          ? opcoes.propostaPadraoId
+          : propostas.find((p) => p.padrao)?.id || idAtivo,
+      propostaAprovadaId:
+        opcoes?.propostaAprovadaId !== undefined
+          ? opcoes.propostaAprovadaId
+          : propostas.find((p) => p.aprovada)?.id || null,
+      propostas,
+      historicoPropostas: opcoes?.historicoPropostas || [],
+    };
+    return serializarNegociacaoV3(neg);
   }
 
   // Se tiver apenas 1 condição do tipo personalizado e texto simples (sem formasCompostas), salva o próprio texto simples para máxima compatibilidade
@@ -1117,7 +1241,22 @@ export function obterTextoCondicaoParaContrato(formasPagamento?: string | null):
 }
 
 /**
- * Monta texto profissional com múltiplas condições para ser enviado via WhatsApp
+ * Remove qualquer resquício de taxa interna ou nome de maquininha de textos voltados ao paciente.
+ */
+export function sanitizarTextoPublicoCondicao(texto?: string | null): string {
+  if (!texto) return '';
+  return String(texto)
+    .replace(/\s*\[\s*taxa\s*:[^\]]*\]/gi, '')
+    .replace(/\s*\(\s*taxa[^)]*\)/gi, '')
+    .replace(/\s*-\s*taxa[^\n,;+\[\]]*/gi, '')
+    .replace(/\s*\(\s*(?:PagBank|PagSeguro|InfinitePay|Infinite\s*Pay|Stone|Cielo|Rede|Getnet|SumUp|SafraPay|Moderninha|Ton|Mercado\s*Pago)\s*\)/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+/**
+ * Monta texto profissional com múltiplas condições para ser enviado via WhatsApp.
+ * Nunca expõe taxas internas, operadoras de máquina ou nomenclaturas genéricas.
  */
 export function gerarTextoWhatsAppCondicoes(
   condicoes: CondicaoPagamento[],
@@ -1127,19 +1266,31 @@ export function gerarTextoWhatsAppCondicoes(
     return `💳 *Condições de Pagamento:* ${formatMoney(totalOrcamento)} (A combinar)`;
   }
 
+  const formatarCorpo = (c: CondicaoPagamento) => {
+    if (c.propostaV3) {
+      return gerarTextoWhatsAppProposta(sanitizarObjetoParaPublico(c.propostaV3), false);
+    }
+    return sanitizarTextoPublicoCondicao(c.descricao);
+  };
+
   if (condicoes.length === 1) {
-    return `💳 *Condições de Pagamento:*\n${condicoes[0].descricao}`;
+    const c = condicoes[0];
+    return `💳 *Condições de Pagamento (${c.titulo}):*\n${formatarCorpo(c)}`;
   }
 
   const linhas: string[] = [];
-  linhas.push(`💳 *OPÇÕES DE CONDIÇÕES DE NEGOCIAÇÃO:*`);
-  linhas.push(`Apresentamos abaixo as condições disponíveis para sua escolha:`);
+  linhas.push(`💳 *OPÇÕES DE CONDIÇÕES COMERCIAIS:*`);
+  linhas.push(`Apresentamos abaixo as opções disponíveis para sua escolha:`);
   linhas.push('');
 
   condicoes.forEach((c, idx) => {
-    const selMarcador = c.selecionada ? ' ✅ *(Opção Recomendada/Pactuada)*' : '';
-    linhas.push(`🔹 *${c.titulo}*${selMarcador}`);
-    linhas.push(`   ${c.descricao}`);
+    const marcador = c.aprovada
+      ? ' ✅ *(Opção Aprovada)*'
+      : c.destaque
+        ? ' ⭐ *(Opção Recomendada)*'
+        : '';
+    linhas.push(`🔹 *${c.titulo}*${marcador}`);
+    linhas.push(formatarCorpo(c));
     if (idx < condicoes.length - 1) {
       linhas.push('');
     }
@@ -1149,14 +1300,17 @@ export function gerarTextoWhatsAppCondicoes(
 }
 
 /**
- * Filtra EXCLUSIVAMENTE a condição selecionada/escolhida,
- * descartando automaticamente todas as outras opções da negociação.
- * Retorna a condição única e o payload serializado limpo para o contrato e financeiro.
+ * Marca EXCLUSIVAMENTE a proposta escolhida como aprovada para originar contrato e financeiro,
+ * preservando as demais propostas no histórico (Req 6).
  */
 export function filtrarApenasCondicaoEscolhida(
   condicoes: CondicaoPagamento[],
   selecionadaId?: string
-): { condicaoEscolhida: CondicaoPagamento; formasPagamentoFinal: string } {
+): {
+  condicaoEscolhida: CondicaoPagamento;
+  formasPagamentoFinal: string;
+  historicoPropostas?: PropostaComercialCanonica[];
+} {
   if (!condicoes || condicoes.length === 0) {
     const fallback: CondicaoPagamento = {
       id: '1',
@@ -1165,6 +1319,7 @@ export function filtrarApenasCondicaoEscolhida(
       valorTotal: 0,
       descricao: 'A combinar',
       selecionada: true,
+      aprovada: true,
     };
     return {
       condicaoEscolhida: fallback,
@@ -1172,86 +1327,79 @@ export function filtrarApenasCondicaoEscolhida(
     };
   }
 
-  const idAlvo = selecionadaId || condicoes.find((c) => c.selecionada)?.id || condicoes[0]?.id;
-  const encontrada = condicoes.find((c) => c.id === idAlvo) || condicoes[0];
+  const idAlvo =
+    selecionadaId ||
+    condicoes.find((c) => c.aprovada)?.id ||
+    condicoes.find((c) => c.selecionada)?.id ||
+    condicoes[0]?.id;
+
+  const propostasV3 = condicoes.map((c) =>
+    c.propostaV3 || converterCondicaoLegadaParaPropostaV3(c, reaisParaCentavos(c.valorTotal || 0))
+  );
+  const baseNeg: NegociacaoCanonicaV3 = {
+    schemaVersion: 3,
+    modoProcedimentos: 'cumulativo',
+    valorProcedimentosCentavos: propostasV3[0]?.valorBaseCentavos || 0,
+    propostaPadraoId: condicoes.find((c) => c.padrao)?.id || null,
+    propostaAprovadaId: null,
+    propostas: propostasV3,
+    historicoPropostas: [],
+  };
+
+  const { negociacaoAtualizada, propostaAprovada } = aprovarPropostaNaNegociacao(baseNeg, idAlvo);
+  const encontrada = condicoes.find((c) => c.id === propostaAprovada.id) || condicoes[0];
+  const compatAprovada = converterPropostaV3ParaCondicaoCompativel(propostaAprovada) as CondicaoPagamento;
 
   const condicaoEscolhida: CondicaoPagamento = {
     ...encontrada,
+    ...compatAprovada,
     selecionada: true,
+    aprovada: true,
     destaque: true,
+    propostaV3: propostaAprovada,
   };
 
-  // Serializa estritamente esta condição única, para que as outras não existam mais no registro
-  const formasPagamentoFinal = serializarCondicoesPagamento([condicaoEscolhida], condicaoEscolhida.id);
+  const formasPagamentoFinal = serializarNegociacaoV3(negociacaoAtualizada);
 
   return {
     condicaoEscolhida,
     formasPagamentoFinal,
+    historicoPropostas: negociacaoAtualizada.historicoPropostas,
   };
 }
 
 /**
- * Gera um trio de propostas padrão inteligentes com base no valor do orçamento
+ * Gera um trio de propostas comerciais canônicas (V3) com aritmética exata em centavos.
  */
 export function gerarTrioPropostasSugeridas(totalOrcamento: number): CondicaoPagamento[] {
-  const total = Math.max(0, totalOrcamento);
+  const totalCentavos = Math.max(0, reaisParaCentavos(totalOrcamento));
+  const parcCartao = totalOrcamento >= 1500 ? 10 : totalOrcamento >= 600 ? 6 : 3;
 
-  // 1. À Vista Especial no PIX com 10% de desconto
-  const percDesc = 10;
-  const valDesc = Number(((total * percDesc) / 100).toFixed(2));
-  const totalAVista = Math.max(0, total - valDesc);
+  const p1 = aplicarModeloRapido('pix_a_vista', totalCentavos, { descontoPercentualAVista: 10 });
+  p1.id = '1';
+  p1.titulo = 'Opção 1: PIX à vista (10% de desconto)';
+  p1.recomendada = true;
 
-  const opt1: CondicaoPagamento = {
-    id: '1',
-    titulo: 'Opção 1: À Vista no PIX (10% de Desconto)',
-    tipo: 'a_vista',
-    descontoPercentual: percDesc,
-    descontoValor: valDesc,
-    valorTotal: totalAVista,
-    descricao: `Pagamento à vista via PIX com ${percDesc}% de desconto especial: ${formatMoney(totalAVista)} (Economia de ${formatMoney(valDesc)})`,
-    destaque: false,
-    selecionada: false,
-  };
+  const p2 = aplicarModeloRapido('pix_mais_cartao', totalCentavos, { parcelasCartao: Math.min(6, parcCartao) });
+  p2.id = '2';
+  p2.titulo = 'Opção 2: PIX + Cartão de crédito';
+  p2.padrao = true;
 
-  // 2. Entrada de 50% + Saldo de 50% para 30 dias (ou parcelado)
-  const entSugerida = Number((total * 0.5).toFixed(2));
-  const saldoSugerido = Math.max(0, Number((total - entSugerida).toFixed(2)));
+  const p3 = aplicarModeloRapido('cartao_parcelado', totalCentavos, { parcelasCartao: parcCartao });
+  p3.id = '3';
+  p3.titulo = `Opção 3: Cartão de crédito em ${parcCartao}x`;
 
-  const opt2: CondicaoPagamento = {
-    id: '2',
-    titulo: 'Opção 2: Entrada 50% + Saldo para 30 dias',
-    tipo: 'entrada_saldo',
-    valorEntrada: entSugerida,
-    metodoEntrada: 'pix',
-    saldoTipoPrazo: 'dias',
-    saldoPrazoDias: 30,
-    saldoParcelas: 1,
-    saldoMetodo: 'cartao',
-    saldoValorParcela: saldoSugerido,
-    valorTotal: total,
-    descricao: `Entrada de ${formatMoney(entSugerida)} (50%) via PIX + Saldo de ${formatMoney(saldoSugerido)} (50%) para 30 dias no Cartão`,
-    destaque: false,
-    selecionada: false,
-  };
-
-  // 3. Parcelamento em 10x ou 12x no Cartão sem juros
-  const parcCartao = total >= 1500 ? 10 : total >= 600 ? 6 : 3;
-  const valParcCartao = total > 0 ? Number((total / parcCartao).toFixed(2)) : 0;
-
-  const opt3: CondicaoPagamento = {
-    id: '3',
-    titulo: `Opção 3: Parcelado em ${parcCartao}x no Cartão`,
-    tipo: 'cartao',
-    parcelas: parcCartao,
-    valorParcela: valParcCartao,
-    tipoCartao: 'credito',
-    valorTotal: total,
-    descricao: `Parcelamento no Cartão de Crédito em ${parcCartao}x de ${formatMoney(valParcCartao)} sem juros (Total: ${formatMoney(total)})`,
-    destaque: false,
-    selecionada: false,
-  };
-
-  return [opt1, opt2, opt3];
+  return [p1, p2, p3].map((p) => {
+    const conv = converterPropostaV3ParaCondicaoCompativel(p) as CondicaoPagamento;
+    return {
+      ...conv,
+      selecionada: false,
+      padrao: Boolean(p.padrao),
+      aprovada: false,
+      destaque: Boolean(p.recomendada),
+      propostaV3: p,
+    };
+  });
 }
 
 export interface ResumoTaxaCartaoCondicao {
@@ -1275,107 +1423,42 @@ export function calcularResumoCartaoCondicao(
   operadoras: any[] = [],
   operadoraPadrao?: any
 ): ResumoTaxaCartaoCondicao {
-  const opId = cond.operadoraCartaoId || operadoraPadrao?.id || 'infinitepay';
-  const op = operadoras.find((o) => o.id === opId) || operadoraPadrao;
-  const opNome = op?.nome || 'Cartão';
-  const total = typeof cond.valorTotal === 'number' && cond.valorTotal > 0 ? cond.valorTotal : totalBase;
+  // Delega para o motor canônico V3 quando disponível (ou converte com precisão)
+  const propostaV3 =
+    cond?.propostaV3 ||
+    converterCondicaoLegadaParaPropostaV3(cond, reaisParaCentavos(totalBase || cond?.valorTotal || 0));
 
-  // 1. Tipo Cartão Direto
-  if (cond.tipo === 'cartao') {
-    const isDebito = cond.tipoCartao === 'debito';
-    const parcelas = Math.max(1, cond.parcelas || 1);
-    const calc = calcularTaxaCartao(op, parcelas, total, isDebito);
-    return {
-      temCartao: true,
-      valorBrutoCartao: total,
-      taxaValorTotal: calc.taxaValor,
-      taxaPercentual: calc.taxaPercentual,
-      valorLiquidoTotal: calc.valorLiquido,
-      operadoraNome: opNome,
-      operadoraId: opId,
-      detalhes: parcelas > 1 ? `${parcelas}x de ${formatMoney(calc.valorParcelaLiquido)}` : undefined,
-    };
-  }
-
-  // 2. Tipo Entrada + Saldo
-  if (cond.tipo === 'entrada_saldo') {
-    const ent = Math.max(0, cond.valorEntrada || 0);
-    const saldo = Math.max(0, total - ent);
-    let taxaTotal = 0;
-    let brutoCartao = 0;
-    let tem = false;
-
-    // Se entrada for cartão
-    if (cond.metodoEntrada === 'cartao_credito' || cond.metodoEntrada === 'cartao_debito') {
-      tem = true;
-      brutoCartao += ent;
-      const isDeb = cond.metodoEntrada === 'cartao_debito';
-      const cEnt = calcularTaxaCartao(op, 1, ent, isDeb);
-      taxaTotal += cEnt.taxaValor;
-    }
-
-    // Se saldo for cartão
-    if (cond.saldoMetodo === 'cartao' && saldo > 0) {
-      tem = true;
-      brutoCartao += saldo;
-      const p = Math.max(1, cond.saldoParcelas || 1);
-      const cSaldo = calcularTaxaCartao(op, p, saldo, false);
-      taxaTotal += cSaldo.taxaValor;
-    }
-
-    if (tem) {
-      const percMedia = brutoCartao > 0 ? (taxaTotal / brutoCartao) * 100 : 0;
-      return {
-        temCartao: true,
-        valorBrutoCartao: brutoCartao,
-        taxaValorTotal: taxaTotal,
-        taxaPercentual: Number(percMedia.toFixed(2)),
-        valorLiquidoTotal: total - taxaTotal,
-        operadoraNome: opNome,
-        operadoraId: opId,
-      };
-    }
-  }
-
-  // 3. Tipo Personalizado com Formas Compostas
-  if (cond.tipo === 'personalizado' && cond.formasCompostas && cond.formasCompostas.length > 0) {
-    let taxaTotal = 0;
-    let brutoCartao = 0;
-    let tem = false;
-
-    for (const f of cond.formasCompostas) {
-      if (f.metodo === 'cartao' && f.valor > 0) {
-        tem = true;
-        brutoCartao += f.valor;
-        const isDeb = f.tipoCartao === 'debito';
-        const p = Math.max(1, f.parcelas || 1);
-        const cForma = calcularTaxaCartao(op, p, f.valor, isDeb);
-        taxaTotal += cForma.taxaValor;
+  // Se foi passada uma operadora no nível da condição e o cartão ainda não tem operadora própria, aplica para simulação
+  const propostaParaSimulacao: PropostaComercialCanonica = {
+    ...propostaV3,
+    formas: propostaV3.formas.map((f) => {
+      if (isMeioCartao(f.meio) && !f._interno?.operadoraId && cond?.operadoraCartaoId) {
+        return {
+          ...f,
+          _interno: { ...(f._interno || {}), operadoraId: cond.operadoraCartaoId },
+        };
       }
-    }
+      return f;
+    }),
+  };
 
-    if (tem) {
-      const percMedia = brutoCartao > 0 ? (taxaTotal / brutoCartao) * 100 : 0;
-      return {
-        temCartao: true,
-        valorBrutoCartao: brutoCartao,
-        taxaValorTotal: taxaTotal,
-        taxaPercentual: Number(percMedia.toFixed(2)),
-        valorLiquidoTotal: total - taxaTotal,
-        operadoraNome: opNome,
-        operadoraId: opId,
-      };
-    }
-  }
+  const sim = calcularSimulacaoFinanceiraInterna(propostaParaSimulacao, operadoras, operadoraPadrao);
+  const primeiroCartao = sim.detalhesCartoes[0];
+  const opId = primeiroCartao?.operadoraId || cond.operadoraCartaoId || operadoraPadrao?.id || 'infinitepay';
+  const opNome = primeiroCartao?.operadoraNome || operadoraPadrao?.nome || 'Cartão';
 
   return {
-    temCartao: false,
-    valorBrutoCartao: 0,
-    taxaValorTotal: 0,
-    taxaPercentual: 0,
-    valorLiquidoTotal: total,
+    temCartao: sim.temCartao,
+    valorBrutoCartao: sim.valorBrutoCartao,
+    taxaValorTotal: sim.valorDescontadoTaxas,
+    taxaPercentual: sim.taxaMediaPercentual,
+    valorLiquidoTotal: sim.receitaLiquidaTotalEstimada,
     operadoraNome: opNome,
     operadoraId: opId,
+    detalhes:
+      primeiroCartao && primeiroCartao.parcelas > 1
+        ? `${primeiroCartao.parcelas}x • líquido estimado no cartão: ${formatMoney(sim.liquidoEstimadoCartao)}`
+        : undefined,
   };
 }
 
@@ -1419,6 +1502,17 @@ export function extrairCondicaoEscolhida(orcamento: any): CondicaoPagamento | nu
       try { c = JSON.parse(c); } catch (_) {}
     }
     if (c && typeof c === 'object') {
+      // Prioridade máxima: proposta canônica V3 intacta (sem re-parsing de texto!)
+      if (c.propostaV3 && Array.isArray(c.propostaV3.formas) && c.propostaV3.formas.length > 0) {
+        const compat = converterPropostaV3ParaCondicaoCompativel(c.propostaV3) as CondicaoPagamento;
+        return {
+          ...c,
+          ...compat,
+          selecionada: true,
+          aprovada: true,
+          propostaV3: c.propostaV3,
+        };
+      }
       if (c.tipo || c.titulo || c.descricao) {
         let valTot = typeof c.valorTotal === 'number' && c.valorTotal > 0
           ? c.valorTotal

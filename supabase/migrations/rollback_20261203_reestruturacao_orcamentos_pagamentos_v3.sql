@@ -1,0 +1,134 @@
+-- ==============================================================================
+-- ROLLBACK NÃO DESTRUTIVO: 20261203_reestruturacao_orcamentos_pagamentos_v3
+-- Preserva todas as colunas aditivas e dados gravados; remove apenas índices novos
+-- e restaura a versão anterior da função obter_orcamento_publico se necessário.
+-- ==============================================================================
+
+DROP INDEX IF EXISTS public.idx_transacoes_orcamento_obrigacao_unique;
+DROP INDEX IF EXISTS public.idx_transacoes_categoria_financeira;
+
+-- Restaura obter_orcamento_publico para a definição anterior (2026-11-05)
+CREATE OR REPLACE FUNCTION public.obter_orcamento_publico(
+  p_identificador text,
+  p_token text
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_clean_id text;
+  v_clean_token text;
+  v_code8 text := NULL;
+  v_orc record;
+  v_clinica record;
+  v_paciente record;
+  v_contrato record;
+  v_snap jsonb;
+  v_token_salvo text;
+  v_expira_em timestamptz;
+BEGIN
+  v_clean_id := trim(COALESCE(p_identificador, ''));
+  v_clean_token := trim(COALESCE(p_token, ''));
+
+  IF v_clean_id = '' OR v_clean_token = '' THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Identificador e token são obrigatórios', 'code', 'INVALID_PARAM');
+  END IF;
+
+  IF v_clean_id ~* '^(ORC|CTR)-[0-9A-F]{8}$' THEN
+    v_code8 := upper(substring(v_clean_id from 5 for 8));
+  ELSIF v_clean_id ~* '^[0-9A-F]{8}$' THEN
+    v_code8 := upper(v_clean_id);
+  ELSIF v_clean_id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
+    v_code8 := upper(substring(v_clean_id from 1 for 8));
+  END IF;
+
+  SELECT * INTO v_orc
+  FROM public.orcamentos
+  WHERE (
+    (v_clean_id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' AND id::text = v_clean_id)
+    OR (v_code8 IS NOT NULL AND id::text ILIKE lower(v_code8) || '-%')
+    OR (identificador = v_clean_id)
+    OR (identificador = upper(v_clean_id))
+    OR (v_code8 IS NOT NULL AND identificador = 'ORC-' || v_code8)
+    OR (v_code8 IS NOT NULL AND identificador = 'CTR-' || v_code8)
+    OR (v_code8 IS NOT NULL AND identificador = v_code8)
+    OR (assinatura_paciente->>'identificador' = v_clean_id)
+    OR (assinatura_paciente->>'identificador' = upper(v_clean_id))
+    OR (v_code8 IS NOT NULL AND assinatura_paciente->>'identificador' = 'ORC-' || v_code8)
+    OR (v_code8 IS NOT NULL AND assinatura_paciente->>'identificador' = 'CTR-' || v_code8)
+    OR (v_code8 IS NOT NULL AND assinatura_paciente->>'identificador' = v_code8)
+    OR (token_assinatura = v_clean_token)
+  )
+  ORDER BY criado_em DESC
+  LIMIT 1;
+
+  IF v_orc.id IS NULL THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Orçamento não encontrado. Verifique o link ou solicite um novo à clínica.', 'code', 'NOT_FOUND');
+  END IF;
+
+  v_snap := COALESCE(v_orc.assinatura_paciente, '{}'::jsonb);
+  v_token_salvo := COALESCE(v_orc.token_assinatura, v_snap->>'token', v_snap->>'tokenAssinatura');
+
+  IF v_token_salvo IS NULL OR v_token_salvo <> v_clean_token THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Token de segurança inválido. Acesso não autorizado.', 'code', 'INVALID_TOKEN');
+  END IF;
+
+  v_expira_em := COALESCE(v_orc.data_expiracao_link, (v_snap->>'dataExpiracaoLink')::timestamptz);
+  IF v_expira_em IS NOT NULL AND v_expira_em < now() THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Esta proposta de orçamento expirou. Solicite uma nova à clínica.', 'code', 'EXPIRED_TOKEN', 'isExpirado', true);
+  END IF;
+
+  SELECT * INTO v_clinica FROM public.configuracoes LIMIT 1;
+
+  IF v_orc.paciente_id IS NOT NULL THEN
+    SELECT nome, telefone, email, cpf INTO v_paciente FROM public.pacientes WHERE id = v_orc.paciente_id LIMIT 1;
+  END IF;
+
+  IF v_orc.contrato_id IS NOT NULL OR v_snap->>'contratoId' IS NOT NULL THEN
+    SELECT id, itens INTO v_contrato
+    FROM public.documentos_clinicos
+    WHERE tipo = 'contrato'
+      AND (
+        id::text = COALESCE(v_orc.contrato_id, v_snap->>'contratoId')
+        OR itens->>'contratoId' = COALESCE(v_orc.contrato_id, v_snap->>'contratoId')
+      )
+    LIMIT 1;
+  END IF;
+
+  RETURN jsonb_build_object(
+    'ok', true,
+    'id', v_orc.id,
+    'identificador', COALESCE(v_orc.identificador, v_snap->>'identificador', 'ORC-' || upper(substring(v_orc.id::text from 1 for 8))),
+    'titulo', COALESCE(v_orc.titulo, 'Plano de tratamento'),
+    'itens', COALESCE(v_orc.itens, '[]'::jsonb),
+    'desconto', COALESCE(v_orc.desconto, 0),
+    'total', COALESCE(v_orc.total, 0),
+    'status', COALESCE(v_orc.status, v_snap->>'status', 'enviado'),
+    'versao', COALESCE(v_orc.versao, (v_snap->>'versao')::integer, 1),
+    'validade', v_orc.validade,
+    'observacoes', v_orc.observacoes,
+    'formasPagamento', v_orc.formas_pagamento,
+    'fotosPlanejamento', COALESCE(v_orc.fotos_planejamento, v_snap->'fotosPlanejamento', '[]'::jsonb),
+    'solicitacoesAjuste', COALESCE(v_orc.solicitacoes_ajuste, v_snap->'solicitacoesAjuste', '[]'::jsonb),
+    'historicoVersoes', COALESCE(v_orc.historico_versoes, v_snap->'historicoVersoes', '[]'::jsonb),
+    'pacienteId', v_orc.paciente_id,
+    'pacienteNome', COALESCE(v_orc.paciente_nome, v_paciente.nome, 'Paciente'),
+    'aprovadoEm', COALESCE(v_orc.aprovado_em, v_orc.data_assinatura, (v_snap->>'aprovadoEm')::timestamptz),
+    'condicaoEscolhida', COALESCE(v_orc.condicao_escolhida, v_snap->'condicaoEscolhida'),
+    'contratoId', COALESCE(v_orc.contrato_id, v_snap->>'contratoId'),
+    'contratoToken', COALESCE(v_orc.contrato_token, v_snap->>'contratoToken'),
+    'contratoStatus', v_contrato.itens->>'status',
+    'contratoIdentificador', v_contrato.itens->>'contratoId',
+    'clinica', jsonb_build_object(
+      'nome', COALESCE(v_clinica.nome_clinica, 'Clínica Odontológica'),
+      'logoUrl', v_clinica.logo_url,
+      'telefone', COALESCE(v_clinica.telefone, v_clinica.whatsapp_numero),
+      'email', v_clinica.email,
+      'dentistaResponsavel', v_clinica.dentista_responsavel,
+      'cro', v_clinica.cro
+    )
+  );
+END;
+$$;

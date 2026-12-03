@@ -39,8 +39,6 @@ import {
   Printer,
   ExternalLink,
   MapPin,
-  Loader2,
-  AlertCircle,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
@@ -490,11 +488,16 @@ export default function AssinarContrato() {
             if (!orcErr && orcData?.ok && orcData?.orcamento) {
               const o = orcData.orcamento;
               if (o.status === 'aprovado' || o.condicaoEscolhida) {
-                const modeloContrato = isContratoLenteResina(o.titulo || '')
-                  ? 'lentes_resina'
-                  : isContratoEndodontia(o.titulo || '')
-                    ? 'endodontia'
-                    : 'geral';
+                const titNorm = String(o.titulo || '')
+                  .toLowerCase()
+                  .normalize('NFD')
+                  .replace(/[\u0300-\u036f]/g, '');
+                const modeloContrato =
+                  titNorm.includes('lente') || titNorm.includes('faceta') || titNorm.includes('resina')
+                    ? 'lentes_resina'
+                    : titNorm.includes('canal') || titNorm.includes('endodont')
+                      ? 'endodontia'
+                      : 'geral';
 
                 const resC = await gerarContratoDoOrcamentoAprovado({
                   orcamento: o,
@@ -1340,7 +1343,7 @@ export default function AssinarContrato() {
           const { data: rpcRes, error: rpcErr } = await (supabase.rpc as any)('assinar_contrato_profissional', {
             p_identificador: finalDocId,
             p_assinatura: sigData.signature,
-            p_assinante_nome: sigData.signerName || snapshot.clinica.dentistaResponsavel,
+            p_nome: sigData.signerName || snapshot.clinica.dentistaResponsavel,
             p_cro: snapshot.clinica.cro || '',
           });
           if (!rpcErr && rpcRes?.ok) {

@@ -16,8 +16,130 @@ function somarMesesContrato(baseIso: string | Date, qtdMeses: number, diaFixo = 
   return formatarDataBrContrato(d.toISOString());
 }
 
+const CHAVES_INTERNAS_CONTRATO_SERVIDOR = new Set([
+  "_interno",
+  "operadoraId",
+  "operadoraNome",
+  "operadoraCartaoId",
+  "operadoraCartao",
+  "taxaEstimadaPercentual",
+  "taxaEstimadaCentavos",
+  "taxaCartaoPercentual",
+  "taxaCartaoValor",
+  "valorLiquidoEstimadoCentavos",
+  "valorLiquido",
+  "simulacaoInterna",
+  "margemInterna",
+]);
+
+function sanitizarSnapshotPublicoContrato<T>(input: T): T {
+  if (input === null || input === undefined) return input;
+  if (Array.isArray(input)) {
+    return input.map((item) => sanitizarSnapshotPublicoContrato(item)) as unknown as T;
+  }
+  if (typeof input === "object") {
+    const out: Record<string, any> = {};
+    for (const [k, v] of Object.entries(input as Record<string, any>)) {
+      if (CHAVES_INTERNAS_CONTRATO_SERVIDOR.has(k)) continue;
+      out[k] = sanitizarSnapshotPublicoContrato(v);
+    }
+    return out as T;
+  }
+  return input;
+}
+
 function gerarParcelasServidorContrato(cond: any, total: number, dataIso = new Date().toISOString()): any[] {
   if (!cond) return [];
+  if (cond.propostaV3 && Array.isArray(cond.propostaV3.formas) && cond.propostaV3.formas.length > 0) {
+    const labelsMeio: Record<string, string> = {
+      pix: "PIX",
+      pix_parcelado: "PIX Parcelado",
+      cartao_credito: "Cartão de crédito",
+      cartao_debito: "Cartão de débito",
+      boleto_parcelado: "Boleto parcelado",
+      dinheiro: "Dinheiro",
+      parceria: "Parceria",
+      financiamento_capim: "Financiamento Capim",
+    };
+    const labelsSit: Record<string, string> = {
+      a_vencer: "A vencer",
+      recebido_parcialmente: "Recebido parcialmente",
+      recebido: "Recebido",
+      vencido: "Vencido",
+      cancelado: "Cancelado",
+      aguardando_transacao: "Aguardando transação",
+      autorizado: "Autorizado",
+      liquidado_operadora: "Liquidado pela operadora",
+      recusado: "Recusado",
+      estornado: "Estornado",
+      aguardando_aprovacao: "Aguardando aprovação",
+      aprovado: "Aprovado",
+      formalizado: "Formalizado",
+      repasse_recebido: "Repasse recebido",
+      aguardando_formalizacao: "Aguardando formalização",
+      cumprido_parcialmente: "Cumprido parcialmente",
+      cumprido: "Cumprido",
+    };
+    const linhas: any[] = [];
+    for (const f of cond.propostaV3.formas) {
+      const valCent = Math.round(Number(f.valorCentavos || Math.round((Number(f.valor) || 0) * 100)));
+      if (valCent <= 0) continue;
+      const meioNome = labelsMeio[f.meio] || f.meio;
+      const sitLabel = labelsSit[f.situacao] || f.situacao || "A vencer";
+      const qtd = Math.max(1, Number(f.quantidadeParcelas || 1));
+
+      if (f.meio === "cartao_credito" || f.meio === "cartao_debito") {
+        const base = Math.floor(valCent / qtd);
+        const valPrim = ((base + (valCent % qtd > 0 ? 1 : 0)) / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+        linhas.push({
+          numero: linhas.length + 1,
+          descricao: qtd > 1 ? `${meioNome} — ${qtd}x de ${valPrim}` : meioNome,
+          vencimento: f.meio === "cartao_debito" ? (f.dataPrevista ? formatarDataBrContrato(f.dataPrevista) : "Débito à vista") : "Fatura do cartão",
+          valor: Number((valCent / 100).toFixed(2)),
+          metodo: meioNome,
+          status: sitLabel,
+          agrupado: true,
+          meioCanonico: f.meio,
+          situacaoCanonica: f.situacao,
+          permiteQrCodePix: false,
+        });
+      } else if ((f.meio === "pix_parcelado" || f.meio === "boleto_parcelado") && Array.isArray(f.parcelas) && f.parcelas.length > 0) {
+        for (const p of f.parcelas) {
+          const vP = Number(((p.valorCentavos ?? Math.round((Number(p.valor) || 0) * 100)) / 100).toFixed(2));
+          linhas.push({
+            numero: linhas.length + 1,
+            descricao: `${meioNome} — Parcela ${p.numero}/${p.totalParcelas || f.parcelas.length}`,
+            vencimento: p.dataVencimento ? formatarDataBrContrato(p.dataVencimento) : formatarDataBrContrato(dataIso),
+            valor: vP,
+            metodo: meioNome,
+            status: labelsSit[p.situacao] || sitLabel,
+            meioCanonico: f.meio,
+            situacaoCanonica: p.situacao || f.situacao,
+            permiteQrCodePix: f.meio === "pix_parcelado" && p.situacao !== "recebido" && p.situacao !== "cancelado",
+          });
+        }
+      } else {
+        linhas.push({
+          numero: linhas.length + 1,
+          descricao: f.meio === "financiamento_capim" ? `${meioNome} (${qtd}x junto à financeira)` : meioNome,
+          vencimento:
+            f.meio === "financiamento_capim"
+              ? "Conforme contrato com a financeira Capim"
+              : f.meio === "parceria"
+                ? (f.prazoCumprimento ? formatarDataBrContrato(f.prazoCumprimento) : "Conforme acordo de parceria")
+                : (f.dataPrevista ? formatarDataBrContrato(f.dataPrevista) : formatarDataBrContrato(dataIso)),
+          valor: Number((valCent / 100).toFixed(2)),
+          metodo: meioNome,
+          status: sitLabel,
+          meioCanonico: f.meio,
+          situacaoCanonica: f.situacao,
+          permiteQrCodePix: f.meio === "pix" && f.situacao !== "recebido" && f.situacao !== "cancelado",
+        });
+      }
+    }
+    return linhas;
+  }
+
   let tipo = cond.tipo || 'personalizado';
   const hoje = new Date(dataIso || Date.now());
   const diaPadrao = Math.min(28, Math.max(1, cond.diaVencimento || 10));
@@ -1863,7 +1985,8 @@ Deno.serve(async (req) => {
         return json({ error: "Token de acesso não informado. Acesso não autorizado." }, 403);
       }
 
-      const doc = await localizarContratoCompativel(supabase, targetId, token);
+      const tokenProf = String(body.token || body.t || "").trim();
+      const doc = await localizarContratoCompativel(supabase, targetId, tokenProf || undefined);
       if (!doc) {
         return json({ error: "Contrato não encontrado" }, 404);
       }
@@ -1972,7 +2095,7 @@ Deno.serve(async (req) => {
         assinanteNome: doc.assinante_nome,
         versao: Number(doc.itens?.versao) || 1,
         contratoAnteriorId: doc.itens?.contratoAnteriorId || null,
-        snapshot: snapshotRetorno,
+        snapshot: sanitizarSnapshotPublicoContrato(snapshotRetorno),
       });
     }
 
@@ -1992,7 +2115,8 @@ Deno.serve(async (req) => {
         return json({ error: "Traço de assinatura gráfica é obrigatório" }, 400);
       }
 
-      const doc = await localizarContratoCompativel(supabase, targetId, token);
+      const tokenProf = String(body.token || body.t || "").trim();
+      const doc = await localizarContratoCompativel(supabase, targetId, tokenProf || undefined);
       if (!doc) {
         return json({ error: "Contrato não encontrado" }, 404);
       }
@@ -2091,6 +2215,7 @@ Deno.serve(async (req) => {
 
       // Validação impeditiva para novos contratos se faltar identificação obrigatória
       // Auto-hidratação preventiva de dados do paciente no banco se ainda constarem incompletos
+      const pacCad = updatedSnapshot.paciente || {};
       if (!temValorValido(pacCad.nome) || !temValorValido(pacCad.cpf) || !temValorValido(pacCad.endereco) || !temValorValido(pacCad.telefone)) {
         try {
           const targetSignPacId = doc.paciente_id || updatedSnapshot.pacienteId || updatedSnapshot.paciente?.id;
@@ -2408,7 +2533,8 @@ Deno.serve(async (req) => {
         return json({ error: "Assinatura gráfica é obrigatória" }, 400);
       }
 
-      const doc = await localizarContratoCompativel(supabase, targetId, token);
+      const tokenProf = String(body.token || body.t || "").trim();
+      const doc = await localizarContratoCompativel(supabase, targetId, tokenProf || undefined);
       if (!doc) {
         return json({ error: "Contrato não encontrado" }, 404);
       }
@@ -2529,7 +2655,8 @@ Deno.serve(async (req) => {
         return json({ error: "Token de acesso não informado. Acesso não autorizado." }, 403);
       }
 
-      const doc = await localizarContratoCompativel(supabase, targetId, token);
+      const tokenProf = String(body.token || body.t || "").trim();
+      const doc = await localizarContratoCompativel(supabase, targetId, tokenProf || undefined);
       if (!doc) {
         return json({ error: "Contrato não encontrado" }, 404);
       }
@@ -2590,7 +2717,8 @@ Deno.serve(async (req) => {
         return json({ error: "Conteúdo do PDF em Base64 é obrigatório" }, 400);
       }
 
-      const doc = await localizarContratoCompativel(supabase, targetId, token);
+      const tokenProf = String(body.token || body.t || "").trim();
+      const doc = await localizarContratoCompativel(supabase, targetId, tokenProf || undefined);
       if (!doc) {
         return json({ error: "Contrato não encontrado" }, 404);
       }

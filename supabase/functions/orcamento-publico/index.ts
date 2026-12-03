@@ -97,8 +97,175 @@ function valorPorExtensoServidor(val: number): string {
   return textoReais || textoCentavos || 'zero real';
 }
 
+const CHAVES_INTERNAS_SERVIDOR = new Set([
+  "_interno",
+  "operadoraId",
+  "operadoraNome",
+  "operadoraCartaoId",
+  "operadoraCartao",
+  "taxaEstimadaPercentual",
+  "taxaEstimadaCentavos",
+  "taxaCartaoPercentual",
+  "taxaCartaoValor",
+  "valorLiquidoEstimadoCentavos",
+  "valorLiquido",
+  "simulacaoInterna",
+  "margemInterna",
+]);
+
+function sanitizarTextoPublicoServidor(texto?: string | null): string {
+  if (!texto) return "";
+  return String(texto)
+    .replace(/\s*\[\s*taxa\s*:[^\]]*\]/gi, "")
+    .replace(/\s*\(\s*taxa[^)]*\)/gi, "")
+    .replace(/\s*-\s*taxa[^\n,;+\[\]]*/gi, "")
+    .replace(/\s*\(\s*(?:PagBank|PagSeguro|InfinitePay|Infinite\s*Pay|Stone|Cielo|Rede|Getnet|SumUp|SafraPay|Moderninha|Ton|Mercado\s*Pago)\s*\)/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+function sanitizarObjetoPublicoServidor<T>(input: T): T {
+  if (input === null || input === undefined) return input;
+  if (typeof input === "string") {
+    return sanitizarTextoPublicoServidor(input) as unknown as T;
+  }
+  if (Array.isArray(input)) {
+    return input.map((item) => sanitizarObjetoPublicoServidor(item)) as unknown as T;
+  }
+  if (typeof input === "object") {
+    const out: Record<string, any> = {};
+    for (const [k, v] of Object.entries(input as Record<string, any>)) {
+      if (CHAVES_INTERNAS_SERVIDOR.has(k)) continue;
+      out[k] = sanitizarObjetoPublicoServidor(v);
+    }
+    return out as T;
+  }
+  return input;
+}
+
+function sanitizarFormasPagamentoRawServidor(raw: any): any {
+  if (!raw) return raw;
+  if (typeof raw === "string") {
+    const t = raw.trim();
+    if (t.startsWith("{") || t.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(t);
+        return JSON.stringify(sanitizarObjetoPublicoServidor(parsed));
+      } catch (_) {}
+    }
+    return sanitizarTextoPublicoServidor(raw);
+  }
+  return sanitizarObjetoPublicoServidor(raw);
+}
+
+function distribuirCentavosServidor(totalCentavos: number, qtd: number): number[] {
+  const tot = Math.max(0, Math.round(totalCentavos));
+  const q = Math.max(1, Math.round(qtd));
+  const base = Math.floor(tot / q);
+  const resto = tot - base * q;
+  const res: number[] = [];
+  for (let i = 0; i < q; i++) res.push(base + (i < resto ? 1 : 0));
+  return res;
+}
+
 function gerarParcelasServidor(cond: any, total: number, dataIso = new Date().toISOString()): any[] {
   if (!cond) return [];
+
+  // FONTE ÚNICA CANÔNICA V3: usa composição estruturada sem re-parsing de texto
+  if (cond.propostaV3 && Array.isArray(cond.propostaV3.formas) && cond.propostaV3.formas.length > 0) {
+    const labelsMeio: Record<string, string> = {
+      pix: "PIX",
+      pix_parcelado: "PIX Parcelado",
+      cartao_credito: "Cartão de crédito",
+      cartao_debito: "Cartão de débito",
+      boleto_parcelado: "Boleto parcelado",
+      dinheiro: "Dinheiro",
+      parceria: "Parceria",
+      financiamento_capim: "Financiamento Capim",
+    };
+    const labelsSit: Record<string, string> = {
+      a_vencer: "A vencer",
+      recebido_parcialmente: "Recebido parcialmente",
+      recebido: "Recebido",
+      vencido: "Vencido",
+      cancelado: "Cancelado",
+      aguardando_transacao: "Aguardando transação",
+      autorizado: "Autorizado",
+      liquidado_operadora: "Liquidado pela operadora",
+      recusado: "Recusado",
+      estornado: "Estornado",
+      aguardando_aprovacao: "Aguardando aprovação",
+      aprovado: "Aprovado",
+      formalizado: "Formalizado",
+      repasse_recebido: "Repasse recebido",
+      aguardando_formalizacao: "Aguardando formalização",
+      cumprido_parcialmente: "Cumprido parcialmente",
+      cumprido: "Cumprido",
+    };
+    const linhas: any[] = [];
+    for (const f of cond.propostaV3.formas) {
+      const valCent = Math.round(Number(f.valorCentavos || Math.round((Number(f.valor) || 0) * 100)));
+      if (valCent <= 0) continue;
+      const meioNome = labelsMeio[f.meio] || f.meio;
+      const sitLabel = labelsSit[f.situacao] || f.situacao || "A vencer";
+      const qtd = Math.max(1, Number(f.quantidadeParcelas || 1));
+
+      if (f.meio === "cartao_credito" || f.meio === "cartao_debito") {
+        // Cartão SEMPRE agrupado em 1 única linha por transação (Req 10)
+        const dist = distribuirCentavosServidor(valCent, qtd);
+        const valPrim = (dist[0] / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+        linhas.push({
+          numero: linhas.length + 1,
+          descricao: qtd > 1 ? `${meioNome} — ${qtd}x de ${valPrim}` : meioNome,
+          vencimento: f.meio === "cartao_debito" ? (f.dataPrevista ? formatarDataBr(f.dataPrevista) : "Débito à vista") : "Fatura do cartão",
+          valor: Number((valCent / 100).toFixed(2)),
+          metodo: meioNome,
+          status: sitLabel,
+          agrupado: true,
+          meioCanonico: f.meio,
+          situacaoCanonica: f.situacao,
+          permiteQrCodePix: false,
+          obrigacaoId: f.obrigacaoId,
+        });
+      } else if ((f.meio === "pix_parcelado" || f.meio === "boleto_parcelado") && Array.isArray(f.parcelas) && f.parcelas.length > 0) {
+        for (const p of f.parcelas) {
+          const vP = Number(((p.valorCentavos ?? Math.round((Number(p.valor) || 0) * 100)) / 100).toFixed(2));
+          linhas.push({
+            numero: linhas.length + 1,
+            descricao: `${meioNome} — Parcela ${p.numero}/${p.totalParcelas || f.parcelas.length}`,
+            vencimento: p.dataVencimento ? formatarDataBr(p.dataVencimento) : formatarDataBr(dataIso),
+            valor: vP,
+            metodo: meioNome,
+            status: labelsSit[p.situacao] || sitLabel,
+            meioCanonico: f.meio,
+            situacaoCanonica: p.situacao || f.situacao,
+            permiteQrCodePix: f.meio === "pix_parcelado" && p.situacao !== "recebido" && p.situacao !== "cancelado",
+            obrigacaoId: p.obrigacaoId,
+          });
+        }
+      } else {
+        linhas.push({
+          numero: linhas.length + 1,
+          descricao: f.meio === "financiamento_capim" ? `${meioNome} (${qtd}x junto à financeira)` : meioNome,
+          vencimento:
+            f.meio === "financiamento_capim"
+              ? "Conforme contrato com a financeira Capim"
+              : f.meio === "parceria"
+                ? (f.prazoCumprimento ? formatarDataBr(f.prazoCumprimento) : "Conforme acordo de parceria")
+                : (f.dataPrevista ? formatarDataBr(f.dataPrevista) : formatarDataBr(dataIso)),
+          valor: Number((valCent / 100).toFixed(2)),
+          metodo: meioNome,
+          status: sitLabel,
+          meioCanonico: f.meio,
+          situacaoCanonica: f.situacao,
+          permiteQrCodePix: f.meio === "pix" && f.situacao !== "recebido" && f.situacao !== "cancelado",
+          obrigacaoId: f.obrigacaoId,
+        });
+      }
+    }
+    return linhas;
+  }
+
   let tipo = cond.tipo || 'personalizado';
   const hoje = new Date(dataIso || Date.now());
   const diaPadrao = Math.min(28, Math.max(1, cond.diaVencimento || 10));
@@ -564,17 +731,21 @@ Deno.serve(async (req) => {
       }
 
       // Dados complementares: Clínica
-      let clinicaInfo = {
+      let clinicaInfo: Record<string, any> = {
         nome: "Clínica Odontológica",
         logoUrl: null,
         telefone: null,
         email: null,
         dentistaResponsavel: null,
         cro: null,
+        chavePix: null,
+        favorecidoPix: null,
       };
       try {
         const { data: cfg } = await supabase.from("configuracoes").select("*").limit(1).maybeSingle();
         if (cfg) {
+          const chaveCand = cfg.chave_pix || cfg.chavePix || null;
+          const chaveOk = chaveCand && validarChavePixServidor(chaveCand, cfg.tipo_chave_pix || cfg.tipoChavePix);
           clinicaInfo = {
             nome: cfg.nome_clinica || "Clínica Odontológica",
             logoUrl: cfg.logo_url || null,
@@ -582,6 +753,8 @@ Deno.serve(async (req) => {
             email: cfg.email || null,
             dentistaResponsavel: cfg.dentista_responsavel || null,
             cro: cfg.cro || null,
+            chavePix: chaveOk ? chaveCand : null,
+            favorecidoPix: cfg.favorecido_pix || cfg.favorecidoPix || cfg.nome_clinica || null,
           };
         }
       } catch (_) {}
@@ -651,8 +824,9 @@ Deno.serve(async (req) => {
           versao: versaoAtual,
           validade: finalRow.validade || null,
           observacoes: finalRow.observacoes || null,
-          formasPagamentoRaw: finalRow.formas_pagamento,
-          condicaoEscolhida: finalRow.condicao_escolhida || snap.condicaoEscolhida || null,
+          ocultarValorTotal: Boolean(finalRow.ocultar_valor_total ?? snap.ocultarValorTotal ?? false),
+          formasPagamentoRaw: sanitizarFormasPagamentoRawServidor(finalRow.formas_pagamento),
+          condicaoEscolhida: sanitizarObjetoPublicoServidor(finalRow.condicao_escolhida || snap.condicaoEscolhida || null),
           aprovadoEm: finalRow.aprovado_em || finalRow.data_assinatura || snap.aprovadoEm || null,
           solicitacoesAjuste: Array.isArray(finalRow.solicitacoes_ajuste) ? finalRow.solicitacoes_ajuste : (Array.isArray(snap.solicitacoesAjuste) ? snap.solicitacoesAjuste : []),
           historicoVersoes: Array.isArray(finalRow.historico_versoes) ? finalRow.historico_versoes : (Array.isArray(snap.historicoVersoes) ? snap.historicoVersoes : []),
@@ -864,7 +1038,7 @@ Deno.serve(async (req) => {
           .from("documentos_clinicos")
           .select("*")
           .eq("tipo", "contrato")
-          .or("identificador.eq." + contratoId + ",identificador.eq." + contratoId.toLowerCase() + ",itens->>contratoId.eq." + contratoId + ",orcamento_id.eq." + row.id)
+          .or("identificador.eq." + contratoId + ",identificador.eq." + contratoId.toLowerCase() + ",itens->>contratoId.eq." + contratoId + ",itens->>orcamentoId.eq." + row.id)
           .order("criado_em", { ascending: false })
           .limit(1);
         if (exDocs && exDocs.length > 0) {
@@ -897,7 +1071,7 @@ Deno.serve(async (req) => {
               .from("documentos_clinicos")
               .select("*")
               .eq("tipo", "contrato")
-              .or("identificador.eq." + contratoId + ",identificador.eq." + contratoId.toLowerCase() + ",itens->>contratoId.eq." + contratoId + ",orcamento_id.eq." + row.id)
+              .or("identificador.eq." + contratoId + ",identificador.eq." + contratoId.toLowerCase() + ",itens->>contratoId.eq." + contratoId + ",itens->>orcamentoId.eq." + row.id)
               .order("criado_em", { ascending: false })
               .limit(1);
 
@@ -977,7 +1151,8 @@ Deno.serve(async (req) => {
         assinaturaDentista: assinaturaDentistaObj,
         assinaturaPaciente: null,
         financeiro: (() => {
-          const parcelasGeradas = gerarParcelasServidor(condicaoEscolhida, totalFinal, nowIso);
+          const condicaoPublica = sanitizarObjetoPublicoServidor(condicaoEscolhida);
+          const parcelasGeradas = gerarParcelasServidor(condicaoPublica, totalFinal, nowIso);
           return {
             total: totalFinal,
             valorTotal: totalFinal,
@@ -985,9 +1160,10 @@ Deno.serve(async (req) => {
             desconto: descontoFinal,
             valorDesconto: descontoFinal,
             totalExtenso: valorPorExtensoServidor(totalFinal),
-            condicaoEscolhida,
-            formaPagamento: condicaoEscolhida.descricao || condicaoEscolhida.titulo || "Conforme aprovado",
-            detalhes: condicaoEscolhida.descricao,
+            condicaoEscolhida: condicaoPublica,
+            propostaV3: condicaoPublica?.propostaV3 || undefined,
+            formaPagamento: sanitizarTextoPublicoServidor(condicaoPublica.descricao || condicaoPublica.titulo || "Conforme aprovado"),
+            detalhes: sanitizarTextoPublicoServidor(condicaoPublica.descricao),
             parcelas: parcelasGeradas,
             quantidadeParcelas: parcelasGeradas.length,
             valorParcela: parcelasGeradas[0]?.valor || totalFinal,
@@ -1011,7 +1187,7 @@ Deno.serve(async (req) => {
               valorTotal: vt,
             };
           }),
-          formasPagamento: condicaoEscolhida.titulo,
+          formasPagamento: sanitizarTextoPublicoServidor(condicaoEscolhida.titulo || condicaoEscolhida.descricao || ""),
         },
         paciente: {
           id: row.paciente_id || null,
@@ -1084,8 +1260,47 @@ Deno.serve(async (req) => {
       }
 
       // 6. Atualiza o orçamento com a aprovação e vincula o contrato
+      // Preserva as propostas não aprovadas no histórico (Item 6 — Múltiplas Propostas)
+      let formasPagamentoAtualizadas = row.formas_pagamento;
+      try {
+        const rawFp = typeof row.formas_pagamento === "string"
+          ? JSON.parse(row.formas_pagamento)
+          : row.formas_pagamento;
+        if (rawFp && typeof rawFp === "object") {
+          const idAprovada = String(condicaoEscolhida?.id || "").trim();
+          const cloned = JSON.parse(JSON.stringify(rawFp));
+          if (cloned.negociacaoV3 && Array.isArray(cloned.negociacaoV3.propostas)) {
+            const aprovadaV3 = cloned.negociacaoV3.propostas.find((p: any) => p.id === idAprovada) || cloned.negociacaoV3.propostas[0];
+            const historicoV3 = cloned.negociacaoV3.propostas
+              .filter((p: any) => p.id !== aprovadaV3?.id)
+              .map((p: any) => ({ ...p, aprovada: false }));
+            if (aprovadaV3) {
+              cloned.negociacaoV3.propostaAprovadaId = aprovadaV3.id;
+              cloned.negociacaoV3.propostaPadraoId = aprovadaV3.id;
+              cloned.negociacaoV3.propostas = [{ ...aprovadaV3, aprovada: true, padrao: true, aprovadaEm: nowIso }];
+              cloned.negociacaoV3.historicoPropostas = [
+                ...(Array.isArray(cloned.negociacaoV3.historicoPropostas) ? cloned.negociacaoV3.historicoPropostas : []),
+                ...historicoV3,
+              ];
+            }
+          }
+          if (Array.isArray(cloned.condicoes)) {
+            const outras = cloned.condicoes.filter((c: any) => c.id !== idAprovada);
+            cloned.condicoes = [{ ...condicaoEscolhida, selecionada: true, aprovada: true }];
+            cloned.condicaoAtivaId = idAprovada || condicaoEscolhida?.id;
+            cloned.historicoPropostas = [
+              ...(Array.isArray(cloned.historicoPropostas) ? cloned.historicoPropostas : []),
+              ...outras,
+            ];
+          }
+          formasPagamentoAtualizadas = JSON.stringify(cloned);
+        }
+      } catch (_) {}
+
+      const condicaoEscolhidaPublica = sanitizarObjetoPublicoServidor(condicaoEscolhida);
+
       const snapshotAprovacao = {
-        condicao: condicaoEscolhida,
+        condicao: condicaoEscolhidaPublica,
         aprovadoEm: nowIso,
         versao: versaoAtual,
         contratoId,
@@ -1101,7 +1316,7 @@ Deno.serve(async (req) => {
         ...snap,
         status: "aprovado",
         aprovadoEm: nowIso,
-        condicaoEscolhida,
+        condicaoEscolhida: condicaoEscolhidaPublica,
         contratoId,
         contratoToken,
         contratoStatus: statusContrato,
@@ -1113,6 +1328,9 @@ Deno.serve(async (req) => {
         status: "aprovado",
         desconto: descontoFinal,
         total: totalFinal,
+        formas_pagamento: formasPagamentoAtualizadas,
+        condicao_escolhida: condicaoEscolhidaPublica,
+        aprovado_em: nowIso,
         contrato_id: contratoId,
         contrato_token: contratoToken,
         assinatura_paciente: updatedSnap,
@@ -1144,7 +1362,7 @@ Deno.serve(async (req) => {
         identificador: snap.identificador || row.identificador || targetId,
         status: "aprovado",
         aprovadoEm: nowIso,
-        condicaoEscolhida,
+        condicaoEscolhida: condicaoEscolhidaPublica,
         contratoId,
         contratoToken,
         contratoStatus: statusContrato,

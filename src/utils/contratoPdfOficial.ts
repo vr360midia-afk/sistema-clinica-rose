@@ -177,8 +177,16 @@ export async function obterPdfContratoOficialDefinitivo(
         .download(p);
 
       if (!dlErr && blob && blob.size > 1000) {
-        // Detecta arquivo legado condensado (< 300KB) OU arquivo inflado por font-boosting mobile (> 4.5MB, ex: 10.9MB / 12 págs no iOS Safari)
-        const precisaCurarProporcao = blob.size < 300_000 || blob.size > 4_500_000;
+        // REGRA DE IMUTABILIDADE (Req 14):
+        // Contratos já assinados e com PDF arquivado no Storage NÃO são regenerados automaticamente.
+        const isJaAssinado = Boolean(
+          docOuSnap?.assinado_em ||
+          docOuSnap?.assinadoEm ||
+          rawSnap?.assinaturaPaciente?.assinaturaData ||
+          rawSnap?.status === 'assinado' ||
+          rawSnap?.status === 'formalizado'
+        );
+        const precisaCurarProporcao = !isJaAssinado && (blob.size < 300_000 || blob.size > 4_500_000);
         if (precisaCurarProporcao && rawSnap && (rawSnap.contratoId || identificador)) {
           const promovido = await curarEGerarPdfOficial5Paginas(identificador, rawSnap, p);
           if (promovido && promovido.tamanho >= 80_000 && promovido.tamanho <= 4_500_000) {
@@ -232,8 +240,15 @@ export async function obterPdfContratoOficialDefinitivo(
       if (res.ok) {
         const blob = await res.blob();
         if (blob && blob.size > 1000) {
-          // Validação de fidelidade e proporção A4 (cura arquivos condensados < 300KB ou inflados mobile > 4.5MB)
-          const precisaCurarProporcao = blob.size < 300_000 || blob.size > 4_500_000;
+          // Contratos já assinados preservam integralmente o PDF arquivado (Req 14)
+          const isJaAssinado = Boolean(
+            docOuSnap?.assinado_em ||
+            docOuSnap?.assinadoEm ||
+            rawSnap?.assinaturaPaciente?.assinaturaData ||
+            rawSnap?.status === 'assinado' ||
+            rawSnap?.status === 'formalizado'
+          );
+          const precisaCurarProporcao = !isJaAssinado && (blob.size < 300_000 || blob.size > 4_500_000);
           if (precisaCurarProporcao && rawSnap && (rawSnap.contratoId || identificador)) {
             const promovido = await curarEGerarPdfOficial5Paginas(identificador, rawSnap, candidatePaths[0]);
             if (promovido && promovido.tamanho >= 80_000 && promovido.tamanho <= 4_500_000) {
@@ -268,7 +283,14 @@ export async function obterPdfContratoOficialDefinitivo(
           if (res.ok) {
             const blob = await res.blob();
             if (blob && blob.size > 1000) {
-              const precisaCurarProporcao = blob.size < 300_000 || blob.size > 4_500_000;
+              const isJaAssinado = Boolean(
+                docOuSnap?.assinado_em ||
+                docOuSnap?.assinadoEm ||
+                rawSnap?.assinaturaPaciente?.assinaturaData ||
+                rawSnap?.status === 'assinado' ||
+                rawSnap?.status === 'formalizado'
+              );
+              const precisaCurarProporcao = !isJaAssinado && (blob.size < 300_000 || blob.size > 4_500_000);
               if (precisaCurarProporcao && rawSnap && (rawSnap.contratoId || identificador)) {
                 const promovido = await curarEGerarPdfOficial5Paginas(identificador, rawSnap, p);
                 if (promovido && promovido.tamanho >= 80_000 && promovido.tamanho <= 4_500_000) {

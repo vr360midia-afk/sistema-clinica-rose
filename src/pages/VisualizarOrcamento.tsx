@@ -62,7 +62,17 @@ import {
   FotoPlanejamento,
   SolicitacaoAjuste,
 } from '@/utils/orcamentoEngine';
-import { CondicaoPagamento } from '@/utils/orcamentoCondicoes';
+import { CondicaoPagamento, sanitizarTextoPublicoCondicao } from '@/utils/orcamentoCondicoes';
+import {
+  gerarDescricaoEstruturadaProposta,
+  gerarResumoFinanceiroContratual,
+  sanitizarPropostaParaPublico,
+  isMeioPix,
+  reaisParaCentavos,
+  distribuirParcelasCentavos,
+  resumirDistribuicaoParcelas,
+} from '@/utils/composicaoFinanceira';
+import { validarChavePix } from '@/utils/pixPayload';
 import { construirUrlPublicaContrato } from '@/utils/contratoEngine';
 import { openWhatsApp } from '@/lib/whatsapp';
 
@@ -182,13 +192,21 @@ export default function VisualizarOrcamento() {
     return orcamento.condicoes.find((c) => c.id === condicaoSelecionadaId) || orcamento.condicoes[0] || null;
   }, [orcamento, condicaoSelecionadaId]);
 
-  // Informações de PIX da condição ativa
-  const { chavePix, favorecidoPix, valorPix } = useMemo(() => {
-    const defaultPix = '82987654321';
-    const defaultFav = orcamento?.clinica?.nome || 'Clínica Odontológica';
-    let vPix = orcamento?.total || 0;
+  // Informações de PIX da condição ativa (nunca usa chave PIX fictícia/hardcoded!)
+  const { chavePix, favorecidoPix, valorPix, temChavePixValida } = useMemo(() => {
+    const chaveClinica = (orcamento?.clinica as any)?.chavePix || '';
+    const chaveOk = Boolean(chaveClinica && validarChavePix(chaveClinica).valido);
+    const defaultFav = (orcamento?.clinica as any)?.favorecidoPix || orcamento?.clinica?.nome || 'Clínica Odontológica';
+    let vPix = 0;
 
-    if (condicaoAtiva) {
+    if (condicaoAtiva?.propostaV3) {
+      const formaPix = condicaoAtiva.propostaV3.formas.find(
+        (f) => isMeioPix(f.meio) && f.situacao !== 'recebido' && f.situacao !== 'cancelado'
+      );
+      if (formaPix) {
+        vPix = formaPix.parcelas?.[0]?.valor ?? formaPix.valor;
+      }
+    } else if (condicaoAtiva) {
       if (condicaoAtiva.tipo === 'a_vista') {
         vPix = condicaoAtiva.valorTotal || orcamento?.total || 0;
       } else if (condicaoAtiva.tipo === 'entrada_saldo' || condicaoAtiva.tipo === 'pix_parcelado') {
@@ -197,24 +215,26 @@ export default function VisualizarOrcamento() {
     }
 
     return {
-      chavePix: defaultPix,
+      chavePix: chaveOk ? chaveClinica : '',
       favorecidoPix: defaultFav,
       valorPix: vPix,
+      temChavePixValida: chaveOk,
     };
   }, [orcamento, condicaoAtiva]);
 
   const payloadPix = useMemo(() => {
+    if (!temChavePixValida || !chavePix || valorPix <= 0) return '';
     return gerarPayloadPix({
       chave: chavePix,
-      nomeRecebedor: favorecidoPix,
-      cidade: 'Maceio',
+      nomeFavorecido: favorecidoPix,
+      cidade: 'MACEIO',
       valor: valorPix,
-      identificador: orcamento?.identificador || 'ORC',
+      txId: (orcamento?.identificador || 'ORC').replace(/[^a-zA-Z0-9]/g, '').slice(0, 20),
     });
-  }, [chavePix, favorecidoPix, valorPix, orcamento]);
+  }, [temChavePixValida, chavePix, favorecidoPix, valorPix, orcamento]);
 
   const qrCodePixUrl = useMemo(() => {
-    return gerarQrCodePixUrl(payloadPix);
+    return payloadPix ? gerarQrCodePixUrl(payloadPix) : '';
   }, [payloadPix]);
 
   const handleCopiarPix = () => {
@@ -839,17 +859,29 @@ export default function VisualizarOrcamento() {
                           </div>
                         </div>
 
-                        {/* Detalhe da Proposta */}
-                        <div className="space-y-1">
+                        {/* Detalhe da Proposta (fonte única canônica sem taxas internas) */}
+                        <div className="space-y-1.5">
                           <div className="text-base sm:text-lg font-black text-foreground">
                             {formatMoney(cond.valorTotal || orcamento.total)}
                           </div>
 
-                          {cond.descricao && (
+                          {cond.propostaV3 ? (() => {
+                            const resV3 = gerarResumoFinanceiroContratual(sanitizarPropostaParaPublico(cond.propostaV3));
+                            return (
+                              <div className="space-y-1 text-[11px] text-muted-foreground">
+                                {resV3.blocos.map((b) => (
+                                  <div key={b.id} className="leading-snug">
+                                    <strong className="text-foreground">{b.meioNome}:</strong> {b.resumoPrincipal}
+                                    {b.detalheVencimento ? <span className="block text-[10px] opacity-85">{b.detalheVencimento}</span> : null}
+                                  </div>
+                                ))}
+                              </div>
+                            );
+                          })() : cond.descricao ? (
                             <p className="text-[11px] text-muted-foreground leading-snug">
-                              {cond.descricao}
+                              {sanitizarTextoPublicoCondicao(cond.descricao)}
                             </p>
-                          )}
+                          ) : null}
                         </div>
 
                         {/* Badges de Destaque */}
@@ -860,15 +892,17 @@ export default function VisualizarOrcamento() {
                             </Badge>
                           ) : null}
 
-                          {isCartao && cond.parcelas ? (
+                          {!cond.propostaV3 && isCartao && cond.parcelas ? (
                             <Badge variant="outline" className="text-[10px] border-primary/30 text-primary py-0 px-2 font-semibold">
-                              {cond.parcelas}x de {formatMoney((cond.valorTotal || orcamento.total) / cond.parcelas)}
+                              {resumirDistribuicaoParcelas(
+                                distribuirParcelasCentavos(reaisParaCentavos(cond.valorTotal || orcamento.total), cond.parcelas)
+                              )}
                             </Badge>
                           ) : null}
 
-                          {isEntrada && cond.valorEntrada ? (
+                          {!cond.propostaV3 && isEntrada && cond.valorEntrada ? (
                             <Badge variant="outline" className="text-[10px] border-amber-500/30 text-amber-600 dark:text-amber-400 py-0 px-2 font-semibold">
-                              Entrada {formatMoney(cond.valorEntrada)} + {cond.parcelasRestantes || 0}x
+                              Entrada {formatMoney(cond.valorEntrada)} + {cond.saldoParcelas || 1}x
                             </Badge>
                           ) : null}
                         </div>

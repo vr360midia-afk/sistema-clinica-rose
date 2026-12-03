@@ -65,7 +65,7 @@ const testCode = `
         saldoMetodo: 'cartao',
         saldoValorParcela: 2500,
         formasCompostas: [
-          { id: '1', rotulo: 'Entrada', metodo: 'cartao', tipoCartao: 'credito', valor: 4000, parcelas: 10, situacao: 'Autorizado' },
+          { id: '1', rotulo: 'Entrada', metodo: 'cartao', tipoCartao: 'credito', valor: 4000, parcelas: 10, situacao: 'Autorizado', cartaoAutorizado: true },
           { id: '2', rotulo: 'Forma 2', metodo: 'pix', valor: 1000, parcelas: 1, situacao: 'A vencer' },
         ],
         descricao: descReal,
@@ -119,27 +119,36 @@ const testCode = `
     const soma = Number(snap.financeiro.parcelas.reduce((a, p) => a + p.valor, 0).toFixed(2));
     const tem2500 = html.includes('2.500,00');
     const temPixQuitado = html.includes('PAGAMENTO VIA PIX DEVIDAMENTE QUITADO');
-    const temQr1000 = /Valor Configurado no QR Code:.*1\.000,00/.test(html);
-    const temQr4000 = /Valor Configurado no QR Code:.*4\.000,00/.test(html);
+    const temForma2 = html.includes('Forma 2');
     const qtdCartao = snap.financeiro.parcelas.filter(
-      (p) => p.metodo === 'Cartão de Crédito' && p.valor === 400 && p.status === 'Autorizado' && p.vencimento === 'Fatura do Cartão'
+      (p) =>
+        p.metodo.toLowerCase() === 'cartão de crédito' &&
+        p.valor === 4000 &&
+        (p.status === 'Autorizado' || p.status === 'Aguardando transação') &&
+        p.agrupado === true &&
+        !p.payloadPix &&
+        !p.qrCodePixUrl
     ).length;
     const qtdPix = snap.financeiro.parcelas.filter(
-      (p) => p.metodo === 'PIX' && p.valor === 1000 && p.status === 'A vencer' && Boolean(p.payloadPix)
+      (p) => p.metodo === 'PIX' && p.valor === 1000 && p.status === 'A vencer' && Boolean(p.payloadPix) && Boolean(p.qrCodePixUrl)
     ).length;
+    const pixLinha = snap.financeiro.parcelas.find((p) => p.metodo === 'PIX');
+    const temQr1000 = Boolean(pixLinha?.payloadPix && pixLinha.payloadPix.includes('1000.00'));
+    const temQr4000 = snap.financeiro.parcelas.some((p) => String(p.payloadPix || '').includes('4000.00'));
 
-    console.log('  • Parcelas: ' + snap.financeiro.parcelas.length + ' (10x R$400 Cartão Autorizado + 1x R$1.000 PIX A vencer)');
+    console.log('  • Parcelas: ' + snap.financeiro.parcelas.length + ' (1 bloco agrupado 10x R$400 = R$4.000 Cartão Autorizado + 1x R$1.000 PIX A vencer)');
     console.log('  • Soma: R$ ' + soma.toFixed(2) + ' | Entrada: R$ ' + snap.financeiro.entrada.toFixed(2));
     console.log('  • QR Code PIX configurado p/ R$ 1.000,00: ' + temQr1000 + ' (e NÃO 4.000: ' + !temQr4000 + ')');
-    console.log('  • Sem R$ 2.500,00 indevido: ' + !tem2500 + ' | Sem falso PIX Quitado: ' + !temPixQuitado);
+    console.log('  • Sem R$ 2.500,00 indevido: ' + !tem2500 + ' | Sem falso PIX Quitado: ' + !temPixQuitado + ' | Sem "Forma 2": ' + !temForma2);
     console.log('  • Validação Cronograma: ' + valCrono.valido + ' | Validação Integridade: ' + valInt.valido);
 
     if (
       tem2500 ||
       temPixQuitado ||
+      temForma2 ||
       !temQr1000 ||
       temQr4000 ||
-      qtdCartao !== 10 ||
+      qtdCartao !== 1 ||
       qtdPix !== 1 ||
       Math.abs(soma - 5000) > 0.01 ||
       !valCrono.valido ||
@@ -152,6 +161,7 @@ const testCode = `
         qtdPix,
         tem2500,
         temPixQuitado,
+        temForma2,
         temQr1000,
         temQr4000,
         parcelas: snap.financeiro.parcelas,
@@ -187,12 +197,14 @@ const testCode = `
   const valInt4 = validarIntegridadeOrcamentoContrato(orcClassico, snap4);
   const html4 = gerarHtmlContrato(snap4);
   const soma4 = Number(snap4.financeiro.parcelas.reduce((a, p) => a + p.valor, 0).toFixed(2));
-  const temQr1500 = /Valor Configurado no QR Code:.*1\.500,00/.test(html4);
-  if (snap4.financeiro.parcelas.length !== 6 || Math.abs(soma4 - 5000) > 0.01 || !valInt4.valido || !temQr1500) {
-    console.error('  [FALHA] Cenário 4:', { len: snap4.financeiro.parcelas.length, soma4, valInt4, temQr1500 });
+  const pix4 = snap4.financeiro.parcelas.find((p) => p.metodo === 'PIX');
+  const cartao4 = snap4.financeiro.parcelas.find((p) => p.metodo.toLowerCase() === 'cartão de crédito');
+  const temQr1500 = Boolean(pix4?.payloadPix && pix4.payloadPix.includes('1500.00'));
+  if (snap4.financeiro.parcelas.length !== 2 || !cartao4?.agrupado || cartao4.valor !== 3500 || Math.abs(soma4 - 5000) > 0.01 || !valInt4.valido || !temQr1500) {
+    console.error('  [FALHA] Cenário 4:', { len: snap4.financeiro.parcelas.length, soma4, valInt4, temQr1500, parcelas: snap4.financeiro.parcelas });
     process.exit(1);
   }
-  console.log('  • 6 parcelas (1x R$ 1.500 PIX + 5x R$ 700 Cartão) | QR Code R$ 1.500,00 [PASSOU]\\n');
+  console.log('  • 2 blocos agrupados (1x R$ 1.500 PIX c/ QR Code + 1 bloco 5x R$ 700 = R$ 3.500 Cartão) [PASSOU]\\n');
 
   // CENÁRIO 5: Taxa da maquininha InfinitePay 10x (13.6% não pode virar 136% nem R$ 544 por parcela!)
   console.log('Testando CENÁRIO 5 (Taxa Cartão 10x InfinitePay: 13.6% sobre R$ 400 = R$ 54,40 e NÃO R$ 544 / 136%)...');

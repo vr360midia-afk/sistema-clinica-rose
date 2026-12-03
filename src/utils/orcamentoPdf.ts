@@ -1,6 +1,7 @@
 import { downloadHtmlAsPdf } from './pdfDownload';
 import { identificarTipoDocumento } from './documentoFormat';
-import { parseCondicoesPagamento } from './orcamentoCondicoes';
+import { parseCondicoesPagamento, sanitizarTextoPublicoCondicao } from './orcamentoCondicoes';
+import { gerarDescricaoEstruturadaProposta, sanitizarPropostaParaPublico } from './composicaoFinanceira';
 
 interface ClinicaInfo {
   nomeClinica?: string;
@@ -72,6 +73,13 @@ export const construirHtmlOrcamento = (o: OrcamentoPdf, clinica: ClinicaInfo = {
     return condicoes.find((c) => c.selecionada) || condicoes[0] || null;
   })();
 
+  const formatarDescricaoLimpaPdf = (c: any): string => {
+    if (c?.propostaV3) {
+      return gerarDescricaoEstruturadaProposta(sanitizarPropostaParaPublico(c.propostaV3));
+    }
+    return sanitizarTextoPublicoCondicao(c?.descricao || '');
+  };
+
   const blocoFormasPagamentoHtml = (() => {
     if (!o.formasPagamento || condicoes.length === 0) return '';
 
@@ -86,16 +94,16 @@ export const construirHtmlOrcamento = (o: OrcamentoPdf, clinica: ClinicaInfo = {
             </span>
           </div>
           <div style="font-size: 13px; font-weight: bold; color: #14532d; margin-bottom: 4px;">
-            ${condicaoEscolhidaAtiva.titulo || 'Condição Selecionada'}
+            ${sanitizarTextoPublicoCondicao(condicaoEscolhidaAtiva.titulo || 'Condição Selecionada')}
           </div>
           <div style="color: #166534; font-size: 11px; line-height: 1.5;">
-            ${condicaoEscolhidaAtiva.descricao || ''}
+            ${formatarDescricaoLimpaPdf(condicaoEscolhidaAtiva)}
           </div>
         </div>
       `;
     }
 
-    // SE PENDENTE / ANTES DA APROVAÇÃO: Exibe todas as opções disponíveis
+    // SE PENDENTE / ANTES DA APROVAÇÃO: Exibe todas as opções disponíveis (sem taxas internas)
     if (condicoes.length > 1) {
       return `
         <div class="bloco">
@@ -106,9 +114,9 @@ export const construirHtmlOrcamento = (o: OrcamentoPdf, clinica: ClinicaInfo = {
                 (c, idx) => `
               <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px 12px;">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 3px;">
-                  <strong style="color: #0f172a; font-size: 12px;">${c.titulo || `Opção ${idx + 1}`}</strong>
+                  <strong style="color: #0f172a; font-size: 12px;">${sanitizarTextoPublicoCondicao(c.titulo || `Opção ${idx + 1}`)}</strong>
                 </div>
-                <div style="color: #334155; font-size: 11px; line-height: 1.4;">${c.descricao || ''}</div>
+                <div style="color: #334155; font-size: 11px; line-height: 1.4;">${formatarDescricaoLimpaPdf(c)}</div>
               </div>
             `
               )
@@ -118,7 +126,7 @@ export const construirHtmlOrcamento = (o: OrcamentoPdf, clinica: ClinicaInfo = {
       `;
     }
 
-    return `<div class="bloco"><h3>Forma de pagamento</h3>${String(condicoes[0]?.descricao || o.formasPagamento).replace(/\n/g, '<br/>')}</div>`;
+    return `<div class="bloco"><h3>Forma de pagamento</h3>${formatarDescricaoLimpaPdf(condicoes[0] || { descricao: o.formasPagamento }).replace(/\n/g, '<br/>')}</div>`;
   })();
 
   // Data de aprovação formatada se houver

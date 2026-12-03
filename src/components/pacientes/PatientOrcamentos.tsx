@@ -58,6 +58,23 @@ import {
   recalcularValoresCondicaoComNovoTotal,
 } from '@/utils/orcamentoCondicoes';
 import CardSimulacaoTaxasCartao, { BadgeLiquidoInternoCartao } from '@/components/orcamentos/CardSimulacaoTaxasCartao';
+import { EditorPropostasComerciais } from '@/components/orcamentos/EditorPropostasComerciais';
+import {
+  type PropostaComercialCanonica,
+  type NegociacaoCanonicaV3,
+  reaisParaCentavos,
+  extrairNegociacaoV3Direta,
+  converterCondicaoLegadaParaPropostaV3,
+  converterPropostaV3ParaCondicaoCompativel,
+  serializarNegociacaoV3,
+  aplicarModeloRapido,
+  validarPropostaComercial,
+  validarItensOrcamento,
+  formatarCentavos,
+  recalcularPropostaComercial,
+  gerarResumoFinanceiroContratual,
+} from '@/utils/composicaoFinanceira';
+import { planejarSincronizacaoFinanceiraIdempotente } from '@/utils/sincronizacaoFinanceira';
 import {
   AlertDialog,
   AlertDialogContent,
@@ -158,7 +175,7 @@ const PatientOrcamentos = ({ patient }: Props) => {
   const { configContrato } = useConfiguracoesContrato();
   const { documentos, salvarDocumento } = useDocumentosClinicos(patient?.id);
   const { dentistas } = useDentistas();
-  const { transacoes, addTransacao, deleteTransacao, updatePaciente, reloadTransacoes } = useDentalSystem();
+  const { transacoes, addTransacao, updateTransacao, deleteTransacao, updatePaciente, reloadTransacoes } = useDentalSystem();
   const { operadoras, operadoraPadrao, config: configMaquinas } = useMaquinasCartao();
 
   const [open, setOpen] = useState(false);
@@ -172,6 +189,10 @@ const PatientOrcamentos = ({ patient }: Props) => {
   const [modoFormaPagamento, setModoFormaPagamento] = useState<'propostas' | 'livre'>('propostas');
   const [condicoesNegociacao, setCondicoesNegociacao] = useState<CondicaoPagamento[]>([]);
   const [condicaoAtivaId, setCondicaoAtivaId] = useState<string>('');
+  const [propostasV3, setPropostasV3] = useState<PropostaComercialCanonica[]>([]);
+  const [propostaPadraoIdV3, setPropostaPadraoIdV3] = useState<string | null>(null);
+  const [propostaAprovadaIdV3, setPropostaAprovadaIdV3] = useState<string | null>(null);
+  const [historicoPropostasV3, setHistoricoPropostasV3] = useState<PropostaComercialCanonica[]>([]);
   const [modalEdicaoCondicaoOpen, setModalEdicaoCondicaoOpen] = useState(false);
   const [condicaoEmEdicao, setCondicaoEmEdicao] = useState<Partial<CondicaoPagamento> | null>(null);
   const [selectKey, setSelectKey] = useState(0);
@@ -1059,11 +1080,16 @@ const PatientOrcamentos = ({ patient }: Props) => {
 
       // Geração e vinculação automática do contrato correspondente persistido
       try {
-        const modeloContrato = isContratoLenteResina(orcamentoFinal.titulo)
-          ? 'lentes_resina'
-          : isContratoEndodontia(orcamentoFinal.titulo)
-            ? 'endodontia'
-            : 'geral';
+        const tituloNorm = String(orcamentoFinal.titulo || '')
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '');
+        const modeloContrato =
+          tituloNorm.includes('lente') || tituloNorm.includes('faceta') || tituloNorm.includes('resina')
+            ? 'lentes_resina'
+            : tituloNorm.includes('canal') || tituloNorm.includes('endodont')
+              ? 'endodontia'
+              : 'geral';
 
         const resContrato = await gerarContratoDoOrcamentoAprovado({
           orcamento: orcamentoFinal,
@@ -1077,10 +1103,12 @@ const PatientOrcamentos = ({ patient }: Props) => {
           orcamentoFinal.contratoId = resContrato.contratoId;
           orcamentoFinal.contratoToken = resContrato.contratoToken;
           await saveOrcamento({
+            ...orcamentoFinal,
             id: orcamentoFinal.id,
+            itens: orcamentoFinal.itens,
             contratoId: resContrato.contratoId,
             contratoToken: resContrato.contratoToken,
-          } as any);
+          });
 
           // Se houver documento clínico salvo para este contrato e não assinado, atualiza com o novo snapshot
           if (resContrato.snapshot) {
@@ -1114,255 +1142,51 @@ const PatientOrcamentos = ({ patient }: Props) => {
       }
 
       if (lancarFinanceiro) {
-        // Remove transações pendentes vinculadas a este orçamento ou órfãs do mesmo paciente para atualizar parcelas, PRESERVANDO transações já pagas!
-        const existentes = (transacoes || []).filter((t: any) => {
-          if (t.orcamentoId === o.id) return true;
-          const pacIdMatch = t.pacienteId && (t.pacienteId === o.pacienteId || t.pacienteId === patient?.id);
-          const pacNomeMatch = t.pacienteNome && o.pacienteNome && t.pacienteNome.trim().toLowerCase() === o.pacienteNome.trim().toLowerCase();
-          if ((pacIdMatch || pacNomeMatch) && t.status !== 'pago') {
-            const descLower = (t.descricao || '').toLowerCase();
-            const tituloLower = (o.titulo || '').toLowerCase();
-            if (tituloLower && descLower.includes(tituloLower)) return true;
-            if (descLower.includes('plano de tratamento') || descLower.includes('lentes em resina') || descLower.includes('lentes')) return true;
-            if (Math.abs(Number(t.valor || 0) - Number(o.total || 0)) < 0.05) return true;
-          }
-          return false;
-        });
-        const jaPagas = existentes.filter((t: any) => t.status === 'pago');
-
-        for (const t of existentes) {
-          if (t.status !== 'pago') {
-            try {
-              await deleteTransacao(t.id);
-            } catch (e) {
-              console.error('Erro ao remover transação antiga:', e);
-            }
-          }
-        }
-
-        const snap = mapearDadosContrato({
-          patient: patient || { id: orcamentoFinal.pacienteId, nome: orcamentoFinal.pacienteNome },
+        // Sincronização financeira IDEMPOTENTE por obrigacaoId (Req 11 & 13):
+        // - Preserva integralmente recebimentos já pagos e despesas vinculadas
+        // - Distingue receber paciente, cartão autorizado/operadora, financeira Capim e parceria
+        // - Nunca marca pagamentos como recebidos automaticamente apenas por aprovar orçamento
+        const planoSync = planejarSincronizacaoFinanceiraIdempotente({
           orcamento: orcamentoFinal,
-          transacoes: [],
-          configuracoes,
-          configuracoesContrato: configContrato,
+          propostaAprovada: condicaoEscolhidaObj?.propostaV3 || null,
+          transacoesExistentes: transacoes || [],
+          contratoId: orcamentoFinal.contratoId || null,
+          operadoras,
+          operadoraPadrao,
         });
 
-        const parcelas = snap.financeiro?.parcelas || [];
-        const isUnicaParcela = parcelas.length === 1;
-        let totalTaxasCartaoQuitadas = 0;
-        let operadoraTaxasNome = '';
-        let totalQuitadasAgora = 0;
-        let totalPendentesAgora = 0;
-
-        for (const p of parcelas) {
-          const isEntrada = (p?.descricao || '').toLowerCase().includes('entrada');
-          const descLower = (p.metodo || p.descricao || '').toLowerCase();
-          const isCartao = descLower.includes('cartao') || descLower.includes('cartão') || descLower.includes('crédito') || descLower.includes('debito');
-          const isACombinar = descLower.includes('combinar') || descLower.includes('definir');
-          const isExplicitamenteQuitada = (p?.status || '').toLowerCase().includes('quitad') || (p?.status || '').toLowerCase().includes('pago');
-
-          // REGRA DE SEPARAÇÃO RIGOROSA: VENDAS (FECHADO) vs CAIXA (QUITADO)
-          // 1. O orçamento aprovado entra integralmente em Vendas (fechado) pelo status 'aprovado'.
-          // 2. Nenhuma parcela poderá ser considerada paga somente pela aprovação ou escolha de PIX.
-          // 3. No Caixa (dinheiro recebido) SÓ entra o que estiver efetivamente quitado após confirmação de pagamento.
-          let isQuitada = false;
-          if (isEntrada) {
-            isQuitada = condicaoEscolhidaObj?.situacaoEntrada === 'Quitada' || isExplicitamenteQuitada;
-          } else {
-            isQuitada = !isACombinar && isExplicitamenteQuitada && (condicaoEscolhidaObj?.situacaoSaldo === 'Quitado' || condicaoEscolhidaObj?.situacaoSaldo === 'Autorizado');
+        for (const remId of planoSync.removerIds) {
+          try {
+            await deleteTransacao(remId);
+          } catch (e) {
+            console.error('Erro ao remover obrigação desatualizada:', e);
           }
-
-          if (isQuitada) {
-            totalQuitadasAgora++;
-          } else {
-            totalPendentesAgora++;
-          }
-
-          // Se já existe transação paga para este orçamento correspondente à entrada ou parcela, preserva
-          const jaExistePaga = jaPagas.some((jp: any) =>
-            jp.descricao === `${o.titulo}: ${p.descricao}` ||
-            (isEntrada && (jp.descricao || '').toLowerCase().includes('entrada'))
-          );
-          if (jaExistePaga) {
-            continue;
-          }
-
-          let dataVenc: Date = new Date();
-          if (isEntrada && condicaoEscolhidaObj?.dataEntrada) {
-            const dateParts = condicaoEscolhidaObj.dataEntrada.split('-').map(Number);
-            if (dateParts.length === 3 && dateParts[0] && dateParts[1] && dateParts[2]) {
-              dataVenc = new Date(dateParts[0], dateParts[1] - 1, dateParts[2], 12, 0, 0);
-            }
-          } else if (!isEntrada && condicaoEscolhidaObj?.dataPrimeiroVencimento) {
-            const dateParts = condicaoEscolhidaObj.dataPrimeiroVencimento.split('-').map(Number);
-            if (dateParts.length === 3 && dateParts[0] && dateParts[1] && dateParts[2]) {
-              const baseVenc = new Date(dateParts[0], dateParts[1] - 1, dateParts[2], 12, 0, 0);
-              const temEntrada = parcelas.some((x: any) => (x.descricao || '').toLowerCase().includes('entrada'));
-              const offset = Math.max(0, (typeof p.numero === 'number' ? p.numero - (temEntrada ? 2 : 1) : 0));
-              dataVenc = somarMesesSeguro(baseVenc, offset);
-            }
-          } else if (p.vencimento && typeof p.vencimento === 'string') {
-            const dateMatch = p.vencimento.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
-            if (dateMatch) {
-              const [, dia, mes, ano] = dateMatch;
-              dataVenc = new Date(Number(ano), Number(mes) - 1, Number(dia), 12, 0, 0);
-            } else if (p.vencimento.includes('-')) {
-              const parsed = new Date(p.vencimento);
-              if (!isNaN(parsed.getTime())) dataVenc = parsed;
-            }
-          }
-          if (isNaN(dataVenc.getTime())) {
-            const parcIdxMatch = (p.descricao || '').match(/\((\d+)\/\d+/);
-            const mesOffset = parcIdxMatch ? Number(parcIdxMatch[1]) : (typeof p.numero === 'number' ? p.numero : 1);
-            dataVenc = somarMesesSeguro(new Date(), mesOffset);
-          }
-          if (isNaN(dataVenc.getTime())) {
-            dataVenc = isACombinar ? somarMesesSeguro(new Date(), 1) : new Date();
-          }
-
-          // Identifica o método específico desta parcela dinamicamente
-          let metodoFinal: any = 'pix';
-          if (isCartao) {
-            metodoFinal = 'cartao';
-          } else if (descLower.includes('pix_parcelado') || descLower.includes('pix mensal') || descLower.includes('pix parcelado')) {
-            metodoFinal = 'pix_parcelado';
-          } else if (descLower.includes('pix')) {
-            metodoFinal = 'pix';
-          } else if (descLower.includes('dinheiro')) {
-            metodoFinal = 'dinheiro';
-          } else if (descLower.includes('boleto')) {
-            metodoFinal = 'boleto';
-          } else if (descLower.includes('transferencia') || descLower.includes('transferência')) {
-            metodoFinal = 'transferencia';
-          } else if (isACombinar) {
-            metodoFinal = 'outros';
-          }
-
-          // Cálculo da taxa da máquina de cartão se a parcela for cartão
-          let taxaPercItem: number | undefined = undefined;
-          let taxaValorItem: number | undefined = undefined;
-          let liquidoItem: number | undefined = undefined;
-
-          let opItem: any = undefined;
-          let operadoraTaxasNomeItem = '';
-
-          if (isCartao) {
-            const valorParcBruto = Number(p.valor || 0);
-            const infoCartao = extrairDetalhesCartaoDeTexto(
-              `${o.formasPagamento || ''} ${p.descricao || ''}`,
-              operadoras,
-              configMaquinas?.operadoraPadraoId
-            );
-            const parcBarraMatch = (p.descricao || '').match(/\(\s*\d{1,2}\s*\/\s*(\d{1,2})\b/);
-            const qtdParcCartao = parcBarraMatch
-              ? Math.max(1, parseInt(parcBarraMatch[1], 10))
-              : Math.max(1, infoCartao.parcelas || 1);
-
-            const op = infoCartao.operadora || operadoraPadrao;
-            opItem = op;
-            operadoraTaxasNome = op?.nome || 'Cartão';
-            operadoraTaxasNomeItem = op?.nome || 'Cartão';
-
-            const calc = calcularTaxaCartao(op, qtdParcCartao, valorParcBruto, infoCartao.isDebito);
-            const percExplicito =
-              typeof (p as any).taxaCartaoPercentual === 'number' && (p as any).taxaCartaoPercentual > 0 && (p as any).taxaCartaoPercentual < 45
-                ? (p as any).taxaCartaoPercentual
-                : (typeof infoCartao.taxaPercentual === 'number' && infoCartao.taxaPercentual > 0 && infoCartao.taxaPercentual < 45
-                    ? infoCartao.taxaPercentual
-                    : undefined);
-
-            taxaPercItem = percExplicito ?? calc.taxaPercentual;
-
-            // Calcula a taxa proporcional a ESTA parcela (nunca aplica a taxa total de 10x em cada parcela individual!)
-            if (typeof (p as any).taxaCartaoValor === 'number' && (p as any).taxaCartaoValor > 0 && (p as any).taxaCartaoValor < valorParcBruto * 0.45) {
-              taxaValorItem = Number((p as any).taxaCartaoValor.toFixed(2));
-            } else if (percExplicito !== undefined) {
-              taxaValorItem = Number(((valorParcBruto * percExplicito) / 100).toFixed(2));
-            } else if (typeof infoCartao.taxaValor === 'number' && infoCartao.taxaValor > 0) {
-              const taxaUnit = qtdParcCartao > 1
-                ? Number((infoCartao.taxaValor / qtdParcCartao).toFixed(2))
-                : Number(infoCartao.taxaValor.toFixed(2));
-              taxaValorItem = taxaUnit < valorParcBruto * 0.45 ? taxaUnit : calc.taxaValor;
-            } else {
-              taxaValorItem = calc.taxaValor;
-            }
-
-            // Proteção final contra qualquer anomalia
-            if (valorParcBruto > 0 && (taxaValorItem || 0) >= valorParcBruto * 0.45) {
-              taxaPercItem = calc.taxaPercentual;
-              taxaValorItem = calc.taxaValor;
-            }
-
-            liquidoItem = Math.max(0, Number((valorParcBruto - (taxaValorItem || 0)).toFixed(2)));
-
-            // Só acumula taxa para lançamento de despesa se a parcela do cartão foi EFETIVAMENTE quitada agora!
-            if (isQuitada && (taxaValorItem || 0) > 0) {
-              totalTaxasCartaoQuitadas += (taxaValorItem || 0);
-            }
-          }
-
-          const pacId = patient?.id || o.pacienteId || '';
-          const pacNome = patient?.nome || o.pacienteNome || '';
-
-          const opIdDetectado = isCartao && opItem
-            ? (opItem.id || (opItem.nome?.toLowerCase().includes('pag') ? 'pagbank' : 'infinitepay'))
-            : undefined;
-
-          const descCompleta = isCartao && operadoraTaxasNomeItem
-            ? `${o.titulo}: ${p.descricao} (${operadoraTaxasNomeItem})`
-            : `${o.titulo}: ${p.descricao}`;
-
-          await addTransacao({
-            pacienteId: pacId,
-            pacienteNome: pacNome,
-            valor: Number(p.valor || 0),
-            tipo: 'receita',
-            status: isQuitada ? 'pago' : 'pendente',
-            metodoPagamento: metodoFinal,
-            data: new Date(),
-            vencimento: dataVenc,
-            descricao: descCompleta,
-            categoria: 'Tratamentos',
-            orcamentoId: o.id,
-            operadoraCartao: opIdDetectado,
-            taxaCartaoPercentual: taxaPercItem,
-            taxaCartaoValor: taxaValorItem,
-            valorLiquido: liquidoItem,
-          });
         }
 
-        // Lança taxa da máquina de cartão como despesa APENAS se houver cartão quitado imediatamente
-        if (configMaquinas?.lancarTaxaComoDespesa !== false && totalTaxasCartaoQuitadas > 0) {
-          const catDespesa = configMaquinas?.categoriaDespesaPadrao || 'Taxas de Cartão';
-          const pacId = patient?.id || o.pacienteId || '';
-          const pacNome = patient?.nome || o.pacienteNome || '';
-          const opIdDespesa = operadoraTaxasNome?.toLowerCase().includes('pag') ? 'pagbank' : 'infinitepay';
+        for (const upd of planoSync.atualizar) {
+          try {
+            if (updateTransacao) {
+              await updateTransacao(upd.transacaoId, upd.payloadTransacao);
+            }
+          } catch (e) {
+            console.error('Erro ao atualizar obrigação financeira:', e);
+          }
+        }
 
-          await addTransacao({
-            pacienteId: pacId,
-            pacienteNome: pacNome,
-            valor: Number(totalTaxasCartaoQuitadas.toFixed(2)),
-            tipo: 'despesa',
-            status: 'pago',
-            metodoPagamento: 'cartao',
-            data: new Date(),
-            vencimento: new Date(),
-            descricao: `Taxa da Máquina (${operadoraTaxasNome || 'Cartão'}) - Orçamento: ${o.titulo}`,
-            categoria: catDespesa,
-            orcamentoId: o.id,
-            operadoraCartao: opIdDespesa,
-          });
+        for (const ins of planoSync.inserir) {
+          await addTransacao(ins.payloadTransacao);
+        }
+
+        const totalRecebidasAgora = planoSync.inserir.filter((i) => i.obrigacao.contaComoCaixaRecebido).length;
+        const totalProgramadas = planoSync.inserir.length + planoSync.atualizar.length - totalRecebidasAgora;
+
+        if (totalRecebidasAgora > 0) {
           toast.success(
-            `Orçamento aprovado em Vendas! Taxa de ${formatMoney(totalTaxasCartaoQuitadas)} da maquininha lançada como despesa no Caixa.`
-          );
-        } else if (totalQuitadasAgora > 0) {
-          toast.success(
-            `Orçamento contabilizado em Vendas (fechado)! ${totalQuitadasAgora} entrada(s) lançada(s) no Caixa e ${totalPendentesAgora} a receber.`
+            `Orçamento aprovado! ${totalRecebidasAgora} recebimento(s) confirmado(s) no Caixa e ${totalProgramadas} obrigação(ões) programada(s).`
           );
         } else {
           toast.success(
-            `Orçamento contabilizado em Vendas (fechado)! Todas as parcelas (${totalPendentesAgora}) lançadas no Contas a Receber (aguardando passar cartão / recebimento).`
+            `Orçamento aprovado em Vendas! ${planoSync.inserir.length + planoSync.atualizar.length} obrigação(ões) sincronizada(s) sem duplicidade.`
           );
         }
       } else {
@@ -1671,6 +1495,13 @@ const PatientOrcamentos = ({ patient }: Props) => {
     const trio = gerarTrioPropostasSugeridas(0);
     setCondicoesNegociacao(trio);
     setCondicaoAtivaId('');
+    const propInicial = aplicarModeloRapido('pix_a_vista', 0);
+    propInicial.titulo = 'Opção 1: PIX à vista';
+    propInicial.padrao = true;
+    setPropostasV3([propInicial]);
+    setPropostaPadraoIdV3(propInicial.id);
+    setPropostaAprovadaIdV3(null);
+    setHistoricoPropostasV3([]);
     setModoFormaPagamento('propostas');
     setPixParceladoAtivo(false);
     setCartaoAssistenteAtivo(false);
@@ -1724,12 +1555,36 @@ const PatientOrcamentos = ({ patient }: Props) => {
     const textoFormaLimpo = obterTextoCondicaoParaContrato(o.formasPagamento);
     setFormasPagamento(o.formasPagamento?.trim().startsWith('{') ? textoFormaLimpo : (o.formasPagamento || ''));
     const parsed = parseCondicoesPagamento(o.formasPagamento, o.total);
+    const negV3 = extrairNegociacaoV3Direta(o.formasPagamento);
+    const baseCentavosOrc = reaisParaCentavos(o.total || 0);
+    if (negV3 && negV3.propostas.length > 0) {
+      setPropostasV3(negV3.propostas);
+      setPropostaPadraoIdV3(negV3.propostaPadraoId || negV3.propostas[0].id);
+      setPropostaAprovadaIdV3(negV3.propostaAprovadaId || null);
+      setHistoricoPropostasV3(negV3.historicoPropostas || []);
+    } else if (parsed.length > 0) {
+      const convertidas = parsed.map((c) =>
+        c.propostaV3 || converterCondicaoLegadaParaPropostaV3(c, baseCentavosOrc)
+      );
+      setPropostasV3(convertidas);
+      const padrao = convertidas.find((p) => p.padrao) || convertidas[0];
+      setPropostaPadraoIdV3(padrao?.id || null);
+      setPropostaAprovadaIdV3(o.status === 'aprovado' ? padrao?.id || null : null);
+      setHistoricoPropostasV3([]);
+    } else {
+      const inicial = aplicarModeloRapido('pix_a_vista', baseCentavosOrc);
+      inicial.titulo = 'Opção 1: PIX à vista';
+      inicial.padrao = true;
+      setPropostasV3([inicial]);
+      setPropostaPadraoIdV3(inicial.id);
+      setPropostaAprovadaIdV3(null);
+      setHistoricoPropostasV3([]);
+    }
     if (parsed.length > 0) {
       setCondicoesNegociacao(parsed);
       const sel = o.status === 'aprovado' ? parsed.find((c) => c.selecionada) : undefined;
       setCondicaoAtivaId(sel ? sel.id : '');
-      const temFormasEstruturadas = parsed.some((c) => Array.isArray(c.formasCompostas) && c.formasCompostas.length > 0);
-      setModoFormaPagamento(parsed.length > 1 || parsed[0].tipo !== 'personalizado' || temFormasEstruturadas ? 'propostas' : 'livre');
+      setModoFormaPagamento('propostas');
     } else {
       const trio = gerarTrioPropostasSugeridas(o.total || 0);
       setCondicoesNegociacao(trio);
@@ -2050,68 +1905,82 @@ const PatientOrcamentos = ({ patient }: Props) => {
     } catch (_) { }
   }, [orcamentos]);
 
+  // Auto-sincroniza propostas iniciais zeradas quando o usuário adiciona procedimentos no novo orçamento
+  useEffect(() => {
+    if (!open || ocultarValorTotal) return;
+    const totalCent = reaisParaCentavos(total);
+    if (totalCent <= 0) return;
+    setPropostasV3((prev) => {
+      if (prev.length === 0) {
+        const p = aplicarModeloRapido('pix_a_vista', totalCent);
+        p.titulo = 'Opção 1: PIX à vista';
+        p.padrao = true;
+        setPropostaPadraoIdV3(p.id);
+        return [p];
+      }
+      const todasZeradas = prev.every((p) => p.valorFinalCentavos === 0);
+      if (todasZeradas) {
+        return prev.map((p) => {
+          const modelo = p.modeloRapidoOrigem || 'pix_a_vista';
+          const atualizada = aplicarModeloRapido(modelo, totalCent);
+          return {
+            ...atualizada,
+            id: p.id,
+            titulo: p.titulo,
+            padrao: p.padrao,
+            recomendada: p.recomendada,
+          };
+        });
+      }
+      return prev;
+    });
+  }, [total, open, ocultarValorTotal]);
+
   const handleSave = async () => {
-    if (itens.length === 0) {
-      toast.error('Adicione pelo menos um procedimento');
+    // 1. Validação rigorosa dos procedimentos (linhas vazias, quantidades e valores inválidos)
+    const valItens = validarItensOrcamento(itens);
+    if (!valItens.valido) {
+      toast.error('Revise os procedimentos antes de salvar', {
+        description: valItens.erros[0],
+      });
       return;
     }
 
-    // Saneamento preventivo para garantir que propostas nunca sejam salvas com R$ 0,00 quando total > 0
-    const condicoesSaneadas = (condicoesNegociacao || []).map((c) => {
-      let vTotal = typeof c.valorTotal === 'number' && c.valorTotal > 0 ? c.valorTotal : total;
-      let dValor = c.descontoValor;
-      let vParcela = c.valorParcela;
-      let vEntrada = c.valorEntrada;
-      let vSaldoParc = c.saldoValorParcela;
+    const totalCentavos = reaisParaCentavos(total);
 
-      if (c.tipo === 'a_vista') {
-        const perc = typeof c.descontoPercentual === 'number' ? c.descontoPercentual : 0;
-        if (perc > 0 && (!dValor || dValor === 0 || vTotal === total)) {
-          dValor = Number(((total * perc) / 100).toFixed(2));
-          vTotal = Math.max(0, Number((total - dValor).toFixed(2)));
+    // 2. Validação rigorosa das propostas comerciais (bloqueia divergências financeiras)
+    let propostasFinais = propostasV3.map((p) => recalcularPropostaComercial(p));
+    if (propostasFinais.length === 0 && !ocultarValorTotal) {
+      const padrao = aplicarModeloRapido('pix_a_vista', totalCentavos);
+      padrao.titulo = 'Opção 1: PIX à vista';
+      padrao.padrao = true;
+      propostasFinais = [padrao];
+    }
+
+    if (!ocultarValorTotal) {
+      for (const prop of propostasFinais) {
+        const valProp = validarPropostaComercial(prop);
+        if (!valProp.valido) {
+          toast.error(`Proposta "${prop.titulo}" possui divergência financeira`, {
+            description: valProp.erros[0],
+          });
+          return;
         }
-      } else if (c.tipo === 'cartao') {
-        const p = Math.max(1, c.parcelas || 1);
-        if (!vParcela || vParcela === 0) {
-          vParcela = Number((total / p).toFixed(2));
-        }
-        vTotal = total;
-      } else if (c.tipo === 'entrada_saldo') {
-        if (!vEntrada || vEntrada === 0) {
-          vEntrada = Number((total * 0.5).toFixed(2));
-        }
-        const saldoRestante = Math.max(0, Number((total - vEntrada).toFixed(2)));
-        const parcSaldo = Math.max(1, c.saldoParcelas || 1);
-        if (!vSaldoParc || vSaldoParc === 0) {
-          vSaldoParc = Number((saldoRestante / parcSaldo).toFixed(2));
-        }
-        vTotal = total;
       }
+    }
 
-      const descSaneada = calcularDescricaoCondicao({
-        ...c,
-        valorTotal: vTotal,
-        descontoValor: dValor,
-        valorParcela: vParcela,
-        valorEntrada: vEntrada,
-        saldoValorParcela: vSaldoParc,
-      }, total);
-
-      return {
-        ...c,
-        valorTotal: vTotal,
-        descontoValor: dValor,
-        valorParcela: vParcela,
-        valorEntrada: vEntrada,
-        saldoValorParcela: vSaldoParc,
-        descricao: descSaneada,
-      };
-    });
+    const negV3: NegociacaoCanonicaV3 = {
+      schemaVersion: 3,
+      modoProcedimentos: ocultarValorTotal ? 'alternativas' : 'cumulativo',
+      valorProcedimentosCentavos: totalCentavos,
+      propostaPadraoId: propostaPadraoIdV3 || propostasFinais[0]?.id || null,
+      propostaAprovadaId: propostaAprovadaIdV3 || null,
+      propostas: propostasFinais,
+      historicoPropostas: historicoPropostasV3,
+    };
 
     const formasParaSalvar =
-      modoFormaPagamento === 'propostas' && condicoesSaneadas.length > 0
-        ? serializarCondicoesPagamento(condicoesSaneadas, condicaoAtivaId)
-        : formasPagamento;
+      propostasFinais.length > 0 ? serializarNegociacaoV3(negV3) : formasPagamento;
 
     await saveOrcamento({
       id: editingId || undefined,
@@ -3937,1764 +3806,123 @@ const PatientOrcamentos = ({ patient }: Props) => {
               )}
             </div>
 
-            <div className="space-y-3">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b pb-2">
+            {/* ÁREA 2: PROPOSTAS COMERCIAIS E COMPOSIÇÃO UNIVERSAL DE PAGAMENTO */}
+            <div className="rounded-xl border border-border bg-muted/15 p-3.5 sm:p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-2">
                 <div>
                   <Label className="text-sm font-bold flex items-center gap-1.5 text-foreground">
                     <Wallet className="h-4 w-4 text-primary" />
-                    Condições de Pagamento & Negociação
+                    2. Propostas Comerciais e Composição de Pagamento
                   </Label>
                   <p className="text-[11px] text-muted-foreground">
-                    Apresente múltiplas opções (ex: À vista com desconto, Entrada + Saldo, ou Parcelado no Cartão).
+                    Combine quantos meios de pagamento precisar (PIX, Cartão até 24x, Boleto, Dinheiro, Parceria ou Capim).
                   </p>
-                </div>
-
-                <div className="flex items-center gap-1.5 self-start sm:self-auto">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={modoFormaPagamento === 'propostas' ? 'default' : 'outline'}
-                    className={`h-7 text-xs font-semibold ${modoFormaPagamento === 'propostas'
-                      ? 'bg-primary text-primary-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground'
-                      }`}
-                    onClick={() => {
-                      setModoFormaPagamento('propostas');
-                      if (condicoesNegociacao.length === 0) {
-                        const trio = gerarTrioPropostasSugeridas(total);
-                        setCondicoesNegociacao(trio);
-                        setCondicaoAtivaId('');
-                      }
-                    }}
-                  >
-                    <Layers className="h-3.5 w-3.5 mr-1" />
-                    Múltiplas Opções ({condicoesNegociacao.length})
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={modoFormaPagamento === 'livre' ? 'default' : 'outline'}
-                    className={`h-7 text-xs font-semibold ${modoFormaPagamento === 'livre'
-                      ? 'bg-primary text-primary-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground'
-                      }`}
-                    onClick={() => setModoFormaPagamento('livre')}
-                  >
-                    Texto Livre / Clássico
-                  </Button>
                 </div>
               </div>
 
-              {modoFormaPagamento === 'propostas' ? (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <span className="text-xs text-muted-foreground">
-                      Defina as propostas comerciais para o paciente escolher na consulta:
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={handleGerarTrioSugeridoOrcamento}
-                        className="h-7 text-xs gap-1 border-primary/40 text-primary hover:bg-primary/10 font-semibold"
-                        title="Gera 3 opções: À Vista com 10% OFF, Entrada Facilitada + 5x, e 10x sem juros"
-                      >
-                        <Sparkles className="h-3 w-3" />
-                        Sugerir 3 Opções Rápidas
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        onClick={handleAbrirNovaCondicaoOrcamento}
-                        className="h-7 text-xs gap-1 font-bold"
-                      >
-                        <Plus className="h-3 w-3" />
-                        Nova Condição
-                      </Button>
-                    </div>
-                  </div>
-
-                  {condicoesNegociacao.length === 0 ? (
-                    <div className="p-6 text-center rounded-xl border border-dashed border-border bg-muted/20 space-y-2">
-                      <p className="text-xs text-muted-foreground">
-                        Nenhuma proposta cadastrada ainda para este orçamento.
-                      </p>
-                      <Button
-                        type="button"
-                        size="sm"
-                        onClick={handleGerarTrioSugeridoOrcamento}
-                        className="text-xs gap-1"
-                      >
-                        <Sparkles className="h-3.5 w-3.5" />
-                        Gerar 3 Opções Sugeridas Automaticamente
-                      </Button>
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                      {condicoesNegociacao.map((c, idx) => {
-                        const isAtiva = c.id === condicaoAtivaId;
-                        return (
-                          <div
-                            key={c.id || idx}
-                            className={`p-3 rounded-xl border text-xs flex flex-col justify-between gap-2 transition-all ${isAtiva
-                              ? 'border-emerald-500/80 bg-emerald-500/10 shadow-xs ring-1 ring-emerald-500/30'
-                              : 'border-border/80 bg-background/80 hover:border-primary/40'
-                              }`}
-                          >
-                            <div className="space-y-1.5">
-                              <div className="flex items-center justify-between gap-1">
-                                <div className="flex items-center gap-1.5 flex-wrap">
-                                  <span
-                                    className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${isAtiva ? 'bg-emerald-600 text-white' : 'bg-muted text-muted-foreground'
-                                      }`}
-                                  >
-                                    Opção {idx + 1}
-                                  </span>
-                                  {c.destaque && (
-                                    <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30">
-                                      ★ Recomendada
-                                    </span>
-                                  )}
-                                  {isAtiva && (
-                                    <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/20 text-emerald-600 dark:text-emerald-400">
-                                      ✓ Padrão
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="flex items-center gap-1">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleAbrirEditarCondicaoOrcamento(c)}
-                                    className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted"
-                                    title="Editar esta condição"
-                                  >
-                                    <Pencil className="h-3.5 w-3.5" />
-                                  </button>
-                                  {condicoesNegociacao.length > 1 && (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleRemoverCondicaoOrcamento(c.id)}
-                                      className="p-1 rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10"
-                                      title="Remover esta condição"
-                                    >
-                                      <Trash2 className="h-3.5 w-3.5" />
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
-
-                              <h5 className="font-bold text-foreground text-xs leading-snug">
-                                {c.titulo}
-                              </h5>
-
-                              {/* Destaque Visual e Nítido do Valor Total da Forma */}
-                              {(() => {
-                                const vTotalCond = typeof c.valorTotal === 'number' && c.valorTotal > 0 ? c.valorTotal : total;
-                                const diferenca = total - vTotalCond;
-                                const temDesconto = diferenca > 0.01;
-                                const percDesc = temDesconto ? Math.round((diferenca / total) * 100) : 0;
-                                const ent = c.valorEntrada || 0;
-                                const saldo = Math.max(0, vTotalCond - ent);
-
-                                return (
-                                  <div className="p-2.5 rounded-xl bg-card/90 border border-border/80 space-y-1.5 shadow-xs">
-                                    <div className="flex items-center justify-between gap-1 flex-wrap">
-                                      <span className="text-[10px] uppercase font-bold tracking-wider text-muted-foreground flex items-center gap-1">
-                                        <DollarSign className="w-3.5 h-3.5 text-emerald-500" />
-                                        Valor Total da Forma:
-                                      </span>
-                                      {temDesconto && (
-                                        <span className="text-[10px] font-extrabold text-emerald-600 dark:text-emerald-400 bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 rounded">
-                                          {percDesc}% OFF
-                                        </span>
-                                      )}
-                                    </div>
-
-                                    <div className="flex items-baseline justify-between gap-2">
-                                      <span className="text-base sm:text-lg font-black text-emerald-600 dark:text-emerald-400 tracking-tight">
-                                        {formatMoney(vTotalCond)}
-                                      </span>
-                                      {temDesconto && (
-                                        <span className="text-xs text-muted-foreground line-through font-medium">
-                                          {formatMoney(total)}
-                                        </span>
-                                      )}
-                                    </div>
-
-                                    {/* Resumo visual da forma de pagamento */}
-                                    <div className="text-[11px] font-semibold text-foreground/90 pt-1 border-t border-border/40">
-                                      {c.tipo === 'cartao' && (
-                                        <span>
-                                          💳 {c.parcelas || 1}x de {formatMoney(vTotalCond / (c.parcelas || 1))} sem juros
-                                        </span>
-                                      )}
-                                      {c.tipo === 'entrada_saldo' && (
-                                        <span>
-                                          ⚡ Entrada: {formatMoney(ent)} + Saldo: {formatMoney(saldo)}
-                                          {c.saldoTipoPrazo === 'parcelas' && c.saldoParcelas && c.saldoParcelas > 1
-                                            ? ` (${c.saldoParcelas}x de ${formatMoney(saldo / c.saldoParcelas)})`
-                                            : c.saldoTipoPrazo === 'dias' || (!c.saldoTipoPrazo && c.saldoPrazoDias)
-                                              ? ` (em ${c.saldoPrazoDias || 30} dias)`
-                                              : ''}
-                                        </span>
-                                      )}
-                                      {c.tipo === 'pix_parcelado' && (
-                                        <span>
-                                          💠 {c.parcelas || 3}x de {formatMoney(saldo / (c.parcelas || 3))} no PIX
-                                        </span>
-                                      )}
-                                      {c.tipo === 'a_vista' && (
-                                        <span className="text-emerald-600 dark:text-emerald-400">
-                                          {temDesconto ? `✓ Economia de ${formatMoney(diferenca)} à vista` : '✓ Pagamento integral à vista'}
-                                        </span>
-                                      )}
-                                      {c.tipo === 'boleto' && (
-                                        <span>
-                                          📄 {c.parcelas || 1}x de {formatMoney(vTotalCond / (c.parcelas || 1))} no boleto
-                                        </span>
-                                      )}
-                                      {c.tipo === 'personalizado' && (
-                                        <span>
-                                          🤝 Condição combinada personalizada
-                                        </span>
-                                      )}
-                                    </div>
-                                  </div>
-                                );
-                              })()}
-
-                              <p className="text-[11px] text-muted-foreground line-clamp-3 leading-relaxed">
-                                {c.descricao}
-                              </p>
-
-                              {/* Visão Interna Confidencial do Líquido do Cartão para a Clínica */}
-                              <BadgeLiquidoInternoCartao condicao={c} totalBase={total} />
-                            </div>
-
-                            <div className="pt-2 border-t border-border/50 flex items-center justify-between">
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant={isAtiva ? 'default' : 'outline'}
-                                className={`h-6 text-[11px] w-full ${isAtiva
-                                  ? 'bg-emerald-600 text-white font-semibold'
-                                  : 'border-border text-muted-foreground hover:text-foreground'
-                                  }`}
-                                onClick={() => setCondicaoAtivaId(isAtiva ? '' : c.id)}
-                              >
-                                {isAtiva ? '✓ Opção Padrão / Escolhida' : 'Definir como Padrão'}
-                              </Button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  <div className="p-2.5 rounded-lg bg-muted/40 border border-border/60 text-[11px] text-muted-foreground flex items-center gap-2">
-                    <Sparkles className="h-4 w-4 text-primary shrink-0" />
-                    <span>
-                      Todas essas opções aparecerão na tela interativa de <strong>Apresentar Orçamento</strong>, no PDF gerado e na mensagem do WhatsApp.
-                    </span>
-                  </div>
+              {ocultarValorTotal ? (
+                <div className="p-3 rounded-lg bg-primary/5 border border-primary/20 text-xs text-muted-foreground">
+                  Modo de <strong>opções alternativas de tratamento</strong> ativo: os procedimentos acima não são somados cumulativamente. As condições comerciais finais podem ser ajustadas após o paciente escolher a opção de tratamento desejada.
                 </div>
               ) : (
-                <>
-                  <div className="flex items-center justify-between">
-                    <Label className="text-xs text-muted-foreground">Assistentes rápidos:</Label>
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant={entradaAssistenteAtivo ? 'default' : 'outline'}
-                        className={`h-7 text-xs gap-1.5 ${entradaAssistenteAtivo
-                          ? 'bg-purple-600 text-white font-semibold shadow-xs'
-                          : 'border-purple-500/40 text-purple-600 dark:text-purple-400'
-                          }`}
-                        onClick={handleToggleEntradaAssistente}
-                      >
-                        <Wallet className="h-3.5 w-3.5" />
-                        Entrada + Saldo
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant={cartaoAssistenteAtivo ? 'default' : 'outline'}
-                        className={`h-7 text-xs gap-1.5 ${cartaoAssistenteAtivo
-                          ? 'bg-blue-600 text-white font-semibold shadow-xs'
-                          : 'border-blue-500/40 text-blue-600 dark:text-blue-400'
-                          }`}
-                        onClick={() => {
-                          const novo = !cartaoAssistenteAtivo;
-                          setCartaoAssistenteAtivo(novo);
-                          if (novo) {
-                            setPixParceladoAtivo(false);
-                            setMultiplasFormasAtivo(false);
-                            setEntradaAssistenteAtivo(false);
-                          }
-                        }}
-                      >
-                        <CreditCard className="h-3.5 w-3.5" />
-                        Máquina de Cartão
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant={multiplasFormasAtivo ? 'default' : 'outline'}
-                        className={`h-7 text-xs gap-1.5 ${multiplasFormasAtivo
-                          ? 'bg-emerald-600 text-white font-semibold shadow-xs'
-                          : 'border-emerald-500/40 text-emerald-600 dark:text-emerald-400'
-                          }`}
-                        onClick={handleToggleMultiplasFormas}
-                      >
-                        <Layers className="h-3.5 w-3.5" />
-                        Múltiplas Formas
-                      </Button>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap gap-1.5">
-                    {['À vista (PIX)', 'Entrada + Saldo', 'PIX Parcelado', 'Dinheiro', 'Cartão de crédito', 'Cartão de débito', '2x sem juros', '3x sem juros', '6x', '12x', 'Boleto'].map((f) => {
-                      const isPixParcelado = f === 'PIX Parcelado';
-                      const isEntradaSaldo = f === 'Entrada + Saldo';
-                      const isActive = (isPixParcelado && pixParceladoAtivo) || (isEntradaSaldo && entradaAssistenteAtivo);
-                      return (
-                        <Button
-                          key={f}
-                          type="button"
-                          size="sm"
-                          variant={isActive ? 'default' : 'outline'}
-                          className={`h-7 text-xs ${isActive ? 'bg-primary text-primary-foreground font-semibold shadow-xs' : ''}`}
-                          onClick={() => {
-                            if (isEntradaSaldo) {
-                              handleToggleEntradaAssistente();
-                            } else if (isPixParcelado) {
-                              handleTogglePixParcelado();
-                            } else if (f === 'Cartão de crédito') {
-                              setCartaoTipo('credito');
-                              setCartaoAssistenteAtivo(true);
-                              setPixParceladoAtivo(false);
-                              setMultiplasFormasAtivo(false);
-                              setEntradaAssistenteAtivo(false);
-                            } else if (f === 'Cartão de débito') {
-                              setCartaoTipo('debito');
-                              setCartaoParcelas(1);
-                              setCartaoAssistenteAtivo(true);
-                              setPixParceladoAtivo(false);
-                              setMultiplasFormasAtivo(false);
-                              setEntradaAssistenteAtivo(false);
-                            } else {
-                              setFormasPagamento((prev) => (prev ? (prev.includes(f) ? prev : `${prev}, ${f}`) : f));
-                            }
-                          }}
-                        >
-                          {f}
-                        </Button>
-                      );
-                    })}
-                  </div>
-
-                  {/* Assistente de Entrada + Saldo */}
-                  {entradaAssistenteAtivo && (
-                    <div className="rounded-lg border border-purple-500/40 bg-purple-950/20 p-3.5 space-y-3.5 animate-in fade-in duration-200">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-1.5 text-xs font-semibold text-purple-400">
-                          <Wallet className="h-4 w-4" />
-                          Definir Entrada e Pagamento do Saldo
-                        </div>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          className="h-6 px-1.5 text-xs text-muted-foreground hover:text-foreground"
-                          onClick={() => setEntradaAssistenteAtivo(false)}
-                        >
-                          <X className="h-3.5 w-3.5 mr-1" /> Fechar
-                        </Button>
-                      </div>
-
-                      {/* Passo 1: Configurar a Entrada */}
-                      <div className="space-y-2.5 p-3 rounded-lg bg-background/90 border border-purple-500/30">
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
-                          <Label className="text-xs font-bold text-foreground flex items-center gap-1.5">
-                            <span className="px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-400 font-bold text-[10px]">
-                              1º Passo
-                            </span>
-                            Valor e Condições da Entrada
-                          </Label>
-                          <div className="flex items-center gap-1">
-                            <span className="text-[10px] text-muted-foreground mr-1">Atalhos:</span>
-                            {[
-                              { label: '10%', val: Math.round(total * 0.1) },
-                              { label: '20%', val: Math.round(total * 0.2) },
-                              { label: '30%', val: Math.round(total * 0.3) },
-                              { label: '50%', val: Math.round(total * 0.5) },
-                            ].map((perc) => (
-                              <Button
-                                key={perc.label}
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                className="h-5 px-1.5 text-[10px] border-purple-500/40 hover:bg-purple-500/10 font-medium"
-                                onClick={() => setValorEntrada(perc.val)}
-                              >
-                                {perc.label}
-                              </Button>
-                            ))}
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
-                          <div className="space-y-1">
-                            <Label className="text-[11px] text-muted-foreground">Valor Entrada (R$)</Label>
-                            <Input
-                              type="number"
-                              min={0}
-                              max={total}
-                              step="0.01"
-                              placeholder="0,00"
-                              value={valorEntrada || ''}
-                              onChange={(e) => setValorEntrada(Math.min(total, Math.max(0, Number(e.target.value) || 0)))}
-                              className="h-8 text-xs font-bold text-foreground"
-                            />
-                          </div>
-
-                          <div className="space-y-1">
-                            <Label className="text-[11px] text-muted-foreground">Método da Entrada</Label>
-                            <Select
-                              value={metodoEntrada}
-                              onValueChange={(v: any) => setMetodoEntrada(v)}
-                            >
-                              <SelectTrigger className="h-8 text-xs font-medium">
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="pix">PIX</SelectItem>
-                                <SelectItem value="dinheiro">Dinheiro</SelectItem>
-                                <SelectItem value="cartao_debito">Cartão de Débito</SelectItem>
-                                <SelectItem value="cartao_credito">Cartão de Crédito</SelectItem>
-                                <SelectItem value="transferencia">Transferência Bancária</SelectItem>
-                              </SelectContent>
-                            </Select>
-                          </div>
-
-                          <div className="space-y-1">
-                            <Label className="text-[11px] text-muted-foreground flex items-center gap-1">
-                              <CalendarDays className="h-3 w-3 text-purple-400" /> Data Entrada
-                            </Label>
-                            <Input
-                              type="date"
-                              value={dataEntrada}
-                              onChange={(e) => setDataEntrada(e.target.value)}
-                              className="h-8 text-xs font-semibold bg-background"
-                            />
-                          </div>
-
-                          <div className="space-y-1">
-                            <Label className="text-[11px] text-muted-foreground">Situação</Label>
-                            <Select
-                              value={situacaoEntrada}
-                              onValueChange={(v: any) => setSituacaoEntrada(v)}
-                            >
-                              <SelectTrigger className="h-8 text-xs font-semibold">
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="Quitada">
-                                  <span className="text-emerald-500 font-medium">● Quitada (Já paga)</span>
-                                </SelectItem>
-                                <SelectItem value="A vencer">
-                                  <span className="text-amber-500 font-medium">● A vencer (A pagar)</span>
-                                </SelectItem>
-                              </SelectContent>
-                            </Select>
-                          </div>
-                        </div>
-
-                        {/* Resumo Visual em Cards: Total, Entrada, Saldo */}
-                        {(() => {
-                          const saldo = Math.max(0, total - valorEntrada);
-                          return (
-                            <div className="grid grid-cols-3 gap-2 pt-1 text-xs">
-                              <div className="p-2 rounded bg-muted/40 border border-border/50">
-                                <span className="text-[10px] text-muted-foreground block">Total Orçamento:</span>
-                                <span className="font-semibold text-foreground text-xs">{formatMoney(total)}</span>
-                              </div>
-                              <div className="p-2 rounded bg-purple-500/10 border border-purple-500/30">
-                                <span className="text-[10px] text-purple-400 block font-medium">(-) Entrada Definida:</span>
-                                <span className="font-bold text-purple-400 text-xs">{formatMoney(valorEntrada)}</span>
-                              </div>
-                              <div className={`p-2 rounded ${saldo > 0 ? 'bg-amber-500/10 border border-amber-500/30' : 'bg-emerald-500/10 border border-emerald-500/30'}`}>
-                                <span className={`text-[10px] block font-medium ${saldo > 0 ? 'text-amber-400' : 'text-emerald-400'}`}>
-                                  (=) Saldo Restante:
-                                </span>
-                                <span className={`font-bold text-xs ${saldo > 0 ? 'text-amber-400' : 'text-emerald-400'}`}>
-                                  {formatMoney(saldo)}
-                                </span>
-                              </div>
-                            </div>
-                          );
-                        })()}
-
-                        {/* Opção Rápida: Salvar Apenas Entrada */}
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1.5 border-t border-border/50">
-                          <span className="text-[11px] text-muted-foreground flex items-center gap-1">
-                            <Sparkles className="h-3 w-3 text-purple-400 shrink-0" />
-                            Quer registrar só a entrada agora e combinar o restante depois?
-                          </span>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            onClick={() => aplicarEntradaApenas()}
-                            disabled={valorEntrada <= 0}
-                            className="h-7 text-xs border-purple-500/50 text-purple-400 hover:bg-purple-950/40 shrink-0 font-semibold"
-                          >
-                            <Check className="h-3 w-3 mr-1" /> Registrar apenas a Entrada (Saldo a combinar)
-                          </Button>
-                        </div>
-                      </div>
-
-                      {/* Passo 2: Preencher Opções de Pagamento do Saldo */}
-                      {total - valorEntrada > 0 && (
-                        <div className="space-y-3 p-3 rounded-lg bg-background/90 border border-border">
-                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-                            <Label className="text-xs font-bold text-foreground flex items-center gap-1.5">
-                              <span className="px-1.5 py-0.5 rounded bg-blue-600/20 text-blue-400 font-bold text-[10px]">
-                                2º Passo
-                              </span>
-                              Preencher Forma de Pagamento do Saldo ({formatMoney(total - valorEntrada)})
-                            </Label>
-                            <span className="text-[10px] text-muted-foreground">
-                              Selecione como o saldo restante será pago
-                            </span>
-                          </div>
-
-                          <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
-                            {[
-                              { id: 'combinar', label: 'A combinar' },
-                              { id: 'cartao', label: 'Cartão de Crédito' },
-                              { id: 'pix_parcelado', label: 'PIX Parcelado' },
-                              { id: 'boleto', label: 'Boleto' },
-                              { id: 'conclusao', label: 'Na Conclusão' },
-                            ].map((opc) => (
-                              <Button
-                                key={opc.id}
-                                type="button"
-                                variant={modalidadeSaldo === opc.id ? 'default' : 'outline'}
-                                size="sm"
-                                className={`h-7 text-xs font-medium ${modalidadeSaldo === opc.id
-                                  ? 'bg-blue-600 hover:bg-blue-700 text-white font-semibold shadow-xs'
-                                  : 'border-border text-muted-foreground hover:text-foreground'
-                                  }`}
-                                onClick={() => setModalidadeSaldo(opc.id as any)}
-                              >
-                                {opc.label}
-                              </Button>
-                            ))}
-                          </div>
-
-                          {/* Conteúdo de acordo com modalidade do saldo */}
-                          {modalidadeSaldo === 'combinar' && (
-                            <div className="p-2.5 rounded bg-muted/30 border border-border/50 text-xs text-muted-foreground space-y-1">
-                              <p className="font-semibold text-foreground">
-                                Saldo Restante de {formatMoney(total - valorEntrada)} a combinar
-                              </p>
-                              <p className="text-[11px]">
-                                O saldo restante ficará em aberto como conta a receber pendente, podendo ser quitado ou parcelado posteriormente de acordo com as consultas do paciente.
-                              </p>
-                            </div>
-                          )}
-
-                          {modalidadeSaldo === 'cartao' && (() => {
-                            const saldo = Math.max(0, total - valorEntrada);
-                            const op = operadoras.find((o) => o.id === saldoCartaoOperadoraId) || operadoraPadrao;
-                            const calc = calcularTaxaCartao(op, saldoCartaoParcelas, saldo, false);
-                            const taxaPercFinal =
-                              saldoCartaoTaxaPercentualManual !== '' && !isNaN(parseFloat(saldoCartaoTaxaPercentualManual))
-                                ? parseFloat(saldoCartaoTaxaPercentualManual)
-                                : calc.taxaPercentual;
-                            const taxaValorFinal =
-                              saldoCartaoTaxaValorManual !== '' && !isNaN(parseFloat(saldoCartaoTaxaValorManual))
-                                ? parseFloat(saldoCartaoTaxaValorManual)
-                                : Number(((saldo * taxaPercFinal) / 100).toFixed(2));
-                            const valorLiquidoFinal = Math.max(0, Number((saldo - taxaValorFinal).toFixed(2)));
-
-                            return (
-                              <div className="space-y-2.5 p-2.5 rounded bg-blue-950/20 border border-blue-500/30">
-                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                                  <div className="space-y-1">
-                                    <Label className="text-[11px] text-muted-foreground">Operadora</Label>
-                                    <Select
-                                      value={saldoCartaoOperadoraId}
-                                      onValueChange={setSaldoCartaoOperadoraId}
-                                    >
-                                      <SelectTrigger className="h-8 text-xs font-bold bg-background">
-                                        <SelectValue />
-                                      </SelectTrigger>
-                                      <SelectContent>
-                                        {operadoras.filter((o) => o.ativa !== false).map((operadora) => (
-                                          <SelectItem key={operadora.id} value={operadora.id}>
-                                            <div className="flex items-center gap-1.5">
-                                              <span
-                                                className="w-2 h-2 rounded-full"
-                                                style={{ backgroundColor: operadora.cor || '#3b82f6' }}
-                                              />
-                                              <span className="font-semibold">{operadora.nome}</span>
-                                            </div>
-                                          </SelectItem>
-                                        ))}
-                                      </SelectContent>
-                                    </Select>
-                                  </div>
-
-                                  <div className="space-y-1">
-                                    <Label className="text-[11px] text-muted-foreground">Parcelas</Label>
-                                    <Select
-                                      value={String(saldoCartaoParcelas)}
-                                      onValueChange={(v) => setSaldoCartaoParcelas(Number(v) || 1)}
-                                    >
-                                      <SelectTrigger className="h-8 text-xs font-semibold bg-background">
-                                        <SelectValue />
-                                      </SelectTrigger>
-                                      <SelectContent>
-                                        {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 18].map((n) => (
-                                          <SelectItem key={n} value={String(n)}>
-                                            {n === 1 ? '1x à vista' : `${n}x (${formatMoney(saldo / n)})`}
-                                          </SelectItem>
-                                        ))}
-                                      </SelectContent>
-                                    </Select>
-                                  </div>
-
-                                  <div className="space-y-1">
-                                    <Label className="text-[11px] text-muted-foreground">Taxa (R$)</Label>
-                                    <Input
-                                      type="number"
-                                      step="0.01"
-                                      min="0"
-                                      placeholder="0,00"
-                                      value={saldoCartaoTaxaValorManual}
-                                      onChange={(e) => {
-                                        const v = e.target.value;
-                                        setSaldoCartaoTaxaValorManual(v);
-                                        const num = parseFloat(v);
-                                        if (!isNaN(num) && saldo > 0) {
-                                          setSaldoCartaoTaxaPercentualManual(String(Number(((num / saldo) * 100).toFixed(2))));
-                                        }
-                                      }}
-                                      className="h-8 text-xs font-semibold bg-background"
-                                    />
-                                  </div>
-
-                                  <div className="space-y-1">
-                                    <Label className="text-[11px] text-muted-foreground">Taxa (%)</Label>
-                                    <Input
-                                      type="number"
-                                      step="0.01"
-                                      min="0"
-                                      placeholder="0.00"
-                                      value={saldoCartaoTaxaPercentualManual}
-                                      onChange={(e) => {
-                                        const p = e.target.value;
-                                        setSaldoCartaoTaxaPercentualManual(p);
-                                        const numP = parseFloat(p);
-                                        if (!isNaN(numP) && saldo > 0) {
-                                          setSaldoCartaoTaxaValorManual(String(Number(((saldo * numP) / 100).toFixed(2))));
-                                        }
-                                      }}
-                                      className="h-8 text-xs font-semibold bg-background"
-                                    />
-                                  </div>
-                                </div>
-
-                                <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded bg-background/90 border border-blue-500/20 text-xs">
-                                  <span className="text-foreground font-medium">
-                                    Cobrado: <strong>{saldoCartaoParcelas}x de {formatMoney(saldo / saldoCartaoParcelas)}</strong> ({op?.nome || 'Cartão'})
-                                  </span>
-                                  <div className="flex items-center gap-3">
-                                    <span className="text-destructive font-semibold text-[11px]">
-                                      Desconto taxa: -{formatMoney(taxaValorFinal)} ({taxaPercFinal}%)
-                                    </span>
-                                    <span className="text-emerald-500 font-bold text-xs">
-                                      Líquido Saldo: {formatMoney(valorLiquidoFinal)}
-                                    </span>
-                                  </div>
-                                </div>
-                              </div>
-                            );
-                          })()}
-
-                          {modalidadeSaldo === 'pix_parcelado' && (() => {
-                            const saldo = Math.max(0, total - valorEntrada);
-                            return (
-                              <div className="space-y-2 p-2.5 rounded bg-emerald-950/20 border border-emerald-500/30">
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                  <div className="space-y-1">
-                                    <Label className="text-[11px] text-muted-foreground">Parcelas no PIX</Label>
-                                    <Select
-                                      value={String(saldoPixParcelas)}
-                                      onValueChange={(v) => setSaldoPixParcelas(Number(v) || 1)}
-                                    >
-                                      <SelectTrigger className="h-8 text-xs font-semibold bg-background">
-                                        <SelectValue />
-                                      </SelectTrigger>
-                                      <SelectContent>
-                                        {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 18, 24].map((n) => (
-                                          <SelectItem key={n} value={String(n)}>
-                                            {n === 1 ? '1x à vista' : `${n}x mensais de ${formatMoney(saldo / n)}`}
-                                          </SelectItem>
-                                        ))}
-                                      </SelectContent>
-                                    </Select>
-                                  </div>
-
-                                  <div className="space-y-1">
-                                    <Label className="text-[11px] text-muted-foreground">Dia do Vencimento Padrão</Label>
-                                    <Select
-                                      value={String(saldoPixDiaVencimento)}
-                                      onValueChange={(v) => setSaldoPixDiaVencimento(Number(v) || 10)}
-                                    >
-                                      <SelectTrigger className="h-8 text-xs font-semibold bg-background">
-                                        <SelectValue />
-                                      </SelectTrigger>
-                                      <SelectContent>
-                                        {[1, 5, 10, 15, 20, 25, 28, 30].map((d) => (
-                                          <SelectItem key={d} value={String(d)}>
-                                            Todo dia {d}
-                                          </SelectItem>
-                                        ))}
-                                      </SelectContent>
-                                    </Select>
-                                  </div>
-                                </div>
-                                <p className="text-[11px] text-muted-foreground">
-                                  Saldo será dividido em <strong>{saldoPixParcelas}x de {formatMoney(saldo / saldoPixParcelas)}</strong> no PIX com vencimento todo dia {saldoPixDiaVencimento}.
-                                </p>
-                              </div>
-                            );
-                          })()}
-
-                          {modalidadeSaldo === 'boleto' && (() => {
-                            const saldo = Math.max(0, total - valorEntrada);
-                            return (
-                              <div className="space-y-2 p-2.5 rounded bg-amber-950/20 border border-amber-500/30">
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                  <div className="space-y-1">
-                                    <Label className="text-[11px] text-muted-foreground">Parcelas no Boleto</Label>
-                                    <Select
-                                      value={String(saldoBoletoParcelas)}
-                                      onValueChange={(v) => setSaldoBoletoParcelas(Number(v) || 1)}
-                                    >
-                                      <SelectTrigger className="h-8 text-xs font-semibold bg-background">
-                                        <SelectValue />
-                                      </SelectTrigger>
-                                      <SelectContent>
-                                        {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 18, 24].map((n) => (
-                                          <SelectItem key={n} value={String(n)}>
-                                            {n === 1 ? '1x à vista' : `${n}x mensais de ${formatMoney(saldo / n)}`}
-                                          </SelectItem>
-                                        ))}
-                                      </SelectContent>
-                                    </Select>
-                                  </div>
-
-                                  <div className="space-y-1">
-                                    <Label className="text-[11px] text-muted-foreground">Dia do Vencimento Padrão</Label>
-                                    <Select
-                                      value={String(saldoBoletoDiaVencimento)}
-                                      onValueChange={(v) => setSaldoBoletoDiaVencimento(Number(v) || 10)}
-                                    >
-                                      <SelectTrigger className="h-8 text-xs font-semibold bg-background">
-                                        <SelectValue />
-                                      </SelectTrigger>
-                                      <SelectContent>
-                                        {[1, 5, 10, 15, 20, 25, 28, 30].map((d) => (
-                                          <SelectItem key={d} value={String(d)}>
-                                            Todo dia {d}
-                                          </SelectItem>
-                                        ))}
-                                      </SelectContent>
-                                    </Select>
-                                  </div>
-                                </div>
-                                <p className="text-[11px] text-muted-foreground">
-                                  Saldo será emitido em <strong>{saldoBoletoParcelas}x de {formatMoney(saldo / saldoBoletoParcelas)}</strong> no boleto bancário.
-                                </p>
-                              </div>
-                            );
-                          })()}
-
-                          {modalidadeSaldo === 'conclusao' && (
-                            <div className="p-2.5 rounded bg-muted/30 border border-border/50 text-xs text-muted-foreground space-y-1">
-                              <p className="font-semibold text-foreground">
-                                Saldo de {formatMoney(total - valorEntrada)} a ser pago na conclusão do tratamento
-                              </p>
-                              <p className="text-[11px]">
-                                O paciente pagará o restante na última consulta ou entrega final do procedimento.
-                              </p>
-                            </div>
-                          )}
-
-                          <div className="flex justify-end pt-2 border-t border-border/50">
-                            <Button
-                              type="button"
-                              size="sm"
-                              onClick={aplicarEntradaComSaldo}
-                              disabled={valorEntrada <= 0}
-                              className="h-8 text-xs bg-purple-600 hover:bg-purple-700 text-white font-semibold gap-1.5"
-                            >
-                              <Check className="h-3.5 w-3.5" /> Aplicar Entrada + Saldo ao Orçamento
-                            </Button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Assistente de Cartão (PagBank / InfinitePay) */}
-                  {cartaoAssistenteAtivo && (
-                    <div className="rounded-lg border border-blue-500/40 bg-blue-950/20 p-3.5 space-y-3 animate-in fade-in duration-200">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-1.5 text-xs font-semibold text-blue-400">
-                          <CreditCard className="h-4 w-4" />
-                          Configuração da Máquina de Cartão (PagBank / InfinitePay)
-                        </div>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          className="h-6 px-1.5 text-xs text-muted-foreground hover:text-foreground"
-                          onClick={() => setCartaoAssistenteAtivo(false)}
-                        >
-                          <X className="h-3.5 w-3.5 mr-1" /> Fechar
-                        </Button>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                        <div className="space-y-1">
-                          <Label className="text-xs font-medium">Operadora da Máquina</Label>
-                          <Select
-                            value={cartaoOperadoraId}
-                            onValueChange={setCartaoOperadoraId}
-                          >
-                            <SelectTrigger className="h-9 text-xs font-bold bg-background">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {operadoras.filter((o) => o.ativa !== false).map((op) => (
-                                <SelectItem key={op.id} value={op.id}>
-                                  <div className="flex items-center gap-1.5">
-                                    <span
-                                      className="w-2 h-2 rounded-full"
-                                      style={{ backgroundColor: op.cor || '#3b82f6' }}
-                                    />
-                                    <span className="font-semibold">{op.nome}</span>
-                                  </div>
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>
-
-                        <div className="space-y-1">
-                          <Label className="text-xs font-medium">Modalidade</Label>
-                          <Select
-                            value={cartaoTipo}
-                            onValueChange={(v: 'credito' | 'debito') => {
-                              setCartaoTipo(v);
-                              if (v === 'debito') setCartaoParcelas(1);
-                            }}
-                          >
-                            <SelectTrigger className="h-9 text-xs font-medium bg-background">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="credito">Crédito</SelectItem>
-                              <SelectItem value="debito">Débito</SelectItem>
-                            </SelectContent>
-                          </Select>
-                        </div>
-
-                        <div className="space-y-1">
-                          <Label className="text-xs font-medium">Quantidade de Parcelas</Label>
-                          <Select
-                            value={String(cartaoParcelas)}
-                            onValueChange={(v) => setCartaoParcelas(Number(v) || 1)}
-                            disabled={cartaoTipo === 'debito'}
-                          >
-                            <SelectTrigger className="h-9 text-xs font-medium bg-background">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 18].map((n) => (
-                                <SelectItem key={n} value={String(n)}>
-                                  {n === 1 ? '1x (À vista)' : `${n}x ${total > 0 ? `(${formatMoney(total / n)})` : ''}`}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>
-                      </div>
-
-                      {(() => {
-                        const op = operadoras.find((o) => o.id === cartaoOperadoraId) || operadoraPadrao;
-                        const isDeb = cartaoTipo === 'debito';
-                        const calc = calcularTaxaCartao(op, cartaoParcelas, total, isDeb);
-                        const taxaPercFinal =
-                          cartaoTaxaPercentualManual !== '' && !isNaN(parseFloat(cartaoTaxaPercentualManual))
-                            ? parseFloat(cartaoTaxaPercentualManual)
-                            : calc.taxaPercentual;
-                        const taxaValorFinal =
-                          cartaoTaxaValorManual !== '' && !isNaN(parseFloat(cartaoTaxaValorManual))
-                            ? parseFloat(cartaoTaxaValorManual)
-                            : Number(((total * taxaPercFinal) / 100).toFixed(2));
-                        const valorLiquidoFinal = Math.max(0, Number((total - taxaValorFinal).toFixed(2)));
-                        const opNome = op?.nome || 'Cartão';
-
-                        const aplicarAoOrcamento = () => {
-                          let textoFinal = '';
-                          const taxaStr = taxaValorFinal > 0 ? ` [taxa: ${formatMoney(taxaValorFinal)} / ${taxaPercFinal}%]` : '';
-                          if (isDeb) {
-                            textoFinal = `Cartão de Débito (${opNome})${taxaStr}`;
-                          } else if (cartaoParcelas === 1) {
-                            textoFinal = `Cartão de Crédito à vista 1x (${opNome})${taxaStr}`;
-                          } else {
-                            textoFinal = `Cartão de Crédito em ${cartaoParcelas}x de ${formatMoney(calc.valorParcelaBruto)} (${opNome})${taxaStr}`;
-                          }
-                          setFormasPagamento(textoFinal);
-                          toast.success(`Plano de cartão (${opNome}) aplicado ao orçamento!`);
-                        };
-
-                        return (
-                          <div className="rounded-lg bg-background/90 border border-blue-500/30 p-3 space-y-2.5">
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pb-2 border-b border-border/40">
-                              <div>
-                                <Label className="text-[10px] text-muted-foreground">Valor da Taxa (R$)</Label>
-                                <Input
-                                  type="number"
-                                  step="0.01"
-                                  min="0"
-                                  placeholder="0,00"
-                                  value={cartaoTaxaValorManual}
-                                  onChange={(e) => {
-                                    const v = e.target.value;
-                                    setCartaoTaxaValorManual(v);
-                                    const num = parseFloat(v);
-                                    if (!isNaN(num) && total > 0) {
-                                      setCartaoTaxaPercentualManual(String(Number(((num / total) * 100).toFixed(2))));
-                                    }
-                                  }}
-                                  className="h-7 text-xs font-semibold"
-                                />
-                              </div>
-                              <div>
-                                <Label className="text-[10px] text-muted-foreground">Taxa da Máquina (%)</Label>
-                                <Input
-                                  type="number"
-                                  step="0.01"
-                                  min="0"
-                                  placeholder="0.00"
-                                  value={cartaoTaxaPercentualManual}
-                                  onChange={(e) => {
-                                    const p = e.target.value;
-                                    setCartaoTaxaPercentualManual(p);
-                                    const numP = parseFloat(p);
-                                    if (!isNaN(numP) && total > 0) {
-                                      setCartaoTaxaValorManual(String(Number(((total * numP) / 100).toFixed(2))));
-                                    }
-                                  }}
-                                  className="h-7 text-xs font-semibold"
-                                />
-                              </div>
-                            </div>
-
-                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                              <div className="p-2 rounded bg-muted/50 border border-border/50">
-                                <span className="text-[10px] text-muted-foreground block">Valor do Orçamento:</span>
-                                <span className="font-semibold text-foreground text-sm">{formatMoney(total)}</span>
-                              </div>
-                              <div className="p-2 rounded bg-muted/50 border border-border/50">
-                                <span className="text-[10px] text-muted-foreground block">Valor descontado da taxa:</span>
-                                <span className="font-bold text-destructive text-sm">
-                                  -{formatMoney(taxaValorFinal)}
-                                </span>
-                                <span className="text-[9px] text-muted-foreground block">({taxaPercFinal}% - Despesa)</span>
-                              </div>
-                              <div className="p-2 rounded bg-emerald-500/10 border border-emerald-500/30">
-                                <span className="text-[10px] text-emerald-400 block font-medium">Líquido da Clínica:</span>
-                                <span className="font-bold text-emerald-400 text-sm">{formatMoney(valorLiquidoFinal)}</span>
-                              </div>
-                              <div className="p-2 rounded bg-blue-500/10 border border-blue-500/30">
-                                <span className="text-[10px] text-blue-400 block font-medium">Parcelamento:</span>
-                                <span className="font-bold text-blue-400 text-sm">
-                                  {isDeb ? 'À vista (Débito)' : `${cartaoParcelas}x de ${formatMoney(calc.valorParcelaBruto)}`}
-                                </span>
-                              </div>
-                            </div>
-
-                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1 border-t border-border/40">
-                              <p className="text-[11px] text-muted-foreground flex items-center gap-1">
-                                <Sparkles className="h-3 w-3 text-blue-400 shrink-0" />
-                                Taxa de <strong>{taxaPercFinal}%</strong> ({formatMoney(taxaValorFinal)}) na operadora <strong>{opNome}</strong>.
-                              </p>
-                              <Button
-                                type="button"
-                                size="sm"
-                                onClick={aplicarAoOrcamento}
-                                className="h-7 text-xs bg-blue-600 hover:bg-blue-700 text-white font-semibold shrink-0"
-                              >
-                                <Check className="h-3.5 w-3.5 mr-1" /> Aplicar ao Orçamento
-                              </Button>
-                            </div>
-                          </div>
-                        );
-                      })()}
-                    </div>
-                  )}
-
-                  {/* Compositor de Múltiplas Formas de Pagamento (Ex: Entrada PIX + Restante Cartão) */}
-                  {multiplasFormasAtivo && (
-                    <div className="rounded-lg border border-emerald-500/40 bg-emerald-950/20 p-3.5 space-y-3 animate-in fade-in duration-200">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-400">
-                          <Layers className="h-4 w-4" />
-                          Compositor de Pagamento Misto (Entrada + Cartão/Boleto)
-                        </div>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          className="h-6 px-1.5 text-xs text-muted-foreground hover:text-foreground"
-                          onClick={() => setMultiplasFormasAtivo(false)}
-                        >
-                          <X className="h-3.5 w-3.5 mr-1" /> Fechar
-                        </Button>
-                      </div>
-
-                      <div className="space-y-3">
-                        {formasMultiplas.map((item, idx) => (
-                          <div
-                            key={item.id}
-                            className="p-2.5 rounded-lg border border-border/70 bg-background/90 space-y-2"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2">
-                                <span className="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-400 text-[10px] font-bold flex items-center justify-center">
-                                  {idx + 1}
-                                </span>
-                                <Input
-                                  value={item.rotulo}
-                                  onChange={(e) => handleAtualizarFormaMultipla(idx, { rotulo: e.target.value })}
-                                  placeholder="Ex: Entrada, Restante..."
-                                  className="h-7 text-xs w-36 font-semibold"
-                                />
-                              </div>
-
-                              {formasMultiplas.length > 1 && (
-                                <Button
-                                  type="button"
-                                  size="icon"
-                                  variant="ghost"
-                                  className="h-6 w-6 text-muted-foreground hover:text-destructive"
-                                  onClick={() => handleRemoverFormaMultipla(idx)}
-                                  title="Remover forma"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </Button>
-                              )}
-                            </div>
-
-                            {(() => {
-                              const isParcelavel = item.metodo === 'cartao' || item.metodo === 'pix_parcelado' || item.metodo === 'boleto';
-                              const isCartao = item.metodo === 'cartao';
-                              const requerDatasParcelas = (item.metodo === 'pix_parcelado' || item.metodo === 'boleto') && (item.parcelas || 1) > 1;
-                              const isEntrada = item.rotulo.toLowerCase().includes('entrada') || idx === 0;
-
-                              return (
-                                <>
-                                  <div
-                                    className={`grid gap-2.5 ${!isParcelavel
-                                      ? 'grid-cols-1 sm:grid-cols-2 md:grid-cols-4'
-                                      : isCartao
-                                        ? 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6'
-                                        : 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5'
-                                      }`}
-                                  >
-                                    <div className="space-y-1">
-                                      <Label className="text-[11px] text-muted-foreground">Método</Label>
-                                      <Select
-                                        value={item.metodo}
-                                        onValueChange={(v: any) => handleAtualizarFormaMultipla(idx, { metodo: v })}
-                                      >
-                                        <SelectTrigger className="h-8 text-xs font-medium">
-                                          <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                          <SelectItem value="pix">PIX</SelectItem>
-                                          <SelectItem value="cartao">Cartão</SelectItem>
-                                          <SelectItem value="dinheiro">Dinheiro</SelectItem>
-                                          <SelectItem value="boleto">Boleto Bancário</SelectItem>
-                                          <SelectItem value="pix_parcelado">PIX Parcelado</SelectItem>
-                                          <SelectItem value="transferencia">Transferência</SelectItem>
-                                        </SelectContent>
-                                      </Select>
-                                    </div>
-
-                                    {isCartao && (
-                                      <>
-                                        <div className="space-y-1">
-                                          <Label className="text-[11px] text-muted-foreground font-semibold flex items-center gap-1 text-emerald-400">
-                                            <CreditCard className="h-3 w-3" /> Operadora
-                                          </Label>
-                                          <Select
-                                            value={item.operadoraCartaoId || configMaquinas.operadoraPadraoId || 'infinitepay'}
-                                            onValueChange={(v) => handleAtualizarFormaMultipla(idx, { operadoraCartaoId: v })}
-                                          >
-                                            <SelectTrigger className="h-8 text-xs font-bold bg-background">
-                                              <SelectValue />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                              {operadoras.filter((o) => o.ativa !== false).map((op) => (
-                                                <SelectItem key={op.id} value={op.id}>
-                                                  <div className="flex items-center gap-1.5">
-                                                    <span
-                                                      className="w-2 h-2 rounded-full"
-                                                      style={{ backgroundColor: op.cor || '#10b981' }}
-                                                    />
-                                                    <span className="font-semibold">{op.nome}</span>
-                                                  </div>
-                                                </SelectItem>
-                                              ))}
-                                            </SelectContent>
-                                          </Select>
-                                        </div>
-
-                                        <div className="space-y-1">
-                                          <Label className="text-[11px] text-muted-foreground">Tipo</Label>
-                                          <Select
-                                            value={item.tipoCartao || 'credito'}
-                                            onValueChange={(v: 'credito' | 'debito') =>
-                                              handleAtualizarFormaMultipla(idx, {
-                                                tipoCartao: v,
-                                                parcelas: v === 'debito' ? 1 : item.parcelas || 1,
-                                              })
-                                            }
-                                          >
-                                            <SelectTrigger className="h-8 text-xs font-medium">
-                                              <SelectValue />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                              <SelectItem value="credito">Crédito</SelectItem>
-                                              <SelectItem value="debito">Débito</SelectItem>
-                                            </SelectContent>
-                                          </Select>
-                                        </div>
-                                      </>
-                                    )}
-
-                                    <div className="space-y-1">
-                                      <div className="flex justify-between items-center">
-                                        <Label className="text-[11px] text-muted-foreground">Valor (R$)</Label>
-                                        {idx === formasMultiplas.length - 1 && (
-                                          <button
-                                            type="button"
-                                            onClick={() => {
-                                              const somaOutras = formasMultiplas
-                                                .filter((_, i) => i !== idx)
-                                                .reduce((s, f) => s + (f.valor || 0), 0);
-                                              handleAtualizarFormaMultipla(idx, { valor: Math.max(0, total - somaOutras) });
-                                            }}
-                                            className="text-[10px] text-emerald-400 hover:underline font-medium"
-                                          >
-                                            Preencher saldo
-                                          </button>
-                                        )}
-                                      </div>
-                                      <Input
-                                        type="number"
-                                        min={0}
-                                        step="0.01"
-                                        value={item.valor || ''}
-                                        onChange={(e) => handleAtualizarFormaMultipla(idx, { valor: Number(e.target.value) || 0 })}
-                                        placeholder="0,00"
-                                        className="h-8 text-xs font-semibold"
-                                      />
-                                    </div>
-
-                                    {isParcelavel && (!isCartao || item.tipoCartao !== 'debito') && (
-                                      <div className="space-y-1">
-                                        <Label className="text-[11px] text-muted-foreground">Parcelas</Label>
-                                        <Select
-                                          value={String(item.parcelas || 1)}
-                                          onValueChange={(v) => handleAtualizarFormaMultipla(idx, { parcelas: Number(v) || 1 })}
-                                        >
-                                          <SelectTrigger className="h-8 text-xs font-medium">
-                                            <SelectValue />
-                                          </SelectTrigger>
-                                          <SelectContent>
-                                            {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 18, 24].map((n) => (
-                                              <SelectItem key={n} value={String(n)}>
-                                                {n === 1 ? '1x (À vista)' : `${n}x ${item.valor > 0 ? `(${formatMoney(item.valor / n)})` : ''}`}
-                                              </SelectItem>
-                                            ))}
-                                          </SelectContent>
-                                        </Select>
-                                      </div>
-                                    )}
-
-                                    {isCartao ? (
-                                      <div className="space-y-1">
-                                        <div className="flex items-center justify-between">
-                                          <Label className="text-[11px] text-muted-foreground flex items-center gap-1">
-                                            <CalendarDays className="h-3 w-3 text-emerald-400" />
-                                            {isEntrada ? 'Data da Entrada' : 'Data Pagamento'}
-                                          </Label>
-                                          <span className="text-[10px] text-emerald-400 font-medium">Fatura</span>
-                                        </div>
-                                        <Input
-                                          type="date"
-                                          value={item.dataPagamento || formatIsoDate(new Date())}
-                                          onChange={(e) => handleAtualizarFormaMultipla(idx, { dataPagamento: e.target.value })}
-                                          className="h-8 text-xs font-semibold bg-background"
-                                          title="Data da transação (as parcelas são cobradas automaticamente na fatura do cartão)"
-                                        />
-                                      </div>
-                                    ) : requerDatasParcelas ? (
-                                      <div className="space-y-1">
-                                        <div className="flex items-center justify-between">
-                                          <Label className="text-[11px] text-muted-foreground">Dia Base Venc.</Label>
-                                          <span className="text-[10px] text-muted-foreground">1 a 31</span>
-                                        </div>
-                                        <Select
-                                          value={String(item.diaVencimento || 10)}
-                                          onValueChange={(v) => handleAtualizarFormaMultipla(idx, { diaVencimento: Number(v) || 10 })}
-                                        >
-                                          <SelectTrigger className="h-8 text-xs font-semibold">
-                                            <SelectValue placeholder="Selecione o dia" />
-                                          </SelectTrigger>
-                                          <SelectContent className="max-h-56">
-                                            {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
-                                              <SelectItem key={d} value={String(d)}>
-                                                Todo dia {d}
-                                              </SelectItem>
-                                            ))}
-                                          </SelectContent>
-                                        </Select>
-                                      </div>
-                                    ) : (
-                                      <div className="space-y-1">
-                                        <Label className="text-[11px] text-muted-foreground flex items-center gap-1">
-                                          <CalendarDays className="h-3 w-3 text-emerald-400" />
-                                          {isEntrada ? 'Data da Entrada' : item.metodo === 'boleto' ? 'Data de Vencimento' : 'Data do Pagamento'}
-                                        </Label>
-                                        <Input
-                                          type="date"
-                                          value={item.dataPagamento || formatIsoDate(new Date())}
-                                          onChange={(e) => handleAtualizarFormaMultipla(idx, { dataPagamento: e.target.value })}
-                                          className="h-8 text-xs font-semibold bg-background"
-                                          title="Digite dia/mês/ano ou escolha no calendário"
-                                        />
-                                      </div>
-                                    )}
-
-                                    <div className="space-y-1">
-                                      <Label className="text-[11px] text-muted-foreground">Situação</Label>
-                                      <Select
-                                        value={item.situacao || (item.metodo === 'cartao' ? 'Autorizado' : 'A vencer')}
-                                        onValueChange={(v: any) => handleAtualizarFormaMultipla(idx, { situacao: v })}
-                                      >
-                                        <SelectTrigger className="h-8 text-xs font-semibold">
-                                          <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                          <SelectItem value="A vencer">
-                                            <span className="text-amber-500 font-medium">● A vencer</span>
-                                          </SelectItem>
-                                          <SelectItem value="Quitada">
-                                            <span className="text-emerald-500 font-medium">● Quitada</span>
-                                          </SelectItem>
-                                          <SelectItem value="Autorizado">
-                                            <span className="text-blue-500 font-medium">● Autorizado</span>
-                                          </SelectItem>
-                                        </SelectContent>
-                                      </Select>
-                                    </div>
-                                  </div>
-
-                                  {/* Banner e Campos de Ajuste de Taxas da Máquina */}
-                                  {isCartao && item.valor > 0 && (() => {
-                                    const op = operadoras.find((o) => o.id === item.operadoraCartaoId) || operadoraPadrao;
-                                    const isDeb = item.tipoCartao === 'debito';
-                                    const calc = calcularTaxaCartao(op, item.parcelas || 1, item.valor, isDeb);
-                                    const taxaPerc = item.taxaCartaoPercentual ?? calc.taxaPercentual;
-                                    const taxaValor = item.taxaCartaoValor ?? calc.taxaValor;
-                                    const valorLiquido = Math.max(0, Number((item.valor - taxaValor).toFixed(2)));
-
-                                    return (
-                                      <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-2.5 space-y-2">
-                                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 items-end">
-                                          <div>
-                                            <Label className="text-[10px] text-muted-foreground">Cobrado (Bruto)</Label>
-                                            <div className="h-7 px-2 flex items-center rounded border bg-muted/40 font-bold text-xs text-foreground">
-                                              {formatMoney(item.valor)}
-                                            </div>
-                                          </div>
-
-                                          <div>
-                                            <Label className="text-[10px] text-muted-foreground">Valor da Taxa (R$)</Label>
-                                            <Input
-                                              type="number"
-                                              step="0.01"
-                                              min={0}
-                                              placeholder="0,00"
-                                              value={item.taxaCartaoValor !== undefined ? item.taxaCartaoValor : (calc.taxaValor || '')}
-                                              onChange={(e) => {
-                                                const val = parseFloat(e.target.value);
-                                                handleAtualizarFormaMultipla(idx, {
-                                                  taxaCartaoValor: isNaN(val) ? 0 : Math.max(0, val),
-                                                });
-                                              }}
-                                              className="h-7 text-xs font-semibold bg-background"
-                                            />
-                                          </div>
-
-                                          <div>
-                                            <Label className="text-[10px] text-muted-foreground">Taxa da Máquina (%)</Label>
-                                            <Input
-                                              type="number"
-                                              step="0.01"
-                                              min={0}
-                                              placeholder="0.00"
-                                              value={item.taxaCartaoPercentual !== undefined ? item.taxaCartaoPercentual : (calc.taxaPercentual || '')}
-                                              onChange={(e) => {
-                                                const val = parseFloat(e.target.value);
-                                                handleAtualizarFormaMultipla(idx, {
-                                                  taxaCartaoPercentual: isNaN(val) ? 0 : Math.max(0, val),
-                                                });
-                                              }}
-                                              className="h-7 text-xs font-semibold bg-background"
-                                            />
-                                          </div>
-
-                                          <div>
-                                            <Label className="text-[10px] text-muted-foreground">Valor Líquido</Label>
-                                            <div className="h-7 px-2 flex items-center rounded border border-emerald-500/40 bg-emerald-500/20 font-bold text-xs text-emerald-600 dark:text-emerald-400">
-                                              {formatMoney(valorLiquido)}
-                                            </div>
-                                          </div>
-                                        </div>
-
-                                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pt-1.5 border-t border-emerald-500/20">
-                                          <div className="flex items-center gap-1.5 text-emerald-400 font-semibold">
-                                            <CreditCard className="h-3.5 w-3.5" />
-                                            <span>Máquina: <strong>{calc.operadoraNome}</strong> ({isDeb ? 'Débito' : `${item.parcelas || 1}x Crédito`})</span>
-                                          </div>
-                                          <div className="flex items-center gap-3">
-                                            <span className="text-destructive font-semibold">
-                                              Valor descontado da taxa: -{formatMoney(taxaValor)} ({taxaPerc}%)
-                                            </span>
-                                            <span className="text-emerald-500 font-bold">
-                                              Líquido creditado: {formatMoney(valorLiquido)}
-                                            </span>
-                                          </div>
-                                        </div>
-                                      </div>
-                                    );
-                                  })()}
-
-                                  {/* Grade de vencimentos específicos para editar qualquer dia e data livremente - Apenas para Boleto Parcelado e PIX Parcelado */}
-                                  {requerDatasParcelas && (
-                                    <div className="pt-2.5 border-t border-border/60 space-y-2">
-                                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-                                        <span className="text-[11px] font-semibold text-foreground flex items-center gap-1.5">
-                                          <CalendarDays className="h-3.5 w-3.5 text-emerald-400" />
-                                          Vencimentos e Situações das Parcelas ({item.rotulo})
-                                        </span>
-                                        <span className="text-[10px] text-muted-foreground">
-                                          Edite data ou situação individual de cada parcela
-                                        </span>
-                                      </div>
-
-                                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-52 overflow-y-auto overflow-x-hidden pr-1">
-                                        {Array.from({ length: item.parcelas }).map((_, pIdx) => {
-                                          const valParc = item.valor > 0 ? item.valor / item.parcelas : 0;
-                                          const dataAtual = item.datasParcelas?.[pIdx] || '';
-                                          return (
-                                            <div
-                                              key={pIdx}
-                                              className="p-2.5 rounded-lg bg-card/60 border border-border/80 text-xs shadow-xs hover:border-emerald-500/40 transition-colors space-y-1.5"
-                                            >
-                                              <div className="flex items-center justify-between">
-                                                <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-bold text-[10px]">
-                                                  {pIdx + 1}ª Parcela
-                                                </span>
-                                                <span className="font-semibold text-xs text-foreground">
-                                                  {formatMoney(valParc)}
-                                                </span>
-                                              </div>
-                                              <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-border/40">
-                                                <div className="flex items-center gap-1">
-                                                  <span className="text-[10px] text-muted-foreground flex items-center gap-0.5">
-                                                    <CalendarDays className="h-3 w-3 text-emerald-400" />
-                                                    Venc:
-                                                  </span>
-                                                  <Input
-                                                    type="date"
-                                                    value={dataAtual}
-                                                    onChange={(e) => handleAtualizarDataParcelaMultipla(idx, pIdx, e.target.value)}
-                                                    className="h-7 text-xs w-28 font-semibold bg-background border-border/80"
-                                                    title={`Data de vencimento da parcela ${pIdx + 1}`}
-                                                  />
-                                                </div>
-                                                <Select
-                                                  value={item.situacoesParcelas?.[pIdx] || item.situacao || 'A vencer'}
-                                                  onValueChange={(v: any) => handleAtualizarSituacaoParcelaMultipla(idx, pIdx, v)}
-                                                >
-                                                  <SelectTrigger className="h-7 text-[11px] w-28 font-semibold">
-                                                    <SelectValue />
-                                                  </SelectTrigger>
-                                                  <SelectContent>
-                                                    <SelectItem value="A vencer">
-                                                      <span className="text-amber-500 font-medium">● A vencer</span>
-                                                    </SelectItem>
-                                                    <SelectItem value="Quitada">
-                                                      <span className="text-emerald-500 font-medium">● Quitada</span>
-                                                    </SelectItem>
-                                                    <SelectItem value="Autorizado">
-                                                      <span className="text-blue-500 font-medium">● Autorizado</span>
-                                                    </SelectItem>
-                                                  </SelectContent>
-                                                </Select>
-                                              </div>
-                                            </div>
-                                          );
-                                        })}
-                                      </div>
-                                    </div>
-                                  )}
-                                </>
-                              );
-                            })()}
-                          </div>
-                        ))}
-
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={handleAdicionarFormaMultipla}
-                          className="w-full h-8 text-xs gap-1 border-dashed border-emerald-500/40 text-emerald-400 hover:bg-emerald-950/30"
-                        >
-                          <Plus className="h-3.5 w-3.5" /> Adicionar Outra Forma de Pagamento
-                        </Button>
-
-                        {/* Balanceador em tempo real */}
-                        {(() => {
-                          const soma = formasMultiplas.reduce((s, f) => s + (f.valor || 0), 0);
-                          const dif = total - soma;
-                          const bateu = Math.abs(dif) < 0.01;
-                          return (
-                            <div className="rounded-lg bg-background/90 border border-border p-2.5 text-xs space-y-1.5">
-                              <div className="flex justify-between items-center">
-                                <span className="text-muted-foreground">Total do Orçamento:</span>
-                                <span className="font-bold text-foreground">{formatMoney(total)}</span>
-                              </div>
-                              <div className="flex justify-between items-center">
-                                <span className="text-muted-foreground">Soma das Formas:</span>
-                                <span className="font-semibold">{formatMoney(soma)}</span>
-                              </div>
-                              <div className="flex justify-between items-center pt-1 border-t border-border/60">
-                                <span className="font-medium">Status da Composição:</span>
-                                {bateu ? (
-                                  <Badge className="bg-emerald-600/90 text-white text-[10px] gap-1">
-                                    <CheckCircle2 className="h-3 w-3" /> 100% Coberto
-                                  </Badge>
-                                ) : dif > 0 ? (
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <span className="text-amber-500 font-semibold text-[11px]">
-                                      Faltam distribuir {formatMoney(dif)}
-                                    </span>
-                                    <Button
-                                      type="button"
-                                      size="sm"
-                                      variant="outline"
-                                      className="h-5 px-1.5 text-[10px] border-amber-500/40 text-amber-500 hover:bg-amber-500/10"
-                                      onClick={() => {
-                                        const novoItem = {
-                                          id: String(Date.now()),
-                                          rotulo: 'Saldo Restante',
-                                          metodo: 'pix' as const,
-                                          valor: dif,
-                                          parcelas: 1,
-                                          diaVencimento: 10,
-                                          dataPagamento: formatIsoDate(new Date()),
-                                          datasParcelas: [formatIsoDate(new Date())],
-                                          situacao: 'A vencer' as const,
-                                          situacoesParcelas: ['A vencer' as const],
-                                        };
-                                        const novas = [...formasMultiplas, novoItem];
-                                        setFormasMultiplas(novas);
-                                        setFormasPagamento(montarTextoMultiplasFormas(novas));
-                                      }}
-                                    >
-                                      Preencher saldo a combinar
-                                    </Button>
-                                  </div>
-                                ) : (
-                                  <span className="text-red-500 font-semibold text-[11px]">
-                                    Excede em {formatMoney(Math.abs(dif))}
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        })()}
-                      </div>
-                    </div>
-                  )}
-
-                  {pixParceladoAtivo && (
-                    <div className="rounded-lg border border-primary/30 bg-primary/5 p-3.5 space-y-3 animate-in fade-in duration-200">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-1.5 text-xs font-semibold text-primary">
-                          <Sparkles className="h-4 w-4" />
-                          Configuração de PIX Parcelado (Entrada, Parcelas e Vencimento)
-                        </div>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          className="h-6 px-1.5 text-xs text-muted-foreground hover:text-foreground"
-                          onClick={() => setPixParceladoAtivo(false)}
-                        >
-                          <X className="h-3.5 w-3.5 mr-1" /> Fechar
-                        </Button>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                        <div className="space-y-1">
-                          <div className="flex justify-between items-center">
-                            <Label className="text-xs">Valor da Entrada (R$)</Label>
-                            {pixEntrada >= total && total > 0 && (
-                              <span className="text-[10px] text-amber-500 font-medium">Entrada cobre o total</span>
-                            )}
-                          </div>
-                          <Input
-                            type="number"
-                            min={0}
-                            max={total}
-                            step="0.01"
-                            placeholder="0.00 (sem entrada)"
-                            value={pixEntrada || ''}
-                            onChange={(e) => handleChangePixEntrada(Number(e.target.value) || 0)}
-                          />
-                        </div>
-
-                        <div className="space-y-1">
-                          <Label className="text-xs">Qtd. de Parcelas</Label>
-                          <Select
-                            value={String(pixParcelas)}
-                            onValueChange={(v) => handleChangePixParcelas(Number(v) || 1)}
-                          >
-                            <SelectTrigger className="h-9 text-xs">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 18, 24].map((n) => (
-                                <SelectItem key={n} value={String(n)}>
-                                  {n}x {n > 1 ? 'mensais' : '(à vista)'}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>
-
-                        <div className="space-y-1">
-                          <Label className="text-xs">Dia do Vencimento Padrão</Label>
-                          <Select
-                            value={String(pixDiaVencimento)}
-                            onValueChange={(v) => handleChangePixDia(Number(v) || 10)}
-                          >
-                            <SelectTrigger className="h-9 text-xs">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {[1, 5, 10, 15, 20, 25, 28, 30].map((d) => (
-                                <SelectItem key={d} value={String(d)}>
-                                  Todo dia {d}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>
-                      </div>
-
-                      {/* Vencimentos personalizados por pagamento (Entrada e Parcelas) */}
-                      <div className="space-y-2 pt-2 border-t border-primary/20">
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-                          <Label className="text-xs font-semibold flex items-center gap-1.5 text-foreground">
-                            <CalendarDays className="h-3.5 w-3.5 text-primary" />
-                            Datas de Vencimento dos Pagamentos (Personalizadas)
-                          </Label>
-                          <span className="text-[10px] text-muted-foreground">
-                            Selecione no calendário ou digite dia/mês/ano diretamente
-                          </span>
-                        </div>
-
-                        <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-                          {pixEntrada > 0 && (
-                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-lg bg-background/90 border border-emerald-500/30 text-xs shadow-xs">
-                              <div className="flex items-center justify-between sm:justify-start gap-2">
-                                <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-500 font-bold text-[10px]">
-                                  Entrada (PIX)
-                                </span>
-                                <span className="font-semibold text-emerald-600">
-                                  {formatMoney(pixEntrada)}
-                                </span>
-                              </div>
-                              <div className="flex items-center flex-wrap gap-2">
-                                <div className="flex items-center gap-1">
-                                  <span className="text-[11px] text-muted-foreground flex items-center gap-1">
-                                    <CalendarDays className="h-3 w-3 text-emerald-500" /> Data:
-                                  </span>
-                                  <Input
-                                    type="date"
-                                    value={pixDataEntrada}
-                                    onChange={(e) => handleAtualizarDataEntrada(e.target.value)}
-                                    className="h-8 text-xs w-32 font-semibold bg-background"
-                                    title="Data da entrada em PIX"
-                                  />
-                                </div>
-                                <div className="flex items-center gap-1">
-                                  <span className="text-[11px] text-muted-foreground">Situação:</span>
-                                  <Select
-                                    value={pixEntradaSituacao}
-                                    onValueChange={(v: any) => handleAtualizarPixEntradaSituacao(v)}
-                                  >
-                                    <SelectTrigger className="h-8 text-xs w-28 font-semibold">
-                                      <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                      <SelectItem value="A vencer">
-                                        <span className="text-amber-500 font-medium">● A vencer</span>
-                                      </SelectItem>
-                                      <SelectItem value="Quitada">
-                                        <span className="text-emerald-500 font-medium">● Quitada</span>
-                                      </SelectItem>
-                                    </SelectContent>
-                                  </Select>
-                                </div>
-                              </div>
-                            </div>
-                          )}
-
-                          {Array.from({ length: pixParcelas }).map((_, idx) => {
-                            const valorParc = Math.max(0, total - pixEntrada) / Math.max(1, pixParcelas);
-                            return (
-                              <div
-                                key={idx}
-                                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-lg bg-background/90 border border-border text-xs hover:border-primary/40 transition-colors shadow-xs"
-                              >
-                                <div className="flex items-center justify-between sm:justify-start gap-2">
-                                  <span className="px-1.5 py-0.5 rounded bg-primary/10 text-primary font-bold text-[10px]">
-                                    {idx + 1}ª Parcela PIX
-                                  </span>
-                                  <span className="font-semibold text-foreground">
-                                    {formatMoney(valorParc)}
-                                  </span>
-                                </div>
-                                <div className="flex items-center flex-wrap gap-2">
-                                  <div className="flex items-center gap-1">
-                                    <span className="text-[11px] text-muted-foreground flex items-center gap-1">
-                                      <CalendarDays className="h-3 w-3 text-primary" /> Venc.:
-                                    </span>
-                                    <Input
-                                      type="date"
-                                      value={pixDatasParcelas[idx] || ''}
-                                      onChange={(e) => handleAtualizarDataParcela(idx, e.target.value)}
-                                      className="h-8 text-xs w-32 font-semibold bg-background"
-                                      title={`Data de vencimento da parcela ${idx + 1}`}
-                                    />
-                                  </div>
-                                  <div className="flex items-center gap-1">
-                                    <span className="text-[11px] text-muted-foreground">Situação:</span>
-                                    <Select
-                                      value={pixSituacoesParcelas[idx] || 'A vencer'}
-                                      onValueChange={(v: any) => handleAtualizarPixSituacaoParcela(idx, v)}
-                                    >
-                                      <SelectTrigger className="h-8 text-xs w-28 font-semibold">
-                                        <SelectValue />
-                                      </SelectTrigger>
-                                      <SelectContent>
-                                        <SelectItem value="A vencer">
-                                          <span className="text-amber-500 font-medium">● A vencer</span>
-                                        </SelectItem>
-                                        <SelectItem value="Quitada">
-                                          <span className="text-emerald-500 font-medium">● Quitada</span>
-                                        </SelectItem>
-                                      </SelectContent>
-                                    </Select>
-                                  </div>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      {/* Resumo do Cálculo em tempo real */}
-                      <div className="rounded-md bg-background/80 border border-border p-2.5 text-xs space-y-1">
-                        <div className="flex justify-between text-muted-foreground">
-                          <span>Total do Orçamento:</span>
-                          <span className="font-medium text-foreground">{formatMoney(total)}</span>
-                        </div>
-                        {pixEntrada > 0 && (
-                          <div className="flex justify-between text-muted-foreground">
-                            <span>Entrada pactuada (PIX):</span>
-                            <span className="font-semibold text-emerald-600">
-                              +{formatMoney(pixEntrada)} {pixDataEntrada ? `(em ${formatBrDate(pixDataEntrada)})` : ''}
-                            </span>
-                          </div>
-                        )}
-                        <div className="flex justify-between text-muted-foreground">
-                          <span>Saldo a parcelar:</span>
-                          <span>{formatMoney(Math.max(0, total - pixEntrada))}</span>
-                        </div>
-                        <div className="flex justify-between text-foreground font-semibold pt-1 border-t border-border/60">
-                          <span>Plano PIX:</span>
-                          <span className="text-primary font-bold">
-                            {pixParcelas}x de {formatMoney(Math.max(0, total - pixEntrada) / Math.max(1, pixParcelas))}
-                          </span>
-                        </div>
-                        <div className="flex items-start gap-1.5 text-[11px] text-muted-foreground pt-1">
-                          <CalendarDays className="h-3.5 w-3.5 text-primary mt-0.5 shrink-0" />
-                          <div>
-                            <span className="font-medium text-foreground">Vencimentos configurados: </span>
-                            <span>
-                              {pixDatasParcelas.filter(Boolean).map(formatBrDate).join(', ') || `Todo dia ${pixDiaVencimento}`}
-                            </span>
-                            <p className="text-[10px] text-muted-foreground mt-0.5">
-                              Essas datas exatas serão usadas no contrato, no PDF e nas parcelas de Contas a Receber.
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  <Textarea
-                    value={formasPagamento}
-                    onChange={(e) => setFormasPagamento(e.target.value)}
-                    placeholder="Ex.: À vista com 10% de desconto, ou em até 12x no cartão"
-                    maxLength={500}
-                  />
-                </>
+                <EditorPropostasComerciais
+                  valorBaseCentavos={reaisParaCentavos(total)}
+                  propostas={propostasV3}
+                  propostaPadraoId={propostaPadraoIdV3}
+                  propostaAprovadaId={propostaAprovadaIdV3}
+                  onChange={({ propostas, propostaPadraoId }) => {
+                    setPropostasV3(propostas);
+                    setPropostaPadraoIdV3(propostaPadraoId);
+                    setCondicoesNegociacao(
+                      propostas.map((p) => converterPropostaV3ParaCondicaoCompativel(p) as CondicaoPagamento)
+                    );
+                    setCondicaoAtivaId(propostaPadraoId || '');
+                  }}
+                  onGerarTrioSugerido={() => {
+                    const trio = gerarTrioPropostasSugeridas(total);
+                    const v3 = trio.map(
+                      (c) => c.propostaV3 || converterCondicaoLegadaParaPropostaV3(c, reaisParaCentavos(total))
+                    );
+                    setPropostasV3(v3);
+                    setPropostaPadraoIdV3(v3.find((p) => p.padrao)?.id || v3[0]?.id || null);
+                    setCondicoesNegociacao(trio);
+                    toast.success('3 propostas comerciais geradas com valores exatos!');
+                  }}
+                />
               )}
             </div>
 
-
+            {/* ÁREA 3: RESUMO E VALIDAÇÃO FINAL */}
+            {(() => {
+              const valItensResumo = validarItensOrcamento(itens);
+              const propostasInvalidas = ocultarValorTotal
+                ? []
+                : propostasV3.filter((p) => !validarPropostaComercial(p).valido);
+              const propDestaque =
+                propostasV3.find((p) => p.id === (propostaAprovadaIdV3 || propostaPadraoIdV3)) || propostasV3[0];
+              const resumoDestaque = propDestaque ? gerarResumoFinanceiroContratual(propDestaque) : null;
+              const tudoValido = valItensResumo.valido && propostasInvalidas.length === 0;
+              return (
+                <div
+                  className={`rounded-xl border p-3.5 space-y-2.5 ${
+                    tudoValido
+                      ? 'border-emerald-500/35 bg-emerald-500/5'
+                      : 'border-amber-500/45 bg-amber-500/5'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 text-foreground">
+                      {tudoValido ? (
+                        <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                      ) : (
+                        <AlertCircle className="h-4 w-4 text-amber-600" />
+                      )}
+                      3. Resumo e Validação
+                    </span>
+                    <Badge
+                      variant={tudoValido ? 'default' : 'destructive'}
+                      className={tudoValido ? 'bg-emerald-600 text-white text-[10px]' : 'text-[10px]'}
+                    >
+                      {tudoValido ? 'Pronto para salvar' : 'Revise pendências antes de salvar'}
+                    </Badge>
+                  </div>
+                  {!ocultarValorTotal && (
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                      <div className="p-2 rounded-lg bg-background/80 border border-border/70">
+                        <span className="text-[10px] text-muted-foreground block">Procedimentos</span>
+                        <strong className="text-foreground">{itens.length} item(ns)</strong>
+                      </div>
+                      <div className="p-2 rounded-lg bg-background/80 border border-border/70">
+                        <span className="text-[10px] text-muted-foreground block">Valor do tratamento</span>
+                        <strong className="text-primary">{formatMoney(total)}</strong>
+                      </div>
+                      <div className="p-2 rounded-lg bg-background/80 border border-border/70">
+                        <span className="text-[10px] text-muted-foreground block">Propostas comerciais</span>
+                        <strong className="text-foreground">{propostasV3.length} opção(ões)</strong>
+                      </div>
+                      <div className="p-2 rounded-lg bg-background/80 border border-border/70">
+                        <span className="text-[10px] text-muted-foreground block">Saldo direto à clínica (padrão)</span>
+                        <strong className="text-foreground">
+                          {resumoDestaque ? formatarCentavos(resumoDestaque.saldoDiretoClinicaCentavos) : formatMoney(total)}
+                        </strong>
+                      </div>
+                    </div>
+                  )}
+                  {(!valItensResumo.valido || propostasInvalidas.length > 0) && (
+                    <div className="text-[11px] text-rose-700 dark:text-rose-300 space-y-0.5">
+                      {valItensResumo.erros.map((e, i) => (
+                        <div key={'vi' + i}>• {e}</div>
+                      ))}
+                      {propostasInvalidas.map((p) => (
+                        <div key={p.id}>
+                          • Proposta "{p.titulo}": {validarPropostaComercial(p).erros[0]}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             <div className="rounded-lg border border-border p-3 space-y-3">
               <div className="flex items-center justify-between gap-2">
