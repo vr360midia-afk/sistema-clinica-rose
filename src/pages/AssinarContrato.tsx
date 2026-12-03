@@ -449,32 +449,39 @@ export default function AssinarContrato() {
         }
 
         // 1.1 Tenta recuperar prioritariamente via Edge Function 'contrato-publico' (valida token no servidor com service_role)
+        // Com retry curto para resiliência em conexões lentas ou logo após aprovação do orçamento
         if (token) {
-          try {
-            const { data: edgeData, error: edgeErr } = await supabase.functions.invoke('contrato-publico', {
-              body: { action: 'get', id: targetId, token },
-            });
-
-            if (!edgeErr && edgeData?.ok && edgeData?.snapshot) {
-              foundSnapshot = edgeData.snapshot as ContratoSnapshot;
-              foundDocId = edgeData.id || targetId;
-              if (edgeData.signedPdfUrl) {
-                setSignedPdfUrl(edgeData.signedPdfUrl);
-              }
-              // Se o token foi rotacionado por retificação em contrato pendente, atualiza a URL
-              if (edgeData.snapshot.token && token && edgeData.snapshot.token !== token) {
-                try {
-                  const urlObj = new URL(window.location.href);
-                  urlObj.searchParams.set('token', edgeData.snapshot.token);
-                  window.history.replaceState({}, document.title, urlObj.pathname + (urlObj.search ? urlObj.search : ''));
-                } catch (_) {}
-              }
-            } else if (edgeData?.error && edgeErr?.status === 403) {
-              setErroSeguranca(edgeData.error || 'Token de acesso inválido ou expirado.');
-              setLoading(false);
-              return;
+          const atrasosRetry = [0, 650];
+          for (let tent = 0; tent < atrasosRetry.length && !foundSnapshot; tent++) {
+            if (atrasosRetry[tent] > 0) {
+              await new Promise((r) => setTimeout(r, atrasosRetry[tent]));
             }
-          } catch (_) { }
+            try {
+              const { data: edgeData, error: edgeErr } = await supabase.functions.invoke('contrato-publico', {
+                body: { action: 'get', id: targetId, identificador: targetId, token },
+              });
+
+              if (!edgeErr && edgeData?.ok && edgeData?.snapshot) {
+                foundSnapshot = edgeData.snapshot as ContratoSnapshot;
+                foundDocId = edgeData.id || targetId;
+                if (edgeData.signedPdfUrl) {
+                  setSignedPdfUrl(edgeData.signedPdfUrl);
+                }
+                // Se o token foi rotacionado por retificação em contrato pendente, atualiza a URL
+                if (edgeData.snapshot.token && token && edgeData.snapshot.token !== token) {
+                  try {
+                    const urlObj = new URL(window.location.href);
+                    urlObj.searchParams.set('token', edgeData.snapshot.token);
+                    window.history.replaceState({}, document.title, urlObj.pathname + (urlObj.search ? urlObj.search : ''));
+                  } catch (_) {}
+                }
+              } else if (edgeData?.error && edgeErr?.status === 403) {
+                setErroSeguranca(edgeData.error || 'Token de acesso inválido ou expirado.');
+                setLoading(false);
+                return;
+              }
+            } catch (_) { }
+          }
         }
 
         // 1.2 Auto-Recuperação: Se o contrato ainda não consta em documentos_clinicos mas temos token,

@@ -505,13 +505,232 @@ function resolverOriginPublico(req: Request): string {
   const reqOrigin = (req.headers.get("origin") || "").trim().replace(/\/+$/, "");
   if (
     reqOrigin &&
-    /^https?:\/\/(localhost(:\d+)?|127\.0\.0\.1(:\d+)?|192\.168\.\d+\.\d+(:\d+)?|[a-z0-9-]+\.pages\.dev|[a-z0-9.-]*lentesemresinamaceio\.com\.br)$/i.test(
+    /^https?:\/\/(localhost(:\d+)?|127\.0\.0\.1(:\d+)?|192\.168\.\d+\.\d+(:\d+)?|[a-z0-9.-]+\.pages\.dev|[a-z0-9.-]*lentesemresinamaceio\.com\.br)$/i.test(
       reqOrigin
     )
   ) {
     return reqOrigin;
   }
   return "https://app.lentesemresinamaceio.com.br";
+}
+
+function isUuidServidor(val?: string | null): boolean {
+  return Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(val).trim()));
+}
+
+async function buscarContratoPorIdentificadorServidor(
+  supabase: any,
+  contratoId?: string | null,
+  orcamentoId?: string | null
+): Promise<any | null> {
+  const cid = String(contratoId || "").trim();
+  const oid = String(orcamentoId || "").trim();
+  if (!cid && !oid) return null;
+  const clauses: string[] = [];
+  if (cid) {
+    if (isUuidServidor(cid)) clauses.push(`id.eq.${cid}`);
+    clauses.push(`identificador.eq.${cid}`);
+    clauses.push(`identificador.eq.${cid.toUpperCase()}`);
+    clauses.push(`identificador.eq.${cid.toLowerCase()}`);
+    clauses.push(`itens->>contratoId.eq.${cid}`);
+    clauses.push(`itens->>contratoId.eq.${cid.toUpperCase()}`);
+  }
+  if (oid) {
+    clauses.push(`itens->>orcamentoId.eq.${oid}`);
+  }
+  if (clauses.length === 0) return null;
+  const { data } = await supabase
+    .from("documentos_clinicos")
+    .select("*")
+    .eq("tipo", "contrato")
+    .or(clauses.join(","))
+    .order("criado_em", { ascending: false })
+    .limit(1);
+  return Array.isArray(data) && data.length > 0 ? data[0] : null;
+}
+
+async function garantirObrigacoesFinanceirasAprovacaoServidor(params: {
+  supabase: any;
+  row: any;
+  condicaoAprovada: any;
+  parcelasGeradas: any[];
+  contratoId: string;
+  nowIso: string;
+}) {
+  const { supabase, row, condicaoAprovada, parcelasGeradas, contratoId, nowIso } = params;
+  if (!row?.id || !row?.user_id) return;
+
+  try {
+    const hojeIso = nowIso.slice(0, 10);
+    const { data: existentes } = await supabase
+      .from("transacoes")
+      .select("id, obrigacao_id, observacoes")
+      .eq("orcamento_id", row.id);
+
+    const obrExistentes = new Set<string>();
+    for (const tx of existentes || []) {
+      if (tx?.obrigacao_id) obrExistentes.add(String(tx.obrigacao_id));
+      const m = String(tx?.observacoes || "").match(/\[obr:([^\]]+)\]/);
+      if (m?.[1]) obrExistentes.add(m[1]);
+    }
+
+    const obrigacoes: Array<{
+      obrigacaoId: string;
+      descricao: string;
+      valor: number;
+      data: string;
+      vencimento: string;
+      metodo: string;
+      status: string;
+      categoria: string;
+      categoriaFinanceira: string;
+      parcelas: number;
+      valorParcela: number;
+    }> = [];
+
+    const propV3 = condicaoAprovada?.propostaV3;
+    if (propV3 && Array.isArray(propV3.formas) && propV3.formas.length > 0) {
+      for (const f of propV3.formas) {
+        const valorForma = Number(f.valor ?? (Number(f.valorCentavos || 0) / 100));
+        if (!(valorForma > 0)) continue;
+        const meio = String(f.meio || "pix").toLowerCase();
+        const sit = String(f.situacao || "").toLowerCase();
+        const qtd = Math.max(1, Number(f.quantidadeParcelas || 1));
+
+        if (meio === "cartao_credito" || meio === "cartao_debito") {
+          const obrId = String(f.obrigacaoId || `obr_${f.id || "cartao"}`);
+          const stTx = sit === "autorizado" && f.transacaoConfirmada ? "autorizado" : "pendente";
+          obrigacoes.push({
+            obrigacaoId: obrId,
+            descricao: `${row.titulo || "Tratamento"} — ${meio === "cartao_debito" ? "Cartão de débito" : `Cartão de crédito (${qtd}x)`}`,
+            valor: Number(valorForma.toFixed(2)),
+            data: f.dataPrevista || hojeIso,
+            vencimento: f.dataPrevista || hojeIso,
+            metodo: meio,
+            status: stTx,
+            categoria: "tratamento",
+            categoriaFinanceira: stTx === "autorizado" ? "cartao_autorizado" : "receber_paciente",
+            parcelas: qtd,
+            valorParcela: Number((valorForma / qtd).toFixed(2)),
+          });
+        } else if (meio === "financiamento_capim") {
+          const obrId = String(f.obrigacaoId || `obr_${f.id || "capim"}`);
+          obrigacoes.push({
+            obrigacaoId: obrId,
+            descricao: `${row.titulo || "Tratamento"} — Financiamento Capim (${qtd}x)`,
+            valor: Number(valorForma.toFixed(2)),
+            data: f.previsaoRepasse || f.dataPrevista || hojeIso,
+            vencimento: f.previsaoRepasse || f.dataPrevista || hojeIso,
+            metodo: "financiamento_capim",
+            status: "aguardando_repasse",
+            categoria: "financiamento",
+            categoriaFinanceira: "receber_financeira",
+            parcelas: qtd,
+            valorParcela: Number((valorForma / qtd).toFixed(2)),
+          });
+        } else if (meio === "parceria") {
+          const obrId = String(f.obrigacaoId || `obr_${f.id || "parceria"}`);
+          obrigacoes.push({
+            obrigacaoId: obrId,
+            descricao: `${row.titulo || "Tratamento"} — Parceria${f.parceiroIdentificacao ? ` (${f.parceiroIdentificacao})` : ""}`,
+            valor: Number(valorForma.toFixed(2)),
+            data: f.prazoCumprimento || f.dataPrevista || hojeIso,
+            vencimento: f.prazoCumprimento || f.dataPrevista || hojeIso,
+            metodo: "parceria",
+            status: "parceria",
+            categoria: "parceria",
+            categoriaFinanceira: "compensacao_parceria",
+            parcelas: 1,
+            valorParcela: Number(valorForma.toFixed(2)),
+          });
+        } else if ((meio === "pix_parcelado" || meio === "boleto_parcelado") && Array.isArray(f.parcelas) && f.parcelas.length > 0) {
+          for (const p of f.parcelas) {
+            const valP = Number(p.valor ?? (Number(p.valorCentavos || 0) / 100));
+            if (!(valP > 0)) continue;
+            const obrId = String(p.obrigacaoId || `obr_${f.id || meio}-p${p.numero}`);
+            obrigacoes.push({
+              obrigacaoId: obrId,
+              descricao: `${row.titulo || "Tratamento"} — ${meio === "boleto_parcelado" ? "Boleto" : "PIX Parcelado"} (${p.numero}/${p.totalParcelas || qtd})`,
+              valor: Number(valP.toFixed(2)),
+              data: p.dataVencimento || f.dataPrevista || hojeIso,
+              vencimento: p.dataVencimento || f.dataPrevista || hojeIso,
+              metodo: meio,
+              status: "pendente",
+              categoria: "tratamento",
+              categoriaFinanceira: "receber_paciente",
+              parcelas: qtd,
+              valorParcela: Number(valP.toFixed(2)),
+            });
+          }
+        } else {
+          const obrId = String(f.parcelas?.[0]?.obrigacaoId || f.obrigacaoId || `obr_${f.id || meio}-p1`);
+          obrigacoes.push({
+            obrigacaoId: obrId,
+            descricao: `${row.titulo || "Tratamento"} — ${meio === "dinheiro" ? "Dinheiro" : "PIX"}`,
+            valor: Number(valorForma.toFixed(2)),
+            data: f.dataPrevista || hojeIso,
+            vencimento: f.dataPrevista || hojeIso,
+            metodo: meio,
+            status: "pendente",
+            categoria: "tratamento",
+            categoriaFinanceira: "receber_paciente",
+            parcelas: 1,
+            valorParcela: Number(valorForma.toFixed(2)),
+          });
+        }
+      }
+    } else if (Array.isArray(parcelasGeradas) && parcelasGeradas.length > 0) {
+      parcelasGeradas.forEach((p: any, idx: number) => {
+        const val = Number(p.valor || 0);
+        if (!(val > 0)) return;
+        const obrId = String(p.obrigacaoId || `obr_aprov_${row.id.slice(0, 8)}_p${idx + 1}`);
+        const met = String(p.meioCanonico || p.metodo || "pix").toLowerCase();
+        const isCart = met.includes("cart");
+        obrigacoes.push({
+          obrigacaoId: obrId,
+          descricao: `${row.titulo || "Tratamento"} — ${p.descricao || `Parcela ${idx + 1}`}`,
+          valor: Number(val.toFixed(2)),
+          data: hojeIso,
+          vencimento: hojeIso,
+          metodo: isCart ? "cartao_credito" : "pix",
+          status: "pendente",
+          categoria: "tratamento",
+          categoriaFinanceira: "receber_paciente",
+          parcelas: 1,
+          valorParcela: Number(val.toFixed(2)),
+        });
+      });
+    }
+
+    for (const ob of obrigacoes) {
+      if (obrExistentes.has(ob.obrigacaoId)) continue;
+      const obsTag = `[obr:${ob.obrigacaoId}] [cat_fin:${ob.categoriaFinanceira}] [ctr:${contratoId}]`;
+      const { error: txErr } = await supabase.from("transacoes").insert({
+        user_id: row.user_id,
+        tipo: "receita",
+        descricao: ob.descricao,
+        valor: ob.valor,
+        categoria: ob.categoria,
+        data: ob.data,
+        vencimento: ob.vencimento,
+        paciente_id: row.paciente_id || null,
+        paciente_nome: row.paciente_nome || "Paciente",
+        status: ob.status,
+        metodo_pagamento: ob.metodo,
+        observacoes: obsTag,
+        orcamento_id: row.id,
+        obrigacao_id: ob.obrigacaoId,
+        categoria_financeira: ob.categoriaFinanceira,
+        parcelas: ob.parcelas,
+        valor_parcela: ob.valorParcela,
+      });
+      if (!txErr) {
+        obrExistentes.add(ob.obrigacaoId);
+      }
+    }
+  } catch (finErr) {
+    console.error("[orcamento-publico] Aviso ao sincronizar obrigações financeiras da aprovação:", finErr);
+  }
 }
 
 const json = (body: unknown, status = 200) =>
@@ -791,17 +1010,11 @@ Deno.serve(async (req) => {
 
       if (effectiveContratoId) {
         try {
-          const { data: docContrato } = await supabase
-            .from("documentos_clinicos")
-            .select("id, itens")
-            .eq("tipo", "contrato")
-            .or(`id.eq.${effectiveContratoId},itens->>contratoId.eq.${effectiveContratoId}`)
-            .limit(1)
-            .maybeSingle();
+          const docContrato = await buscarContratoPorIdentificadorServidor(supabase, effectiveContratoId, finalRow.id);
 
           if (docContrato) {
             const snapC = (docContrato.itens || {}) as any;
-            contratoIdentificador = snapC.contratoId || docContrato.id;
+            contratoIdentificador = docContrato.identificador || snapC.contratoId || docContrato.id;
             contratoStatus = snapC.status || "pendente";
             const tokC = snapC.token || effectiveContratoToken;
             if (tokC) {
@@ -897,22 +1110,19 @@ Deno.serve(async (req) => {
         let existingDraStatus = "pendente";
         let existingContratoLink: string | null = null;
 
-        if (existingContratoId) {
+        if (existingContratoId || row.id) {
           try {
-            const { data: exDoc } = await supabase
-              .from("documentos_clinicos")
-              .select("id, itens")
-              .eq("tipo", "contrato")
-              .or(`id.eq.${existingContratoId},itens->>contratoId.eq.${existingContratoId}`)
-              .limit(1)
-              .maybeSingle();
+            const exDoc = await buscarContratoPorIdentificadorServidor(supabase, existingContratoId, row.id);
 
             if (exDoc) {
               const cSnap = (exDoc.itens || {}) as any;
+              const cIdReal = exDoc.identificador || cSnap.contratoId || existingContratoId || exDoc.id;
               existingContratoStatus = cSnap.status || "pendente";
               existingDraStatus = cSnap.statusAssinaturaDentista === "assinado" ? "concluida" : "pendente";
               const tok = cSnap.token || existingContratoToken;
-              existingContratoLink = `${origin}/contrato/${cSnap.contratoId || exDoc.id}?token=${encodeURIComponent(tok)}`;
+              existingContratoLink = tok
+                ? `${origin}/contrato/${cIdReal}?token=${encodeURIComponent(tok)}`
+                : null;
             }
           } catch (_) { }
         }
@@ -923,11 +1133,12 @@ Deno.serve(async (req) => {
           id: row.id,
           status: "aprovado",
           aprovadoEm: row.aprovado_em || row.data_assinatura || snap.aprovadoEm,
-          condicaoEscolhida: row.condicao_escolhida || snap.condicaoEscolhida,
+          condicaoEscolhida: sanitizarObjetoPublicoServidor(row.condicao_escolhida || snap.condicaoEscolhida),
           contratoId: existingContratoId,
           contratoToken: existingContratoToken,
           contratoStatus: existingContratoStatus,
           contratoLink: existingContratoLink,
+          contratoVerificado: Boolean(existingContratoLink),
           assinaturaDraStatus: existingDraStatus,
         });
       }
@@ -1076,38 +1287,40 @@ Deno.serve(async (req) => {
           .select("*");
 
         if (!winRow || winRow.length === 0) {
-          // Outro processo simultâneo já assumiu a aprovação deste orçamento.
-          // Aguarda 350ms para o processo vencedor finalizar a inserção do contrato.
-          await new Promise((r) => setTimeout(r, 350));
-          try {
-            const { data: exDocsConcorrente } = await supabase
-              .from("documentos_clinicos")
-              .select("*")
-              .eq("tipo", "contrato")
-              .or("identificador.eq." + contratoId + ",identificador.eq." + contratoId.toLowerCase() + ",itens->>contratoId.eq." + contratoId + ",itens->>orcamentoId.eq." + row.id)
-              .order("criado_em", { ascending: false })
-              .limit(1);
-
-            if (exDocsConcorrente && exDocsConcorrente.length > 0) {
-              const docWin = exDocsConcorrente[0];
-              const cIdWin = docWin.identificador || docWin.itens?.contratoId || contratoId;
-              const tokWin = docWin.itens?.token || docWin.itens?.contratoToken || contratoToken;
-              return json({
-                ok: true,
-                jaAprovado: true,
-                id: row.id,
-                status: "aprovado",
-                aprovadoEm: nowIso,
-                condicaoEscolhida,
-                contratoId: cIdWin,
-                contratoToken: tokWin,
-                contratoStatus: docWin.itens?.status || "pendente",
-                contratoLink: origin + "/contrato/" + cIdWin + "?token=" + encodeURIComponent(tokWin),
-                assinaturaDraStatus: docWin.itens?.statusAssinaturaDentista === "assinado" ? "concluida" : "pendente",
-                message: "Orçamento aprovado simultaneamente com sucesso e idempotência garantida.",
-              });
-            }
-          } catch (_) { }
+          // Outro processo simultâneo já assumiu a aprovação deste orçamento (ex.: duplo clique).
+          // Faz polling seguro até 5 tentativas para retornar exatamente o contrato gerado, sem duplicar.
+          for (let tentativa = 0; tentativa < 5; tentativa++) {
+            await new Promise((r) => setTimeout(r, 400));
+            try {
+              const docWin = await buscarContratoPorIdentificadorServidor(supabase, contratoId, row.id);
+              if (docWin) {
+                const cIdWin = docWin.identificador || docWin.itens?.contratoId || contratoId;
+                const tokWin = docWin.itens?.token || docWin.itens?.contratoToken || contratoToken;
+                if (tokWin) {
+                  return json({
+                    ok: true,
+                    jaAprovado: true,
+                    id: row.id,
+                    status: "aprovado",
+                    aprovadoEm: nowIso,
+                    condicaoEscolhida: sanitizarObjetoPublicoServidor(condicaoEscolhida),
+                    contratoId: cIdWin,
+                    contratoToken: tokWin,
+                    contratoStatus: docWin.itens?.status || "pendente",
+                    contratoLink: origin + "/contrato/" + cIdWin + "?token=" + encodeURIComponent(tokWin),
+                    contratoVerificado: true,
+                    assinaturaDraStatus: docWin.itens?.statusAssinaturaDentista === "assinado" ? "concluida" : "pendente",
+                    message: "Orçamento aprovado simultaneamente com sucesso e idempotência garantida.",
+                  });
+                }
+              }
+            } catch (_) { }
+          }
+          return json({
+            ok: false,
+            code: "CONTRACT_PREPARING",
+            error: "Estamos preparando seu contrato. Aguarde alguns instantes e tente novamente.",
+          }, 409);
         }
       }
 
@@ -1218,58 +1431,94 @@ Deno.serve(async (req) => {
         clinica: clinicaDados,
       };
 
-      // 5. Persiste o contrato em documentos_clinicos (COM IDEMPOTÊNCIA ESTRITA)
+      // 5. Persiste o contrato em documentos_clinicos (COM VERIFICAÇÃO REAL DE GRAVAÇÃO E LEITURA)
+      let contratoPersistidoDoc: any = contratoExistente || null;
       try {
         if (contratoExistente?.id) {
-          // Se já está formalizado/assinado pelo paciente, preserva 100% sem regravação
           const isJaAssinadoPac = Boolean(contratoExistente.assinado_em || contratoExistente.itens?.assinaturaPaciente?.assinaturaData);
           if (!isJaAssinadoPac) {
-            await supabase.from("documentos_clinicos").update({
-              paciente_id: row.paciente_id || null,
-              paciente_nome: pacienteDados.nome,
-              titulo: "Contrato Odontológico - " + pacienteDados.nome + " (" + contratoId + ")",
-              itens: snapshotContrato,
-              dentista: clinicaDados.dentistaResponsavel,
-              atualizado_em: nowIso,
-            }).eq("id", contratoExistente.id);
+            const { data: updDoc, error: updDocErr } = await supabase
+              .from("documentos_clinicos")
+              .update({
+                paciente_id: row.paciente_id || null,
+                paciente_nome: pacienteDados.nome,
+                titulo: "Contrato Odontológico - " + pacienteDados.nome + " (" + contratoId + ")",
+                itens: snapshotContrato,
+                dentista: clinicaDados.dentistaResponsavel,
+                atualizado_em: nowIso,
+              })
+              .eq("id", contratoExistente.id)
+              .select("id, identificador, itens")
+              .single();
+            if (updDocErr) throw updDocErr;
+            contratoPersistidoDoc = updDoc;
           }
         } else {
-          await supabase.from("documentos_clinicos").insert({
-            identificador: contratoId,
-            paciente_id: row.paciente_id || null,
-            paciente_nome: pacienteDados.nome,
-            tipo: "contrato",
-            titulo: "Contrato Odontológico - " + pacienteDados.nome + " (" + contratoId + ")",
-            conteudo: "",
-            itens: snapshotContrato,
-            dentista: clinicaDados.dentistaResponsavel,
-            criado_em: nowIso,
-            atualizado_em: nowIso,
-          });
+          const { data: insDoc, error: insDocErr } = await supabase
+            .from("documentos_clinicos")
+            .insert({
+              identificador: contratoId,
+              paciente_id: row.paciente_id || null,
+              paciente_nome: pacienteDados.nome,
+              tipo: "contrato",
+              titulo: "Contrato Odontológico - " + pacienteDados.nome + " (" + contratoId + ")",
+              conteudo: "",
+              itens: snapshotContrato,
+              dentista: clinicaDados.dentistaResponsavel,
+              criado_em: nowIso,
+              atualizado_em: nowIso,
+            })
+            .select("id, identificador, itens")
+            .single();
+          if (insDocErr) throw insDocErr;
+          contratoPersistidoDoc = insDoc;
         }
 
-        if (assinaturaDentistaObj) {
-          await supabase.from("assinaturas").insert({
-            documento_id: contratoId,
-            documento_tipo: "contrato",
-            tipo: "dentista",
-            nome: assinaturaDentistaObj.nome,
-            assinatura_data: assinaturaDentistaObj.assinaturaData || "RUBRICA_DIGITAL_AUTORIZADA",
-            paciente_id: row.paciente_id || null,
-            user_id: row.user_id || null,
-            evidencias: {
-              autorizacaoId: assinaturaDentistaObj.autorizacaoId,
-              autorizadoEm: assinaturaDentistaObj.autorizadoEm,
-              metodo: "assinatura_automatica_autorizada",
-              cro: assinaturaDentistaObj.cro,
-              aplicadaEm: nowIso,
-            },
-            criado_em: nowIso,
-            atualizado_em: nowIso,
-          }).catch(() => { });
+        // Confirmação de leitura pós-gravação: garante que o contrato está consultável publicamente antes de aprovar
+        const verificadoDoc = await buscarContratoPorIdentificadorServidor(supabase, contratoId, row.id);
+        if (!verificadoDoc || !(verificadoDoc.itens?.token || contratoToken)) {
+          throw new Error("Contrato gravado não pôde ser confirmado na leitura de verificação.");
         }
-      } catch (cErr) {
-        console.error("[orcamento-publico] Erro ao persistir contrato automático:", cErr);
+        contratoPersistidoDoc = verificadoDoc;
+
+        if (assinaturaDentistaObj) {
+          try {
+            await supabase.from("assinaturas").insert({
+              documento_id: contratoId,
+              documento_tipo: "contrato",
+              tipo: "dentista",
+              nome: assinaturaDentistaObj.nome,
+              assinatura_data: assinaturaDentistaObj.assinaturaData || "RUBRICA_DIGITAL_AUTORIZADA",
+              paciente_id: row.paciente_id || null,
+              user_id: row.user_id || null,
+              evidencias: {
+                autorizacaoId: assinaturaDentistaObj.autorizacaoId,
+                autorizadoEm: assinaturaDentistaObj.autorizadoEm,
+                metodo: "assinatura_automatica_autorizada",
+                cro: assinaturaDentistaObj.cro,
+                aplicadaEm: nowIso,
+              },
+              criado_em: nowIso,
+              atualizado_em: nowIso,
+            });
+          } catch (_) { }
+        }
+      } catch (cErr: any) {
+        console.error("[orcamento-publico] ERRO CRÍTICO ao persistir/confirmar contrato:", cErr);
+        // Reverte trava de aprovação para permitir recuperação segura sem duplicar
+        if (!contratoExistente) {
+          try {
+            await supabase.from("orcamentos").update({
+              status: row.status || "enviado",
+              atualizado_em: nowIso,
+            }).eq("id", row.id);
+          } catch (_) { }
+        }
+        return json({
+          ok: false,
+          code: "CONTRACT_PERSISTENCE_FAILED",
+          error: "Não foi possível preparar o contrato neste momento. Tente novamente em alguns instantes.",
+        }, 500);
       }
 
       // 6. Atualiza o orçamento com a aprovação e vincula o contrato
@@ -1357,6 +1606,16 @@ Deno.serve(async (req) => {
         throw updErr;
       }
 
+      // 7. Gera obrigações financeiras idempotentes EXCLUSIVAMENTE para a proposta aprovada (nunca auto-quitadas)
+      await garantirObrigacoesFinanceirasAprovacaoServidor({
+        supabase,
+        row,
+        condicaoAprovada: condicaoEscolhidaPublica,
+        parcelasGeradas: snapshotContrato.financeiro?.parcelas || [],
+        contratoId,
+        nowIso,
+      });
+
       // Atualiza status do paciente para 'Em Tratamento'
       if (row.paciente_id) {
         try {
@@ -1367,7 +1626,7 @@ Deno.serve(async (req) => {
         } catch (_) { }
       }
 
-      console.log(`[orcamento-publico] Orçamento id=${row.id} aprovado com contrato vinculado ${contratoId}`);
+      console.log(`[orcamento-publico] Orçamento id=${row.id} aprovado com contrato verificado ${contratoId}`);
 
       return json({
         ok: true,
@@ -1380,6 +1639,7 @@ Deno.serve(async (req) => {
         contratoToken,
         contratoStatus: statusContrato,
         contratoLink,
+        contratoVerificado: true,
         assinaturaDraStatus,
       });
     }

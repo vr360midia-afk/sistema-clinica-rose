@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useParams, useSearchParams, useNavigate } from 'react-router-dom';
+import { supabase } from '@/integrations/supabase/client';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -107,6 +108,66 @@ export default function VisualizarOrcamento() {
   // Modal de confirmação da aprovação
   const [modalConfirmarOpen, setModalConfirmarOpen] = useState(false);
   const [aprovando, setAprovando] = useState(false);
+  const [preparandoContrato, setPreparandoContrato] = useState(false);
+  const [erroPreparoContrato, setErroPreparoContrato] = useState<string | null>(null);
+  const aprovandoRef = useRef(false);
+
+  const construirRotaContratoLocal = (params: {
+    pacienteNome?: string | null;
+    contratoId?: string | null;
+    contratoToken?: string | null;
+    contratoLink?: string | null;
+  }): string | null => {
+    const cid = String(params.contratoId || '').trim();
+    const tok = String(params.contratoToken || '').trim();
+    if (cid && tok) {
+      const urlLocal = construirUrlPublicaContrato({
+        pacienteNome: params.pacienteNome || 'paciente',
+        identificador: cid,
+        token: tok,
+      });
+      try {
+        const u = new URL(urlLocal);
+        return u.pathname + u.search;
+      } catch {
+        return `/contrato/${encodeURIComponent(cid)}?token=${encodeURIComponent(tok)}`;
+      }
+    }
+    if (params.contratoLink) {
+      try {
+        const u = new URL(params.contratoLink, window.location.origin);
+        return u.pathname + u.search;
+      } catch {
+        return params.contratoLink;
+      }
+    }
+    return null;
+  };
+
+  const confirmarContratoDisponivelPublicamente = async (
+    contratoId: string,
+    contratoToken: string
+  ): Promise<boolean> => {
+    const atrasos = [0, 450, 900, 1500];
+    for (let i = 0; i < atrasos.length; i++) {
+      if (atrasos[i] > 0) {
+        await new Promise((r) => setTimeout(r, atrasos[i]));
+      }
+      try {
+        const { data, error } = await supabase.functions.invoke('contrato-publico', {
+          body: {
+            action: 'get',
+            identificador: contratoId,
+            token: contratoToken,
+          },
+        });
+        if (!error && data?.ok && (data.snapshot || data.id)) {
+          return true;
+        }
+      } catch (_) {}
+    }
+    return false;
+  };
 
   // Modal de solicitação de ajuste pelo paciente
   const [modalAjusteOpen, setModalAjusteOpen] = useState(false);
@@ -137,11 +198,22 @@ export default function VisualizarOrcamento() {
       if (res.ok && res.orcamento) {
         let orcLoaded = res.orcamento;
 
-        // Se o orçamento já estiver aprovado mas sem contrato gerado ou persistido, gera e persiste proativamente
-        if (
+        // Se já existe contratoId + contratoToken no orçamento aprovado, normaliza contratoLink no origin atual
+        // sem gerar contrato redundante!
+        if (orcLoaded.status === 'aprovado' && orcLoaded.contratoId && orcLoaded.contratoToken) {
+          orcLoaded = {
+            ...orcLoaded,
+            contratoLink: construirUrlPublicaContrato({
+              pacienteNome: orcLoaded.pacienteNome,
+              identificador: orcLoaded.contratoId,
+              token: orcLoaded.contratoToken,
+            }),
+          };
+        } else if (
           orcLoaded.status === 'aprovado' &&
-          (!orcLoaded.contratoId || !orcLoaded.contratoToken || !orcLoaded.contratoLink)
+          (!orcLoaded.contratoId || !orcLoaded.contratoToken)
         ) {
+          // Somente se realmente estiver aprovado sem contrato persistido, recupera idempotentemente
           try {
             const condicao = orcLoaded.condicaoEscolhida || (Array.isArray(orcLoaded.condicoes) ? orcLoaded.condicoes[0] : null);
             if (condicao) {
@@ -156,7 +228,11 @@ export default function VisualizarOrcamento() {
                   ...orcLoaded,
                   contratoId: resContrato.contratoId,
                   contratoToken: resContrato.contratoToken,
-                  contratoLink: resContrato.contratoLink,
+                  contratoLink: construirUrlPublicaContrato({
+                    pacienteNome: orcLoaded.pacienteNome,
+                    identificador: resContrato.contratoId,
+                    token: resContrato.contratoToken,
+                  }),
                   contratoStatus: resContrato.snapshot?.status,
                 };
               }
@@ -244,12 +320,17 @@ export default function VisualizarOrcamento() {
     setTimeout(() => setCopiouPix(false), 2500);
   };
 
-  // Executa a aprovação do orçamento
+  // Executa a aprovação do orçamento com proteção contra duplo clique,
+  // verificação real de disponibilidade do contrato e redirecionamento seguro no mesmo ambiente
   const handleConfirmarAprovacao = async () => {
-    if (!orcamento || !condicaoAtiva || !queryToken) return;
+    if (!orcamento || !condicaoAtiva || !queryToken || aprovandoRef.current) return;
 
+    aprovandoRef.current = true;
+    setErroPreparoContrato(null);
     try {
       setAprovando(true);
+      setPreparandoContrato(true);
+
       const res = await aprovarOrcamentoPublico({
         identificador: orcamento.identificador || targetId!,
         orcamentoId: orcamento.id,
@@ -262,31 +343,136 @@ export default function VisualizarOrcamento() {
         },
       });
 
-      if (res.ok) {
-        toast.success('Orçamento aprovado com sucesso!');
-        setOrcamento((prev) =>
-          prev
-            ? {
-                ...prev,
-                status: 'aprovado',
-                aprovadoEm: res.aprovadoEm || new Date().toISOString(),
-                condicaoEscolhida: condicaoAtiva,
-                contratoId: res.contratoId || prev.contratoId,
-                contratoToken: res.contratoToken || prev.contratoToken,
-                contratoLink: res.contratoLink || prev.contratoLink || (res.contratoId && res.contratoToken ? construirUrlPublicaContrato({ pacienteNome: prev.pacienteNome, identificador: res.contratoId, token: res.contratoToken }) : null),
-                contratoStatus: res.contratoStatus || prev.contratoStatus,
-              }
-            : null
+      if (!res.ok) {
+        const msgErro = res.error || 'Não foi possível preparar o contrato. Tente novamente em alguns instantes.';
+        setErroPreparoContrato(msgErro);
+        toast.error(msgErro);
+        return;
+      }
+
+      const contratoIdFinal = res.contratoId || orcamento.contratoId || '';
+      const contratoTokenFinal = res.contratoToken || orcamento.contratoToken || '';
+      const linkLocalAbsoluto =
+        contratoIdFinal && contratoTokenFinal
+          ? construirUrlPublicaContrato({
+              pacienteNome: orcamento.pacienteNome,
+              identificador: contratoIdFinal,
+              token: contratoTokenFinal,
+            })
+          : null;
+
+      setOrcamento((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: 'aprovado',
+              aprovadoEm: res.aprovadoEm || new Date().toISOString(),
+              condicaoEscolhida: condicaoAtiva,
+              contratoId: contratoIdFinal || prev.contratoId,
+              contratoToken: contratoTokenFinal || prev.contratoToken,
+              contratoLink: linkLocalAbsoluto || prev.contratoLink,
+              contratoStatus: res.contratoStatus || prev.contratoStatus,
+            }
+          : null
+      );
+
+      // Passo obrigatório: confirmar que o contrato está efetivamente disponível para consulta pública
+      // antes de redirecionar o paciente para a assinatura
+      if (contratoIdFinal && contratoTokenFinal) {
+        const disponivel = await confirmarContratoDisponivelPublicamente(contratoIdFinal, contratoTokenFinal);
+        if (disponivel) {
+          toast.success('Orçamento aprovado! Abrindo seu contrato para assinatura...');
+          setModalConfirmarOpen(false);
+          const rotaLocal = construirRotaContratoLocal({
+            pacienteNome: orcamento.pacienteNome,
+            contratoId: contratoIdFinal,
+            contratoToken: contratoTokenFinal,
+          });
+          if (rotaLocal) {
+            navigate(rotaLocal);
+            return;
+          }
+        } else {
+          setErroPreparoContrato(
+            'Sua aprovação foi registrada, mas o contrato ainda está sendo finalizado. Clique em "Visualizar e assinar contrato" para abrir sem duplicar.'
+          );
+          setModalConfirmarOpen(false);
+          toast.warning('Aprovação registrada! Clique em "Visualizar e assinar contrato" para continuar.');
+          return;
+        }
+      } else {
+        setErroPreparoContrato(
+          'Sua aprovação foi registrada, mas não recebemos a referência do contrato. Clique em "Tentar abrir contrato novamente" para recuperar sem duplicar.'
         );
         setModalConfirmarOpen(false);
-      } else {
-        toast.error(res.error || 'Erro ao aprovar orçamento.');
       }
     } catch (err: any) {
       console.error(err);
-      toast.error('Ocorreu um erro ao processar sua aprovação. Tente novamente.');
+      const msg = 'Não foi possível concluir a preparação do contrato. Tente novamente sem risco de duplicação.';
+      setErroPreparoContrato(msg);
+      toast.error(msg);
     } finally {
       setAprovando(false);
+      setPreparandoContrato(false);
+      aprovandoRef.current = false;
+    }
+  };
+
+  // Abertura segura e recuperável do contrato a partir do orçamento aprovado
+  const handleAbrirContratoSeguro = async () => {
+    if (!orcamento || preparandoContrato) return;
+    setErroPreparoContrato(null);
+    setPreparandoContrato(true);
+    try {
+      let cid = orcamento.contratoId || orcamento.contratoIdentificador || '';
+      let tok = orcamento.contratoToken || '';
+
+      // Se faltar referência, recarrega orçamento idempotentemente do backend (sem duplicar)
+      if ((!cid || !tok) && targetId && queryToken) {
+        const rec = await obterOrcamentoPublico(targetId, queryToken);
+        if (rec.ok && rec.orcamento) {
+          cid = rec.orcamento.contratoId || rec.orcamento.contratoIdentificador || cid;
+          tok = rec.orcamento.contratoToken || tok;
+          if (cid && tok) {
+            setOrcamento((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    contratoId: cid,
+                    contratoToken: tok,
+                    contratoLink: construirUrlPublicaContrato({
+                      pacienteNome: prev.pacienteNome,
+                      identificador: cid,
+                      token: tok,
+                    }),
+                  }
+                : prev
+            );
+          }
+        }
+      }
+
+      if (!cid || !tok) {
+        setErroPreparoContrato('Ainda estamos finalizando o preparo do seu contrato. Aguarde alguns instantes e tente novamente.');
+        return;
+      }
+
+      const disponivel = await confirmarContratoDisponivelPublicamente(cid, tok);
+      if (!disponivel) {
+        setErroPreparoContrato('Conexão lenta detectada ao verificar seu contrato. Clique novamente para tentar abrir sem duplicar.');
+        return;
+      }
+
+      const rotaLocal = construirRotaContratoLocal({
+        pacienteNome: orcamento.pacienteNome,
+        contratoId: cid,
+        contratoToken: tok,
+      });
+      if (rotaLocal) {
+        navigate(rotaLocal);
+      }
+    } finally {
+      setPreparandoContrato(false);
     }
   };
 
@@ -584,42 +770,60 @@ export default function VisualizarOrcamento() {
               </div>
 
               {(() => {
-                const linkContratoFinal = orcamento.contratoLink || (orcamento.contratoId && orcamento.contratoToken ? construirUrlPublicaContrato({ pacienteNome: orcamento.pacienteNome, identificador: orcamento.contratoId, token: orcamento.contratoToken }) : orcamento.contratoIdentificador && orcamento.contratoToken ? construirUrlPublicaContrato({ pacienteNome: orcamento.pacienteNome, identificador: orcamento.contratoIdentificador, token: orcamento.contratoToken }) : null);
+                const temRefContrato = Boolean(
+                  (orcamento.contratoId || orcamento.contratoIdentificador) && orcamento.contratoToken
+                );
 
-                return linkContratoFinal ? (
-                  <Button
-                    onClick={() => {
-                      if (linkContratoFinal.startsWith('http')) {
-                        try {
-                          const u = new URL(linkContratoFinal);
-                          if (u.origin === window.location.origin) {
-                            navigate(u.pathname + u.search);
-                            return;
-                          }
-                        } catch (_) {}
-                        window.location.href = linkContratoFinal;
-                      } else {
-                        navigate(linkContratoFinal);
-                      }
-                    }}
-                    className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs gap-1.5 shrink-0 shadow-sm w-full sm:w-auto h-9 px-4"
-                  >
-                    <FileSignature className="h-4 w-4" />
-                    Visualizar e assinar contrato
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </Button>
-                ) : (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={handleFalarComClinica}
-                  className="text-xs border-emerald-300 dark:border-emerald-800 text-emerald-700 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 w-full sm:w-auto"
-                >
-                  <MessageCircle className="h-3.5 w-3.5 mr-1.5" />
-                  Falar com a Clínica no WhatsApp
-                </Button>
-              );
-            })()}
+                return (
+                  <div className="flex flex-col items-stretch sm:items-end gap-1.5 w-full sm:w-auto">
+                    {preparandoContrato && (
+                      <div
+                        data-testid="status-preparando-contrato"
+                        className="text-xs font-medium text-emerald-800 dark:text-emerald-200 flex items-center gap-1.5"
+                      >
+                        <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                        Estamos preparando seu contrato. Aguarde alguns instantes...
+                      </div>
+                    )}
+                    {erroPreparoContrato && (
+                      <div className="text-[11px] text-amber-800 dark:text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2.5 py-1.5 text-left">
+                        {erroPreparoContrato}
+                      </div>
+                    )}
+                    {temRefContrato || orcamento.contratoLink ? (
+                      <Button
+                        onClick={handleAbrirContratoSeguro}
+                        disabled={preparandoContrato}
+                        className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs gap-1.5 shrink-0 shadow-sm w-full sm:w-auto h-9 px-4"
+                      >
+                        {preparandoContrato ? (
+                          <>
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                            Preparando contrato...
+                          </>
+                        ) : (
+                          <>
+                            <FileSignature className="h-4 w-4" />
+                            {erroPreparoContrato ? 'Tentar abrir contrato novamente' : 'Visualizar e assinar contrato'}
+                            <ArrowRight className="h-3.5 w-3.5" />
+                          </>
+                        )}
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={handleAbrirContratoSeguro}
+                        disabled={preparandoContrato}
+                        className="text-xs border-emerald-300 dark:border-emerald-800 text-emerald-700 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 w-full sm:w-auto"
+                      >
+                        <FileSignature className="h-3.5 w-3.5 mr-1.5" />
+                        Verificar disponibilidade do contrato
+                      </Button>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           </div>
         )}
@@ -1068,6 +1272,22 @@ export default function VisualizarOrcamento() {
             </div>
           )}
 
+          {aprovando && (
+            <div
+              data-testid="modal-preparando-contrato"
+              className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center gap-2.5 text-xs text-emerald-800 dark:text-emerald-200 font-medium"
+            >
+              <Loader2 className="h-4 w-4 animate-spin shrink-0 text-emerald-600" />
+              <span>Estamos preparando seu contrato. Aguarde alguns instantes...</span>
+            </div>
+          )}
+
+          {erroPreparoContrato && !aprovando && (
+            <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-800 dark:text-amber-200">
+              {erroPreparoContrato}
+            </div>
+          )}
+
           <DialogFooter className="flex-col sm:flex-row gap-2 pt-2">
             <Button
               variant="outline"
@@ -1087,7 +1307,7 @@ export default function VisualizarOrcamento() {
               {aprovando ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  Gravando Aprovação...
+                  Preparando contrato...
                 </>
               ) : (
                 <>
