@@ -63,7 +63,11 @@ import {
   parseCondicoesPagamento,
   serializarCondicoesPagamento,
   calcularDescricaoCondicao,
+  extrairCondicaoEscolhida,
+  parseTextoParaFormasCompostas,
+  montarTextoFormasCompostas,
   CondicaoPagamento,
+  ItemFormaComposta,
 } from '@/utils/orcamentoCondicoes';
 import { copiarTextoParaClipboard } from '@/utils/clipboardHelper';
 
@@ -1967,19 +1971,27 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
                 size="sm"
                 variant="outline"
                 onClick={() => {
+                  const totalRef = snapshotAtual?.financeiro?.total || orcamentoAtual.total || 0;
                   const condAprovada = extrairCondicaoEscolhida(orcamentoAtual);
-                  const sel = condicaoFlexibilizarContrato ||
+                  const selBase =
                     (condAprovada ? condicoesContrato.find((c) => c.id === condAprovada.id || c.titulo === condAprovada.titulo) || condAprovada : null) ||
                     condicoesContrato.find((c) => c.id === condicaoContratoAtivaId) ||
                     condicoesContrato[0] || {
-                      id: "1",
-                      titulo: "Condição Fechada",
-                      tipo: "personalizado" as const,
-                      valorTotal: snapshotAtual?.financeiro?.total || orcamentoAtual.total,
-                      descricao: snapshotAtual?.financeiro?.formaPagamento || orcamentoAtual.formasPagamento || "",
+                      id: '1',
+                      titulo: 'Condição Fechada',
+                      tipo: 'personalizado' as const,
+                      valorTotal: totalRef,
+                      descricao: snapshotAtual?.financeiro?.formaPagamento || orcamentoAtual.formasPagamento || '',
                       selecionada: true,
                     };
-                  setCondicaoFlexibilizarContrato({ ...sel });
+                  const sel: Partial<CondicaoPagamento> = {
+                    ...selBase,
+                    ...(condAprovada?.formasCompostas?.length ? { tipo: 'personalizado', formasCompostas: condAprovada.formasCompostas } : {}),
+                  };
+                  if ((sel.tipo === 'personalizado' || !sel.tipo) && (!sel.formasCompostas || sel.formasCompostas.length === 0)) {
+                    sel.formasCompostas = parseTextoParaFormasCompostas(sel.descricao || snapshotAtual?.financeiro?.formaPagamento || '', totalRef);
+                  }
+                  setCondicaoFlexibilizarContrato(sel);
                   setModalFlexibilizarContratoOpen(true);
                 }}
                 className="h-6 text-[10.5px] gap-1 text-primary hover:bg-primary/10 border-primary/30 font-medium px-2"
@@ -4488,7 +4500,7 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
 
       {/* Modal de Flexibilização de Pagamento no Contrato */}
       <Dialog open={modalFlexibilizarContratoOpen} onOpenChange={(open) => !open && setModalFlexibilizarContratoOpen(false)}>
-        <DialogContent className="max-w-md w-full">
+        <DialogContent className="max-w-lg w-full max-h-[90vh] overflow-y-auto">
           <div className="space-y-1 border-b pb-2">
             <DialogTitle className="flex items-center gap-2 text-base">
               <Wallet className="h-5 w-5 text-primary" />
@@ -4547,6 +4559,21 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
                       const s = Math.max(0, orcamentoAtual.total - (upd.valorEntrada || 0));
                       upd.valorFinanciado = s;
                       upd.valorParcela = Number((s / (upd.parcelas || 12)).toFixed(2));
+                    } else if (t === 'personalizado') {
+                      upd.valorEntrada = undefined;
+                      upd.metodoEntrada = undefined;
+                      upd.saldoTipoPrazo = undefined;
+                      upd.saldoPrazoDias = undefined;
+                      upd.saldoParcelas = undefined;
+                      upd.saldoMetodo = undefined;
+                      upd.saldoValorParcela = undefined;
+                      upd.situacaoEntrada = undefined;
+                      upd.situacaoSaldo = undefined;
+                      upd.parcelas = undefined;
+                      upd.valorParcela = undefined;
+                      if (!upd.formasCompostas || upd.formasCompostas.length === 0) {
+                        upd.formasCompostas = parseTextoParaFormasCompostas(upd.descricao || '', orcamentoAtual.total);
+                      }
                     }
                     upd.descricao = calcularDescricaoCondicao(upd, orcamentoAtual.total);
                     setCondicaoFlexibilizarContrato(upd);
@@ -4884,6 +4911,198 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
                   </div>
                 </div>
               )}
+
+              {(condicaoFlexibilizarContrato.tipo || 'personalizado') === 'personalizado' && (() => {
+                const totalAlvo = condicaoFlexibilizarContrato.valorTotal || orcamentoAtual.total;
+                const formasAtuais: ItemFormaComposta[] =
+                  condicaoFlexibilizarContrato.formasCompostas && condicaoFlexibilizarContrato.formasCompostas.length > 0
+                    ? condicaoFlexibilizarContrato.formasCompostas
+                    : parseTextoParaFormasCompostas(condicaoFlexibilizarContrato.descricao || '', totalAlvo);
+
+                const somaFormas = Number(
+                  formasAtuais.reduce((acc, f) => acc + (Number(f.valor) || 0), 0).toFixed(2)
+                );
+                const diffFormas = Number((totalAlvo - somaFormas).toFixed(2));
+
+                const atualizarFormas = (novas: ItemFormaComposta[]) => {
+                  const descAuto = montarTextoFormasCompostas(novas, totalAlvo);
+                  setCondicaoFlexibilizarContrato((prev) =>
+                    prev ? { ...prev, tipo: 'personalizado', formasCompostas: novas, descricao: descAuto } : null
+                  );
+                };
+
+                return (
+                  <div className="space-y-2.5 p-2.5 rounded-lg bg-muted/40 border border-border text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <Label className="text-[11px] font-bold text-foreground">
+                        Composição de Formas de Pagamento:
+                      </Label>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          const restante = Math.max(0, Number((totalAlvo - somaFormas).toFixed(2)));
+                          const nova: ItemFormaComposta = {
+                            id: String(Date.now()),
+                            rotulo: `Forma ${formasAtuais.length + 1}`,
+                            metodo: 'pix',
+                            valor: restante,
+                            parcelas: 1,
+                            situacao: 'A vencer',
+                          };
+                          atualizarFormas([...formasAtuais, nova]);
+                        }}
+                        className="h-6 text-[10.5px] px-2 gap-1 border-primary/40 text-primary hover:bg-primary/10"
+                      >
+                        <Plus className="h-3 w-3" /> Adicionar Forma
+                      </Button>
+                    </div>
+
+                    <div className="space-y-2">
+                      {formasAtuais.map((f, idx) => (
+                        <div key={f.id || idx} className="p-2 rounded-md bg-background border border-border/80 space-y-2">
+                          <div className="grid grid-cols-12 gap-1.5 items-end">
+                            <div className="col-span-5 space-y-0.5">
+                              <Label className="text-[10px] text-muted-foreground">Rótulo</Label>
+                              <Input
+                                value={f.rotulo}
+                                onChange={(e) => {
+                                  const copy = formasAtuais.map((it, i) => (i === idx ? { ...it, rotulo: e.target.value } : it));
+                                  atualizarFormas(copy);
+                                }}
+                                placeholder="Ex: Entrada, Forma 2"
+                                className="h-7 text-xs"
+                              />
+                            </div>
+                            <div className="col-span-5 space-y-0.5">
+                              <Label className="text-[10px] text-muted-foreground">Valor (R$)</Label>
+                              <Input
+                                type="number"
+                                step="0.01"
+                                min={0}
+                                value={f.valor || ''}
+                                onChange={(e) => {
+                                  const v = Number(e.target.value) || 0;
+                                  const copy = formasAtuais.map((it, i) => (i === idx ? { ...it, valor: v } : it));
+                                  atualizarFormas(copy);
+                                }}
+                                className="h-7 text-xs font-bold"
+                              />
+                            </div>
+                            <div className="col-span-2 flex justify-end">
+                              {formasAtuais.length > 1 && (
+                                <Button
+                                  type="button"
+                                  size="icon"
+                                  variant="ghost"
+                                  onClick={() => atualizarFormas(formasAtuais.filter((_, i) => i !== idx))}
+                                  className="h-7 w-7 text-rose-500 hover:text-rose-600 hover:bg-rose-500/10"
+                                  title="Remover esta forma"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </Button>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-3 gap-1.5">
+                            <div className="space-y-0.5">
+                              <Label className="text-[10px] text-muted-foreground">Método</Label>
+                              <select
+                                value={f.metodo}
+                                onChange={(e) => {
+                                  const met = e.target.value as ItemFormaComposta['metodo'];
+                                  const copy = formasAtuais.map((it, i) =>
+                                    i === idx
+                                      ? {
+                                          ...it,
+                                          metodo: met,
+                                          tipoCartao: met === 'cartao' ? (it.tipoCartao || 'credito') : undefined,
+                                          parcelas: met === 'pix' || met === 'dinheiro' || met === 'transferencia' ? 1 : (it.parcelas || 1),
+                                          situacao: met === 'cartao' ? 'Autorizado' : (it.situacao || 'A vencer'),
+                                        }
+                                      : it
+                                  );
+                                  atualizarFormas(copy);
+                                }}
+                                className="w-full h-7 px-1.5 text-[11px] font-medium rounded bg-background border border-border"
+                              >
+                                <option value="cartao">Cartão Crédito</option>
+                                <option value="pix">PIX</option>
+                                <option value="pix_parcelado">PIX Parcelado</option>
+                                <option value="boleto">Boleto</option>
+                                <option value="dinheiro">Dinheiro</option>
+                                <option value="transferencia">Transferência</option>
+                              </select>
+                            </div>
+
+                            <div className="space-y-0.5">
+                              <Label className="text-[10px] text-muted-foreground">Parcelas</Label>
+                              <select
+                                value={f.parcelas || 1}
+                                disabled={f.metodo === 'pix' || f.metodo === 'dinheiro' || f.metodo === 'transferencia'}
+                                onChange={(e) => {
+                                  const p = Number(e.target.value) || 1;
+                                  const copy = formasAtuais.map((it, i) => (i === idx ? { ...it, parcelas: p } : it));
+                                  atualizarFormas(copy);
+                                }}
+                                className="w-full h-7 px-1.5 text-[11px] font-medium rounded bg-background border border-border disabled:opacity-50"
+                              >
+                                {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 18].map((n) => (
+                                  <option key={n} value={n}>
+                                    {n}x {f.valor > 0 ? `(${formatMoney(f.valor / n)})` : ''}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+
+                            <div className="space-y-0.5">
+                              <Label className="text-[10px] text-muted-foreground">Situação</Label>
+                              <select
+                                value={f.situacao || (f.metodo === 'cartao' ? 'Autorizado' : 'A vencer')}
+                                onChange={(e) => {
+                                  const sit = e.target.value as ItemFormaComposta['situacao'];
+                                  const copy = formasAtuais.map((it, i) =>
+                                    i === idx
+                                      ? {
+                                          ...it,
+                                          situacao: sit,
+                                          cartaoAutorizado: it.metodo === 'cartao' && sit === 'Autorizado' ? true : undefined,
+                                          pago: sit === 'Quitada' ? true : undefined,
+                                          quitado: sit === 'Quitada' ? true : undefined,
+                                        }
+                                      : it
+                                  );
+                                  atualizarFormas(copy);
+                                }}
+                                className="w-full h-7 px-1.5 text-[11px] font-medium rounded bg-background border border-border"
+                              >
+                                <option value="Autorizado">Autorizado</option>
+                                <option value="A vencer">A vencer</option>
+                                <option value="Quitada">Quitada</option>
+                              </select>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="flex items-center justify-between pt-1.5 border-t border-border/70 text-[11px]">
+                      <span>
+                        Soma: <strong>{formatMoney(somaFormas)}</strong> / Total: <strong>{formatMoney(totalAlvo)}</strong>
+                      </span>
+                      {Math.abs(diffFormas) <= 0.05 ? (
+                        <span className="text-emerald-600 dark:text-emerald-400 font-bold">✓ Valor fechado</span>
+                      ) : (
+                        <span className="text-amber-600 dark:text-amber-400 font-bold">
+                          {diffFormas > 0 ? `Faltam ${formatMoney(diffFormas)}` : `Excede ${formatMoney(Math.abs(diffFormas))}`}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
 
               <div className="space-y-1">
                 <div className="flex justify-between items-center">
