@@ -7,7 +7,7 @@ import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { ClipboardList, Plus, Trash2, Ban, MessageCircle, Check, X, Handshake, FileText, Pencil, FileSignature, Sparkles, CalendarDays, Link as LinkIcon, Layers, CreditCard, Wallet, CheckCircle2, RefreshCw, Search, ChevronsUpDown, Calculator, Eye, DollarSign, Lock, AlertCircle, Clock, Download, ExternalLink, ShieldCheck, Loader2 } from 'lucide-react';
+import { ClipboardList, Plus, Trash2, Ban, MessageCircle, Check, X, Handshake, FileText, Pencil, FileSignature, Sparkles, CalendarDays, Link as LinkIcon, Layers, CreditCard, Wallet, CheckCircle2, RefreshCw, Search, ChevronsUpDown, Calculator, Eye, DollarSign, Lock, AlertCircle, AlertTriangle, Clock, Download, ExternalLink, ShieldCheck, Loader2 } from 'lucide-react';
 import { ModalExcluirRegistroFinanceiro } from '@/components/financeiro/ModalExcluirRegistroFinanceiro';
 import { supabase } from '@/integrations/supabase/client';
 import ModalApresentarOrcamento from '@/components/orcamentos/ModalApresentarOrcamento';
@@ -53,6 +53,7 @@ import {
   ItemFormaComposta,
   montarTextoFormasCompostas,
   parseTextoParaFormasCompostas,
+  parseMoedaTexto,
   calcularResumoCartaoCondicao,
   recalcularValoresCondicaoComNovoTotal,
 } from '@/utils/orcamentoCondicoes';
@@ -1687,13 +1688,15 @@ const PatientOrcamentos = ({ patient }: Props) => {
     setDesconto(o.desconto || 0);
     setOcultarValorTotal(Boolean(o.ocultarValorTotal));
     setObservacoes(o.observacoes || '');
-    setFormasPagamento(o.formasPagamento || '');
+    const textoFormaLimpo = obterTextoCondicaoParaContrato(o.formasPagamento);
+    setFormasPagamento(o.formasPagamento?.trim().startsWith('{') ? textoFormaLimpo : (o.formasPagamento || ''));
     const parsed = parseCondicoesPagamento(o.formasPagamento, o.total);
     if (parsed.length > 0) {
       setCondicoesNegociacao(parsed);
       const sel = o.status === 'aprovado' ? parsed.find((c) => c.selecionada) : undefined;
       setCondicaoAtivaId(sel ? sel.id : '');
-      setModoFormaPagamento(parsed.length > 1 || parsed[0].tipo !== 'personalizado' ? 'propostas' : 'livre');
+      const temFormasEstruturadas = parsed.some((c) => Array.isArray(c.formasCompostas) && c.formasCompostas.length > 0);
+      setModoFormaPagamento(parsed.length > 1 || parsed[0].tipo !== 'personalizado' || temFormasEstruturadas ? 'propostas' : 'livre');
     } else {
       const trio = gerarTrioPropostasSugeridas(o.total || 0);
       setCondicoesNegociacao(trio);

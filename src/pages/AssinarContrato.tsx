@@ -72,6 +72,7 @@ import {
   emitirContratoPersistido,
   construirUrlPublicaContrato,
   parseBrMoney,
+  formatarData,
   valorPorExtenso,
   validarIntegridadeOrcamentoContrato,
 } from '@/utils/contratoEngine';

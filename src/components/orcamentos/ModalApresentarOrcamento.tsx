@@ -66,6 +66,7 @@ import {
   FotoPlanejamento,
 } from '@/utils/orcamentoEngine';
 import { openWhatsApp } from '@/lib/whatsapp';
+import { supabase } from '@/integrations/supabase/client';
 import {
   CondicaoPagamento,
   TipoCondicaoPagamento,

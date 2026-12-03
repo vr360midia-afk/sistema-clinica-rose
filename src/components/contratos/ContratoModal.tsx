@@ -1701,7 +1701,6 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
   // Copia link de assinatura pública do contrato vigente (instantâneo, sem delay e com fallback universal)
   const handleCopiarLinkAssinatura = async () => {
     if (!snapshotAtual) return;
-    setCopiandoLink(true);
 
     const pacienteNome = snapshotAtual.pacienteNome || patient?.nome || 'Paciente';
     const identificador = snapshotAtual.contratoId || gerarIdentificadorContrato();
@@ -1721,10 +1720,8 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
       });
       setTimeout(() => {
         setCopiouLink(false);
-        setCopiandoLink(false);
       }, 2500);
     } else {
-      setCopiandoLink(false);
       toast.error('Não foi possível copiar automaticamente.', {
         description: link,
       });
