@@ -638,7 +638,7 @@ export const gerarFragmentoHtmlTermoUsoImagem = (snapshot: ContratoSnapshot, num
     </div>
 
     <div style="margin-top: 20px; text-align: right; font-style: italic; font-size: 11.5px;">
-      ${cidade}/AL, ${dataHojeExtenso}.
+      ${dataHojeExtenso.toLowerCase().startsWith(cidade.toLowerCase()) ? dataHojeExtenso : `${cidade}/AL, ${dataHojeExtenso}`}.
     </div>
 
     <div class="grid-assinaturas" style="margin-top: 20px;">

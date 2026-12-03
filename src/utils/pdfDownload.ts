@@ -27,26 +27,74 @@ const waitForImages = async (doc: Document) => {
 
 /**
  * Renderiza um HTML completo em um iframe oculto e baixa como PDF (A4).
- * Não depende de window.open (bloqueado em iframes/preview e por popup blockers).
+ * Blindado contra Text Size Inflation do iOS Safari / Android Chrome e com paginação A4 fiel.
  */
 export const renderHtmlToPdf = async (html: string): Promise<jsPDF | null> => {
+  const TARGET_WIDTH_PX = 820;
   const iframe = document.createElement('iframe');
   iframe.setAttribute('aria-hidden', 'true');
+  iframe.width = String(TARGET_WIDTH_PX);
+  iframe.height = '1160';
   iframe.style.cssText =
-    'position:fixed;left:-10000px;top:0;width:794px;height:1123px;border:0;opacity:0;pointer-events:none;';
+    `position:fixed;left:-10000px;top:0;width:${TARGET_WIDTH_PX}px;min-width:${TARGET_WIDTH_PX}px;max-width:${TARGET_WIDTH_PX}px;height:1160px;border:0;opacity:0;pointer-events:none;`;
   document.body.appendChild(iframe);
 
   try {
     const idoc = iframe.contentDocument;
     if (!idoc) throw new Error('iframe indisponível');
 
-    // remove auto-print scripts do template
-    const cleanHtml = html.replace(/<script[\s\S]*?<\/script>/gi, '');
+    // Remove auto-print scripts e neutraliza viewport mobile / auto-detecção de telefone do iOS Safari
+    let cleanHtml = html
+      .replace(/<script[\s\S]*?<\/script>/gi, '')
+      .replace(/<meta[^>]*name=["']viewport["'][^>]*>/gi, '');
+
+    const pdfNormalizationHead = `
+      <meta name="viewport" content="width=${TARGET_WIDTH_PX}, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+      <meta name="format-detection" content="telephone=no, date=no, address=no, email=no" />
+      <style id="pdf-a4-normalization">
+        html, body, body * {
+          -webkit-text-size-adjust: none !important;
+          -moz-text-size-adjust: none !important;
+          text-size-adjust: none !important;
+        }
+        html {
+          width: ${TARGET_WIDTH_PX}px !important;
+          min-width: ${TARGET_WIDTH_PX}px !important;
+          max-width: ${TARGET_WIDTH_PX}px !important;
+          margin: 0 !important;
+          padding: 0 !important;
+          background: #ffffff !important;
+        }
+        body {
+          width: ${TARGET_WIDTH_PX}px !important;
+          min-width: ${TARGET_WIDTH_PX}px !important;
+          max-width: ${TARGET_WIDTH_PX}px !important;
+          margin: 0 !important;
+          padding: 12px 18px !important;
+          background: #ffffff !important;
+          box-sizing: border-box !important;
+          overflow: visible !important;
+        }
+        a[href^="tel"], a[x-apple-data-detectors] {
+          color: inherit !important;
+          text-decoration: none !important;
+          font-size: inherit !important;
+          font-weight: inherit !important;
+        }
+      </style>
+    `;
+
+    if (/<head[^>]*>/i.test(cleanHtml)) {
+      cleanHtml = cleanHtml.replace(/<head[^>]*>/i, (match) => `${match}${pdfNormalizationHead}`);
+    } else {
+      cleanHtml = `${pdfNormalizationHead}${cleanHtml}`;
+    }
+
     idoc.open();
     idoc.write(cleanHtml);
     idoc.close();
 
-    await new Promise((r) => setTimeout(r, 120));
+    await new Promise((r) => setTimeout(r, 150));
     await waitForImages(idoc);
     if ((idoc as any).fonts?.ready) {
       try {
@@ -58,10 +106,14 @@ export const renderHtmlToPdf = async (html: string): Promise<jsPDF | null> => {
 
     const body = idoc.body;
     body.style.background = '#ffffff';
-    body.style.width = '794px';
+    body.style.width = `${TARGET_WIDTH_PX}px`;
+    body.style.minWidth = `${TARGET_WIDTH_PX}px`;
+    body.style.maxWidth = `${TARGET_WIDTH_PX}px`;
     body.style.margin = '0';
-    body.style.padding = '8px 12px';
+    body.style.padding = '12px 18px';
     body.style.boxSizing = 'border-box';
+    (body.style as any).webkitTextSizeAdjust = 'none';
+    (body.style as any).textSizeAdjust = 'none';
 
     // Mapeia posições verticais de blocos que não devem ser cortados ao meio
     const avoidSelectors = [
@@ -75,10 +127,15 @@ export const renderHtmlToPdf = async (html: string): Promise<jsPDF | null> => {
       '.assinaturas',
       '.assinatura',
       '.campo-assinatura',
+      '.rodape-documento',
+      '.data-local',
       '.totais-resumo',
       '.totais',
       '.cabecalho',
       '.topo',
+      '.titulo-principal',
+      '.paragrafo',
+      'li',
       'tr',
       'thead',
       '.clausula-titulo',
@@ -131,13 +188,13 @@ export const renderHtmlToPdf = async (html: string): Promise<jsPDF | null> => {
       return rect.top + scrollY;
     });
 
-    const scale = 2;
+    const scale = 1.8;
     const canvas = await html2canvas(body, {
       scale,
       backgroundColor: '#ffffff',
       useCORS: true,
-      windowWidth: 794,
-      width: 794,
+      windowWidth: TARGET_WIDTH_PX,
+      width: TARGET_WIDTH_PX,
       height: Math.max(body.scrollHeight, 200),
     });
 
@@ -146,11 +203,11 @@ export const renderHtmlToPdf = async (html: string): Promise<jsPDF | null> => {
     const pageW = pdf.internal.pageSize.getWidth();
     const pageH = pdf.internal.pageSize.getHeight();
 
-    // Margens elegantes e equilibradas na folha A4 (em pt)
-    const marginLeft = 22;
-    const marginRight = 22;
-    const marginTop = 22;
-    const marginBottom = 22;
+    // Margens proporcionais de documento jurídico A4 (em pt)
+    const marginLeft = 24;
+    const marginRight = 24;
+    const marginTop = 24;
+    const marginBottom = 24;
 
     const printableW = pageW - marginLeft - marginRight;
     const printableH = pageH - marginTop - marginBottom;
@@ -175,7 +232,7 @@ export const renderHtmlToPdf = async (html: string): Promise<jsPDF | null> => {
       // Documento cabe integralmente em uma página
       const imgHInPt = fullHeight / pxPerPt;
       pdf.addImage(
-        canvas.toDataURL('image/jpeg', 0.95),
+        canvas.toDataURL('image/jpeg', 0.88),
         'JPEG',
         marginLeft,
         marginTop,
@@ -216,7 +273,7 @@ export const renderHtmlToPdf = async (html: string): Promise<jsPDF | null> => {
             if (!isFirstPage) pdf.addPage();
             const sliceHInPt = remaining / pxPerPt;
             pdf.addImage(
-              sliceCanvas.toDataURL('image/jpeg', 0.95),
+              sliceCanvas.toDataURL('image/jpeg', 0.88),
               'JPEG',
               marginLeft,
               marginTop,
@@ -236,70 +293,77 @@ export const renderHtmlToPdf = async (html: string): Promise<jsPDF | null> => {
           .sort((a, b) => a - b)[0];
 
         if (nextForceBreak) {
-          targetCut = nextForceBreak - 4;
+          targetCut = nextForceBreak - 6;
         } else {
-          // 1. Evita cortar no meio de caixas, tabelas e cabeçalhos mapeados
-          for (const range of canvasAvoidRanges) {
-          const rangeHeight = range.bottom - range.top;
-          // Se o elemento cabe numa página inteira e o corte cruza seu interior
-          if (rangeHeight < maxSliceH * 0.85 && range.top < targetCut && range.bottom > targetCut) {
-            if (range.top > currentOffset + maxSliceH * 0.25) {
-              targetCut = range.top - 6;
-              break;
+          // 1. Evita cortar no meio de caixas, parágrafos, tabelas, assinaturas, rodapés e cabeçalhos
+          for (let pass = 0; pass < 2; pass++) {
+            let moved = false;
+            for (const range of canvasAvoidRanges) {
+              const rangeHeight = range.bottom - range.top;
+              if (rangeHeight < maxSliceH * 0.85 && range.top < targetCut && range.bottom > targetCut) {
+                if (range.top > currentOffset + maxSliceH * 0.25) {
+                  targetCut = range.top - 8;
+                  moved = true;
+                  break;
+                }
+              }
+              if (range.isHeader && range.bottom <= targetCut && range.bottom > targetCut - 90) {
+                if (range.top > currentOffset + maxSliceH * 0.25) {
+                  targetCut = range.top - 8;
+                  moved = true;
+                  break;
+                }
+              }
             }
+            if (!moved) break;
           }
-          // Se for título que ficou nos últimos 80px do rodapé da página
-          if (range.isHeader && range.bottom <= targetCut && range.bottom > targetCut - 80) {
-            if (range.top > currentOffset + maxSliceH * 0.25) {
-              targetCut = range.top - 6;
-              break;
-            }
-          }
-        }
         }
 
-        // 2. Busca uma linha horizontal em branco (sem pixels escuros de texto)
-        const searchMin = Math.max(currentOffset + Math.floor(maxSliceH * 0.65), targetCut - 160);
+        // 2. Busca uma faixa horizontal de pelo menos 4px consecutivos livres de texto
+        const searchMin = Math.max(currentOffset + Math.floor(maxSliceH * 0.65), targetCut - 140);
         const searchMax = Math.min(fullHeight - 1, targetCut);
 
         let bestCut = targetCut;
         let foundBlank = false;
 
-        if (searchMax > searchMin) {
+        if (!nextForceBreak && searchMax > searchMin) {
           const stripH = searchMax - searchMin + 1;
           const imgData = ctx.getImageData(0, searchMin, canvas.width, stripH);
           const data = imgData.data;
 
-          const marginScanX = Math.floor(canvas.width * 0.08);
+          const marginScanX = Math.floor(canvas.width * 0.04);
           const endScanX = canvas.width - marginScanX;
+          let consecutiveBlankRows = 0;
 
-          // Varre de baixo para cima procurando uma linha horizontal livre de texto
+          // Varre de baixo para cima procurando 4 linhas horizontais consecutivas livres de texto
           for (let relY = stripH - 1; relY >= 0; relY--) {
             let darkPixelsCount = 0;
             const rowStart = relY * canvas.width * 4;
 
-            for (let x = marginScanX; x < endScanX; x += 4) {
+            for (let x = marginScanX; x < endScanX; x += 3) {
               const idx = rowStart + x * 4;
               const r = data[idx];
               const g = data[idx + 1];
               const b = data[idx + 2];
               const a = data[idx + 3];
 
-              // Pixel escuro pertencente a caracteres ou linhas de texto (ignora fundos claros, marcas e bordas)
-              if (a > 70 && r < 140 && g < 140 && b < 140) {
+              if (a > 70 && (r < 175 || g < 175 || b < 175)) {
                 darkPixelsCount++;
-                if (darkPixelsCount > 5) {
+                if (darkPixelsCount > 3) {
                   break;
                 }
               }
             }
 
-            // Se a linha tem 5 ou menos pixels escuros (apenas bordas verticais ou espaço em branco),
-            // encontramos um corte seguro entre linhas de texto ou parágrafos
-            if (darkPixelsCount <= 5) {
-              bestCut = searchMin + relY;
-              foundBlank = true;
-              break;
+            if (darkPixelsCount <= 3) {
+              consecutiveBlankRows++;
+              if (consecutiveBlankRows >= 4) {
+                bestCut = searchMin + relY + 2;
+                foundBlank = true;
+                break;
+              }
+            } else {
+              consecutiveBlankRows = 0;
             }
           }
         }
@@ -335,7 +399,7 @@ export const renderHtmlToPdf = async (html: string): Promise<jsPDF | null> => {
         if (!isFirstPage) pdf.addPage();
         const sliceHInPt = sliceH / pxPerPt;
         pdf.addImage(
-          sliceCanvas.toDataURL('image/jpeg', 0.95),
+          sliceCanvas.toDataURL('image/jpeg', 0.88),
           'JPEG',
           marginLeft,
           marginTop,
@@ -356,7 +420,6 @@ export const renderHtmlToPdf = async (html: string): Promise<jsPDF | null> => {
     setTimeout(() => iframe.remove(), 300);
   }
 };
-
 
 /**
  * Renderiza um HTML completo em um iframe oculto e baixa como PDF (A4).

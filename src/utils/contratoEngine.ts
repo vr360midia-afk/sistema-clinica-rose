@@ -1035,27 +1035,28 @@ export async function revogarAutorizacaoProfissional(
 export const gerarRubricaPadraoDra = (nome?: string, cro?: string): string => {
   const nomeExibicao = (nome || 'Dra. Rosangela Santos').trim();
   const croTexto = cro ? ` • CRO ${cro}` : '';
+  const fontSizeRubrica = nomeExibicao.length > 22 ? 22 : nomeExibicao.length > 16 ? 25 : 28;
 
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 380 100" width="380" height="100">
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 100" width="460" height="100">
     <!-- Traço gestual inicial fluido da caneta -->
-    <path d="M 28,60 C 42,24 64,28 76,52 C 86,70 104,66 120,46 C 138,24 154,38 170,54 C 188,72 216,48 238,44 C 265,40 295,54 322,46 C 334,42 344,34 352,40" 
+    <path d="M 28,60 C 42,24 64,28 76,52 C 86,70 104,66 120,46 C 138,24 154,38 170,54 C 188,72 216,48 238,44 C 285,40 345,54 395,46 C 414,42 426,34 434,40" 
           fill="none" stroke="#0f172a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" opacity="0.6"/>
     
     <!-- Assinatura caligráfica legível e refinada -->
     <text x="32" y="56" 
           font-family="'Brush Script MT', 'Dancing Script', 'Caveat', 'Great Vibes', 'Segoe Script', cursive, sans-serif" 
-          font-size="30" 
+          font-size="${fontSizeRubrica}" 
           font-weight="600" 
           font-style="italic" 
           fill="#0f172a" 
-          letter-spacing="0.5px">
+          letter-spacing="0.4px">
       ${nomeExibicao}
     </text>
     
     <!-- Sublinhado orgânico de rubrica -->
-    <path d="M 26,68 Q 155,80 300,66 T 352,58" 
+    <path d="M 26,68 Q 195,80 375,66 T 432,58" 
           fill="none" stroke="#0f172a" stroke-width="2.2" stroke-linecap="round" opacity="0.85"/>
-    <path d="M 110,76 Q 205,82 320,72" 
+    <path d="M 110,76 Q 245,82 390,72" 
           fill="none" stroke="#0f172a" stroke-width="1.2" stroke-linecap="round" opacity="0.45"/>
           
     <!-- Chancela digital discreta e segura -->
@@ -3215,6 +3216,7 @@ export const gerarHtmlContrato = (snapshot: ContratoSnapshot): string => {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="format-detection" content="telephone=no, date=no, address=no, email=no" />
   <title>Contrato de Prestação de Serviços Odontológicos - ${paciente.nome}</title>
   <style>
     @page {
@@ -3222,14 +3224,22 @@ export const gerarHtmlContrato = (snapshot: ContratoSnapshot): string => {
       margin: 12mm 14mm 12mm 14mm;
     }
     * { box-sizing: border-box; }
+    html, body {
+      -webkit-text-size-adjust: 100%;
+      text-size-adjust: 100%;
+    }
     body {
       font-family: 'Times New Roman', Times, Georgia, serif;
-      font-size: 12.5px;
-      line-height: 1.48;
+      font-size: 12px;
+      line-height: 1.44;
       color: #111827;
       background: #ffffff;
       margin: 0;
-      padding: 16px 20px;
+      padding: 14px 18px;
+    }
+    a[href^="tel"], a[x-apple-data-detectors] {
+      color: inherit !important;
+      text-decoration: none !important;
     }
     .contrato-container {
       max-width: 100%;
@@ -3436,13 +3446,15 @@ export const gerarHtmlContrato = (snapshot: ContratoSnapshot): string => {
       margin-top: 2px;
     }
     .rodape-documento {
-      margin-top: 20px;
+      margin-top: 16px;
       padding-top: 8px;
       border-top: 1px solid #e5e7eb;
       text-align: center;
-      font-size: 9.5px;
+      font-size: 9px;
       color: #9ca3af;
       font-family: Arial, sans-serif;
+      page-break-inside: avoid !important;
+      break-inside: avoid !important;
     }
     @media screen and (max-width: 640px) {
       body {

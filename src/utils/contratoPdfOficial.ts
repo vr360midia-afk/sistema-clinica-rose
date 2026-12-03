@@ -110,7 +110,7 @@ export async function curarEGerarPdfOficial5Paginas(
 
     const html = gerarHtmlContrato(snapshot);
     const freshBlob = await generateHtmlPdfBlob(html);
-    if (!freshBlob || freshBlob.size < 500_000) return null;
+    if (!freshBlob || freshBlob.size < 80_000) return null;
 
     // Persiste no Supabase Storage para garantir que futuros downloads e visualizadores recebam os 5 páginas
     try {
@@ -177,11 +177,11 @@ export async function obterPdfContratoOficialDefinitivo(
         .download(p);
 
       if (!dlErr && blob && blob.size > 1000) {
-        // Se o arquivo for o resumo de 2 páginas (< 1.2MB) e temos os dados do contrato,
-        // promove para o padrão oficial formal de 5 páginas idêntico ao modelo de referência
-        if (blob.size < 1_200_000 && rawSnap && (rawSnap.contratoId || identificador)) {
+        // Detecta arquivo legado condensado (< 300KB) OU arquivo inflado por font-boosting mobile (> 4.5MB, ex: 10.9MB / 12 págs no iOS Safari)
+        const precisaCurarProporcao = blob.size < 300_000 || blob.size > 4_500_000;
+        if (precisaCurarProporcao && rawSnap && (rawSnap.contratoId || identificador)) {
           const promovido = await curarEGerarPdfOficial5Paginas(identificador, rawSnap, p);
-          if (promovido && promovido.tamanho >= 1_200_000) {
+          if (promovido && promovido.tamanho >= 80_000 && promovido.tamanho <= 4_500_000) {
             return promovido;
           }
         }
@@ -232,10 +232,11 @@ export async function obterPdfContratoOficialDefinitivo(
       if (res.ok) {
         const blob = await res.blob();
         if (blob && blob.size > 1000) {
-          // Validação de fidelidade do padrão de 5 páginas
-          if (blob.size < 1_200_000 && rawSnap && (rawSnap.contratoId || identificador)) {
+          // Validação de fidelidade e proporção A4 (cura arquivos condensados < 300KB ou inflados mobile > 4.5MB)
+          const precisaCurarProporcao = blob.size < 300_000 || blob.size > 4_500_000;
+          if (precisaCurarProporcao && rawSnap && (rawSnap.contratoId || identificador)) {
             const promovido = await curarEGerarPdfOficial5Paginas(identificador, rawSnap, candidatePaths[0]);
-            if (promovido && promovido.tamanho >= 1_200_000) {
+            if (promovido && promovido.tamanho >= 80_000 && promovido.tamanho <= 4_500_000) {
               return promovido;
             }
           }
@@ -267,9 +268,10 @@ export async function obterPdfContratoOficialDefinitivo(
           if (res.ok) {
             const blob = await res.blob();
             if (blob && blob.size > 1000) {
-              if (blob.size < 1_200_000 && rawSnap && (rawSnap.contratoId || identificador)) {
+              const precisaCurarProporcao = blob.size < 300_000 || blob.size > 4_500_000;
+              if (precisaCurarProporcao && rawSnap && (rawSnap.contratoId || identificador)) {
                 const promovido = await curarEGerarPdfOficial5Paginas(identificador, rawSnap, p);
-                if (promovido && promovido.tamanho >= 1_200_000) {
+                if (promovido && promovido.tamanho >= 80_000 && promovido.tamanho <= 4_500_000) {
                   return promovido;
                 }
               }
