@@ -84,6 +84,7 @@ import type { SignatureData } from '@/components/signature/DigitalSignature';
 import {
   mapearDadosContrato,
   gerarHtmlContrato,
+  isImagemAssinaturaValida,
   ContratoSnapshot,
   ContratoParcela,
   ContratoClausulaPersonalizada,
@@ -936,18 +937,39 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
     !contratoVisualizacao?.assinadoEm
   );
 
+  // Resolve o HTML fiel de um documento assinado/persistido sem jamais alterar o banco ou recalcular valores em memória.
+  // Se o paciente assinou pelo link público e o HTML gravado em `conteudo` ainda não continha a imagem da assinatura
+  // que já existe no snapshot imutável (`itens`), renderiza fielmente a partir do snapshot congelado do banco.
+  const obterHtmlFielDocumentoPersistido = useCallback((doc?: DocumentoClinico | null): string => {
+    if (!doc) return '';
+    const htmlSalvo = doc.conteudo || '';
+    const snapSalvo = (doc.itens && typeof doc.itens === 'object' ? doc.itens : null) as ContratoSnapshot | null;
+    if (!snapSalvo) return htmlSalvo;
+
+    const pacSig = snapSalvo.assinaturaPaciente?.assinaturaData;
+    const dentSig = snapSalvo.assinaturaDentista?.assinaturaData;
+    const pacFaltandoNoHtml = isImagemAssinaturaValida(pacSig) && !htmlSalvo.includes(String(pacSig).slice(0, 64));
+    const dentFaltandoNoHtml = isImagemAssinaturaValida(dentSig) && !htmlSalvo.includes(String(dentSig).slice(0, 64));
+
+    if (!htmlSalvo || pacFaltandoNoHtml || dentFaltandoNoHtml) {
+      return gerarHtmlContrato(snapSalvo);
+    }
+    return htmlSalvo;
+  }, []);
+
   // HTML da prévia exibido nos visualizadores (Padrão A4 e Modo Tela Cheia):
-  // 1. Contratos formalizados com assinatura do paciente NUNCA exibem HTML recalculado em memória (preserva imutabilidade legal)
+  // 1. Contratos formalizados com assinatura do paciente NUNCA exibem HTML recalculado de rascunho em memória
+  //    (usam exclusivamente o documento/snapshot imutável persistido no banco, garantindo ambas as assinaturas visíveis)
   // 2. Em contratos em elaboração/não assinados, exibe o HTML em tempo real gerado pelo motor com as condições atuais
   const htmlPreview = useMemo(() => {
     if (hasAssinaturaPaciente || contratoVisualizacao?.assinadoEm) {
-      return contratoVisualizacao?.conteudo || '';
+      return obterHtmlFielDocumentoPersistido(contratoVisualizacao);
     }
     if (htmlContratoAtual) {
       return htmlContratoAtual;
     }
     return contratoVisualizacao?.conteudo || '';
-  }, [hasAssinaturaPaciente, contratoVisualizacao, htmlContratoAtual]);
+  }, [hasAssinaturaPaciente, contratoVisualizacao, htmlContratoAtual, obterHtmlFielDocumentoPersistido]);
 
   // Validação de campos cadastrais indispensáveis
   const pendenciasCadastrais = useMemo(() => {
@@ -1536,14 +1558,14 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
     }
 
     // 2. Determina o HTML oficial: se passado explicitamente (ex: histórico), valida se corresponde a documento persistido;
-    // caso contrário, utiliza estritamente o conteúdo persistido do contrato atual no banco de dados.
+    // caso contrário, utiliza estritamente o documento imutável persistido no banco (com assinaturas sincronizadas do snapshot).
     let htmlOficial: string | null = null;
     if (htmlParaBaixar) {
-      const docEncontrado = documentos.find((d) => d.conteudo === htmlParaBaixar);
-      if (docEncontrado && docEncontrado.conteudo) {
-        htmlOficial = docEncontrado.conteudo;
-      } else if (contratoVisualizacao && contratoVisualizacao.conteudo === htmlParaBaixar) {
-        htmlOficial = contratoVisualizacao.conteudo;
+      const docEncontrado = documentos.find((d) => d.conteudo === htmlParaBaixar || obterHtmlFielDocumentoPersistido(d) === htmlParaBaixar);
+      if (docEncontrado) {
+        htmlOficial = obterHtmlFielDocumentoPersistido(docEncontrado);
+      } else if (contratoVisualizacao && (contratoVisualizacao.conteudo === htmlParaBaixar || obterHtmlFielDocumentoPersistido(contratoVisualizacao) === htmlParaBaixar)) {
+        htmlOficial = obterHtmlFielDocumentoPersistido(contratoVisualizacao);
       } else {
         toast.error('Download bloqueado: o documento informado não está gravado no sistema.', {
           description: 'Todas as ações oficiais exigem documento formalmente persistido no banco de dados.',
@@ -1551,13 +1573,13 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
         return;
       }
     } else {
-      if (!contratoVisualizacao?.conteudo) {
+      if (!contratoVisualizacao?.conteudo && !contratoVisualizacao?.itens) {
         toast.warning('Grave o contrato no sistema antes de baixar o PDF oficial.', {
           description: 'Não é possível emitir PDF oficial de uma minuta ainda não gravada.',
         });
         return;
       }
-      htmlOficial = contratoVisualizacao.conteudo;
+      htmlOficial = obterHtmlFielDocumentoPersistido(contratoVisualizacao);
     }
 
     if (!htmlOficial) {
@@ -1609,14 +1631,14 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
     }
 
     // 2. Determina o HTML oficial: se passado explicitamente (ex: histórico), valida se corresponde a documento persistido;
-    // caso contrário, utiliza estritamente o conteúdo persistido do contrato atual no banco de dados.
+    // caso contrário, utiliza estritamente o documento imutável persistido no banco (com assinaturas sincronizadas do snapshot).
     let htmlOficial: string | null = null;
     if (htmlParaImprimir) {
-      const docEncontrado = documentos.find((d) => d.conteudo === htmlParaImprimir);
-      if (docEncontrado && docEncontrado.conteudo) {
-        htmlOficial = docEncontrado.conteudo;
-      } else if (contratoVisualizacao && contratoVisualizacao.conteudo === htmlParaImprimir) {
-        htmlOficial = contratoVisualizacao.conteudo;
+      const docEncontrado = documentos.find((d) => d.conteudo === htmlParaImprimir || obterHtmlFielDocumentoPersistido(d) === htmlParaImprimir);
+      if (docEncontrado) {
+        htmlOficial = obterHtmlFielDocumentoPersistido(docEncontrado);
+      } else if (contratoVisualizacao && (contratoVisualizacao.conteudo === htmlParaImprimir || obterHtmlFielDocumentoPersistido(contratoVisualizacao) === htmlParaImprimir)) {
+        htmlOficial = obterHtmlFielDocumentoPersistido(contratoVisualizacao);
       } else {
         toast.error('Impressão bloqueada: o documento informado não está gravado no sistema.', {
           description: 'Todas as ações oficiais exigem documento formalmente persistido no banco de dados.',
@@ -1624,13 +1646,13 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
         return;
       }
     } else {
-      if (!contratoVisualizacao?.conteudo) {
+      if (!contratoVisualizacao?.conteudo && !contratoVisualizacao?.itens) {
         toast.warning('Grave o contrato no sistema antes de imprimir o documento oficial.', {
           description: 'Não é possível imprimir documento oficial de uma minuta ainda não gravada.',
         });
         return;
       }
-      htmlOficial = contratoVisualizacao.conteudo;
+      htmlOficial = obterHtmlFielDocumentoPersistido(contratoVisualizacao);
     }
 
     if (!htmlOficial) return;

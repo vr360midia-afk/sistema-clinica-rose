@@ -190,6 +190,20 @@ const PatientDocuments = ({ patient }: PatientDocumentsProps) => {
     await uploadFiles(Array.from(e.dataTransfer.files || []));
   };
 
+  const buildCandidatePaths = (rawPath: string): string[] => {
+    const clean = rawPath.replace(/^.*?documentos-pacientes\//, '').replace(/^\/+/, '').trim();
+    const candidates = [clean];
+    const m = clean.match(/^contratos\/([^/]+)\/(.+)$/i);
+    if (m) {
+      const cid = m[1];
+      const canonical = `contratos/${cid}/Contrato_Assinado_${cid}.pdf`;
+      const formalizado = `contratos/${cid}/contrato_formalizado.pdf`;
+      if (!candidates.includes(canonical)) candidates.push(canonical);
+      if (!candidates.includes(formalizado)) candidates.push(formalizado);
+    }
+    return candidates;
+  };
+
   const openDocument = async (documento: any, download = false) => {
     try {
       const filePath = documento.arquivo || documento.url;
@@ -202,30 +216,41 @@ const PatientDocuments = ({ patient }: PatientDocumentsProps) => {
         return;
       }
 
+      const candidatePaths = buildCandidatePaths(filePath);
+
       // Se for download direto, baixa o Blob oficial arquivado no Storage garantindo o binário idêntico
       if (download) {
-        const { data: blob, error: dlErr } = await supabase.storage
-          .from(BUCKET)
-          .download(filePath);
-        if (!dlErr && blob) {
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          const ext = filePath.endsWith('.pdf') ? '.pdf' : '';
-          a.download = documento.nome?.endsWith(ext) ? documento.nome : `${documento.nome}${ext}`;
-          document.body.appendChild(a);
-          a.click();
-          document.body.removeChild(a);
-          URL.revokeObjectURL(url);
-          return;
+        for (const p of candidatePaths) {
+          const { data: blob, error: dlErr } = await supabase.storage
+            .from(BUCKET)
+            .download(p);
+          if (!dlErr && blob) {
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            const ext = p.endsWith('.pdf') ? '.pdf' : '';
+            a.download = documento.nome?.endsWith(ext) ? documento.nome : `${documento.nome}${ext}`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            return;
+          }
         }
       }
 
-      const { data, error } = await supabase.storage
-        .from(BUCKET)
-        .createSignedUrl(filePath, 300, download ? { download: documento.nome } : undefined);
-      if (error || !data) throw error || new Error('Falha ao gerar link');
-      window.open(data.signedUrl, '_blank');
+      let lastErr: any = null;
+      for (const p of candidatePaths) {
+        const { data, error } = await supabase.storage
+          .from(BUCKET)
+          .createSignedUrl(p, 300, download ? { download: documento.nome } : undefined);
+        if (!error && data?.signedUrl) {
+          window.open(data.signedUrl, '_blank');
+          return;
+        }
+        lastErr = error;
+      }
+      throw lastErr || new Error('Arquivo oficial não localizado no Storage privado');
     } catch (err: any) {
       toast.error('Não foi possível abrir o arquivo', { description: err.message });
     }

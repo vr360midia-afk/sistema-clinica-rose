@@ -1352,6 +1352,369 @@ async function localizarContratoCompativelBase(
   return res.doc;
 }
 
+const PLACEHOLDER_PNG_1X1_SERVIDOR =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+function isImagemAssinaturaValidaServidor(val: unknown): boolean {
+  if (!val || typeof val !== "string") return false;
+  const s = val.trim();
+  if (!s) return false;
+  if (s.includes(PLACEHOLDER_PNG_1X1_SERVIDOR)) return false;
+
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(s)) {
+    const payload = s.split(",")[1] || "";
+    return payload.length >= 180;
+  }
+  if (/^data:image\/svg\+xml(;charset=[^;,]+)?(;utf8|;base64)?,/i.test(s)) {
+    const payload = s.split(",")[1] || "";
+    return payload.length >= 40;
+  }
+  return false;
+}
+
+function extrairDimensoesRasterBase64(dataUrl: string): { width: number; height: number; format: "PNG" | "JPEG" | "WEBP" } | null {
+  try {
+    const m = dataUrl.match(/^data:image\/(png|jpeg|jpg|webp);base64,(.+)$/i);
+    if (!m) return null;
+    const rawFmt = m[1].toLowerCase();
+    const format: "PNG" | "JPEG" | "WEBP" = rawFmt === "png" ? "PNG" : rawFmt === "webp" ? "WEBP" : "JPEG";
+    const binStr = atob(m[2].slice(0, 4096));
+    const bytes = new Uint8Array(binStr.length);
+    for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+
+    if (format === "PNG" && bytes.length >= 24 && bytes[0] === 0x89 && bytes[1] === 0x50) {
+      const width = ((bytes[16] << 24) | (bytes[17] << 16) | (bytes[18] << 8) | bytes[19]) >>> 0;
+      const height = ((bytes[20] << 24) | (bytes[21] << 16) | (bytes[22] << 8) | bytes[23]) >>> 0;
+      if (width > 1 && height > 1) return { width, height, format };
+      return null;
+    }
+
+    if (format === "JPEG" && bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
+      let idx = 2;
+      while (idx + 9 < bytes.length) {
+        if (bytes[idx] !== 0xff) break;
+        const marker = bytes[idx + 1];
+        const segLen = (bytes[idx + 2] << 8) | bytes[idx + 3];
+        if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
+          const height = (bytes[idx + 5] << 8) | bytes[idx + 6];
+          const width = (bytes[idx + 7] << 8) | bytes[idx + 8];
+          if (width > 1 && height > 1) return { width, height, format };
+          break;
+        }
+        if (segLen < 2) break;
+        idx += 2 + segLen;
+      }
+      return { width: 380, height: 120, format };
+    }
+
+    return { width: 380, height: 120, format };
+  } catch (_) {
+    return null;
+  }
+}
+
+function parseCorSvgRgb(cor?: string | null): [number, number, number] {
+  if (!cor) return [15, 23, 42];
+  const s = cor.trim();
+  const hex6 = s.match(/^#([0-9a-f]{6})$/i);
+  if (hex6) {
+    const n = parseInt(hex6[1], 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  const hex3 = s.match(/^#([0-9a-f]{3})$/i);
+  if (hex3) {
+    const h = hex3[1];
+    return [parseInt(h[0] + h[0], 16), parseInt(h[1] + h[1], 16), parseInt(h[2] + h[2], 16)];
+  }
+  const rgb = s.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+  if (rgb) return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
+  return [15, 23, 42];
+}
+
+function desenharSvgAssinaturaNoPdf(
+  pdf: any,
+  svgDataUrl: string,
+  boxX: number,
+  boxY: number,
+  boxW: number,
+  boxH: number
+): boolean {
+  try {
+    const commaIdx = svgDataUrl.indexOf(",");
+    if (commaIdx < 0) return false;
+    const header = svgDataUrl.slice(0, commaIdx).toLowerCase();
+    const bodyRaw = svgDataUrl.slice(commaIdx + 1);
+    const svgText = header.includes(";base64") ? atob(bodyRaw) : decodeURIComponent(bodyRaw);
+    if (!svgText || !svgText.includes("<svg")) return false;
+
+    let vbX = 0, vbY = 0, vbW = 380, vbH = 100;
+    const vbMatch = svgText.match(/viewBox=["']\s*([-\d.]+)[,\s]+([-\d.]+)[,\s]+([-\d.]+)[,\s]+([-\d.]+)\s*["']/i);
+    if (vbMatch) {
+      vbX = parseFloat(vbMatch[1]) || 0;
+      vbY = parseFloat(vbMatch[2]) || 0;
+      vbW = parseFloat(vbMatch[3]) || 380;
+      vbH = parseFloat(vbMatch[4]) || 100;
+    } else {
+      const wM = svgText.match(/\bwidth=["']\s*([\d.]+)/i);
+      const hM = svgText.match(/\bheight=["']\s*([\d.]+)/i);
+      if (wM) vbW = parseFloat(wM[1]) || 380;
+      if (hM) vbH = parseFloat(hM[1]) || 100;
+    }
+    if (vbW <= 0 || vbH <= 0) return false;
+
+    const scale = Math.min(boxW / vbW, boxH / vbH);
+    const drawW = vbW * scale;
+    const drawH = vbH * scale;
+    const ox = boxX + (boxW - drawW) / 2;
+    const oy = boxY + (boxH - drawH) / 2;
+    const tx = (x: number) => ox + (x - vbX) * scale;
+    const ty = (y: number) => oy + (y - vbY) * scale;
+
+    let drewSomething = false;
+
+    // 1. Renderiza elementos <path d="...">
+    const pathRegex = /<path\b([^>]*)\/?>/gi;
+    let pMatch: RegExpExecArray | null;
+    while ((pMatch = pathRegex.exec(svgText)) !== null) {
+      const attrs = pMatch[1] || "";
+      const dMatch = attrs.match(/\bd=["']([^"']+)["']/i);
+      if (!dMatch) continue;
+      const strokeAttr = attrs.match(/\bstroke=["']([^"']+)["']/i)?.[1];
+      if (strokeAttr && strokeAttr.trim().toLowerCase() === "none") continue;
+      const swAttr = parseFloat(attrs.match(/\bstroke-width=["']([^"']+)["']/i)?.[1] || "2.2");
+      const [r, g, b] = parseCorSvgRgb(strokeAttr || "#0f172a");
+      pdf.setDrawColor(r, g, b);
+      pdf.setLineWidth(Math.max(0.65, Math.min(2.2, swAttr * scale * 1.15)));
+
+      const tokens = dMatch[1].match(/[a-zA-Z]|[-+]?(?:\d*\.\d+|\d+)(?:e[-+]?\d+)?/g) || [];
+      let i = 0;
+      let cmd = "";
+      let cx = 0, cy = 0, sx = 0, sy = 0;
+      let lastCpX = 0, lastCpY = 0, lastCmd = "";
+
+      const nextNum = () => (i < tokens.length ? parseFloat(tokens[i++]) : 0);
+      const isCmd = (t: string) => /^[a-zA-Z]$/.test(t);
+
+      while (i < tokens.length) {
+        if (isCmd(tokens[i])) {
+          cmd = tokens[i++];
+        }
+        if (cmd === "M" || cmd === "m") {
+          const x = nextNum();
+          const y = nextNum();
+          cx = cmd === "m" ? cx + x : x;
+          cy = cmd === "m" ? cy + y : y;
+          sx = cx;
+          sy = cy;
+          lastCmd = cmd;
+          cmd = cmd === "m" ? "l" : "L";
+        } else if (cmd === "L" || cmd === "l") {
+          const x = nextNum();
+          const y = nextNum();
+          const nx = cmd === "l" ? cx + x : x;
+          const ny = cmd === "l" ? cy + y : y;
+          pdf.line(tx(cx), ty(cy), tx(nx), ty(ny));
+          cx = nx;
+          cy = ny;
+          lastCmd = cmd;
+          drewSomething = true;
+        } else if (cmd === "H" || cmd === "h") {
+          const x = nextNum();
+          const nx = cmd === "h" ? cx + x : x;
+          pdf.line(tx(cx), ty(cy), tx(nx), ty(cy));
+          cx = nx;
+          lastCmd = cmd;
+          drewSomething = true;
+        } else if (cmd === "V" || cmd === "v") {
+          const y = nextNum();
+          const ny = cmd === "v" ? cy + y : y;
+          pdf.line(tx(cx), ty(cy), tx(cx), ty(ny));
+          cy = ny;
+          lastCmd = cmd;
+          drewSomething = true;
+        } else if (cmd === "C" || cmd === "c") {
+          const x1 = nextNum(), y1 = nextNum();
+          const x2 = nextNum(), y2 = nextNum();
+          const x = nextNum(), y = nextNum();
+          const ax1 = cmd === "c" ? cx + x1 : x1, ay1 = cmd === "c" ? cy + y1 : y1;
+          const ax2 = cmd === "c" ? cx + x2 : x2, ay2 = cmd === "c" ? cy + y2 : y2;
+          const ax = cmd === "c" ? cx + x : x, ay = cmd === "c" ? cy + y : y;
+          let px = cx, py = cy;
+          const steps = 12;
+          for (let s = 1; s <= steps; s++) {
+            const t = s / steps;
+            const mt = 1 - t;
+            const nx = mt * mt * mt * cx + 3 * mt * mt * t * ax1 + 3 * mt * t * t * ax2 + t * t * t * ax;
+            const ny = mt * mt * mt * cy + 3 * mt * mt * t * ay1 + 3 * mt * t * t * ay2 + t * t * t * ay;
+            pdf.line(tx(px), ty(py), tx(nx), ty(ny));
+            px = nx;
+            py = ny;
+          }
+          lastCpX = ax2;
+          lastCpY = ay2;
+          cx = ax;
+          cy = ay;
+          lastCmd = cmd;
+          drewSomething = true;
+        } else if (cmd === "S" || cmd === "s") {
+          const x2 = nextNum(), y2 = nextNum();
+          const x = nextNum(), y = nextNum();
+          const ax1 = /[CcSs]/.test(lastCmd) ? 2 * cx - lastCpX : cx;
+          const ay1 = /[CcSs]/.test(lastCmd) ? 2 * cy - lastCpY : cy;
+          const ax2 = cmd === "s" ? cx + x2 : x2, ay2 = cmd === "s" ? cy + y2 : y2;
+          const ax = cmd === "s" ? cx + x : x, ay = cmd === "s" ? cy + y : y;
+          let px = cx, py = cy;
+          const steps = 12;
+          for (let s = 1; s <= steps; s++) {
+            const t = s / steps;
+            const mt = 1 - t;
+            const nx = mt * mt * mt * cx + 3 * mt * mt * t * ax1 + 3 * mt * t * t * ax2 + t * t * t * ax;
+            const ny = mt * mt * mt * cy + 3 * mt * mt * t * ay1 + 3 * mt * t * t * ay2 + t * t * t * ay;
+            pdf.line(tx(px), ty(py), tx(nx), ty(ny));
+            px = nx;
+            py = ny;
+          }
+          lastCpX = ax2;
+          lastCpY = ay2;
+          cx = ax;
+          cy = ay;
+          lastCmd = cmd;
+          drewSomething = true;
+        } else if (cmd === "Q" || cmd === "q") {
+          const x1 = nextNum(), y1 = nextNum();
+          const x = nextNum(), y = nextNum();
+          const ax1 = cmd === "q" ? cx + x1 : x1, ay1 = cmd === "q" ? cy + y1 : y1;
+          const ax = cmd === "q" ? cx + x : x, ay = cmd === "q" ? cy + y : y;
+          let px = cx, py = cy;
+          const steps = 10;
+          for (let s = 1; s <= steps; s++) {
+            const t = s / steps;
+            const mt = 1 - t;
+            const nx = mt * mt * cx + 2 * mt * t * ax1 + t * t * ax;
+            const ny = mt * mt * cy + 2 * mt * t * ay1 + t * t * ay;
+            pdf.line(tx(px), ty(py), tx(nx), ty(ny));
+            px = nx;
+            py = ny;
+          }
+          lastCpX = ax1;
+          lastCpY = ay1;
+          cx = ax;
+          cy = ay;
+          lastCmd = cmd;
+          drewSomething = true;
+        } else if (cmd === "T" || cmd === "t") {
+          const x = nextNum(), y = nextNum();
+          const ax1 = /[QqTt]/.test(lastCmd) ? 2 * cx - lastCpX : cx;
+          const ay1 = /[QqTt]/.test(lastCmd) ? 2 * cy - lastCpY : cy;
+          const ax = cmd === "t" ? cx + x : x, ay = cmd === "t" ? cy + y : y;
+          let px = cx, py = cy;
+          const steps = 10;
+          for (let s = 1; s <= steps; s++) {
+            const t = s / steps;
+            const mt = 1 - t;
+            const nx = mt * mt * cx + 2 * mt * t * ax1 + t * t * ax;
+            const ny = mt * mt * cy + 2 * mt * t * ay1 + t * t * ay;
+            pdf.line(tx(px), ty(py), tx(nx), ty(ny));
+            px = nx;
+            py = ny;
+          }
+          lastCpX = ax1;
+          lastCpY = ay1;
+          cx = ax;
+          cy = ay;
+          lastCmd = cmd;
+          drewSomething = true;
+        } else if (cmd === "Z" || cmd === "z") {
+          if (cx !== sx || cy !== sy) {
+            pdf.line(tx(cx), ty(cy), tx(sx), ty(sy));
+            cx = sx;
+            cy = sy;
+            drewSomething = true;
+          }
+          lastCmd = cmd;
+        } else {
+          i++;
+        }
+      }
+    }
+
+    // 2. Renderiza elementos <polyline> e <line>
+    const polyRegex = /<polyline\b([^>]*)\/?>/gi;
+    let plMatch: RegExpExecArray | null;
+    while ((plMatch = polyRegex.exec(svgText)) !== null) {
+      const attrs = plMatch[1] || "";
+      const ptsStr = attrs.match(/\bpoints=["']([^"']+)["']/i)?.[1];
+      if (!ptsStr) continue;
+      const nums = (ptsStr.match(/[-+]?(?:\d*\.\d+|\d+)/g) || []).map(Number);
+      if (nums.length < 4) continue;
+      const [r, g, b] = parseCorSvgRgb(attrs.match(/\bstroke=["']([^"']+)["']/i)?.[1] || "#0f172a");
+      const sw = parseFloat(attrs.match(/\bstroke-width=["']([^"']+)["']/i)?.[1] || "2");
+      pdf.setDrawColor(r, g, b);
+      pdf.setLineWidth(Math.max(0.65, Math.min(2.2, sw * scale * 1.15)));
+      for (let j = 2; j < nums.length; j += 2) {
+        pdf.line(tx(nums[j - 2]), ty(nums[j - 1]), tx(nums[j]), ty(nums[j + 1]));
+      }
+      drewSomething = true;
+    }
+
+    // 3. Renderiza elementos <text> (ex.: assinatura caligráfica / rubrica com texto SVG)
+    const textRegex = /<text\b([^>]*)>([\s\S]*?)<\/text>/gi;
+    let tMatch: RegExpExecArray | null;
+    while ((tMatch = textRegex.exec(svgText)) !== null) {
+      const attrs = tMatch[1] || "";
+      const content = (tMatch[2] || "").replace(/<[^>]+>/g, "").trim();
+      if (!content) continue;
+      const x = parseFloat(attrs.match(/\bx=["']([^"']+)["']/i)?.[1] || String(vbW / 2));
+      const y = parseFloat(attrs.match(/\by=["']([^"']+)["']/i)?.[1] || String(vbH * 0.65));
+      const fs = parseFloat(attrs.match(/\bfont-size=["']([^"']+)["']/i)?.[1] || "22");
+      const fill = attrs.match(/\bfill=["']([^"']+)["']/i)?.[1] || "#0f172a";
+      const anchor = attrs.match(/\btext-anchor=["']([^"']+)["']/i)?.[1]?.toLowerCase() || "start";
+      const isItalic = /italic|cursive|script|brush/i.test(attrs);
+      const [r, g, b] = parseCorSvgRgb(fill);
+      pdf.setTextColor(r, g, b);
+      pdf.setFont("times", isItalic ? "italic" : "normal");
+      pdf.setFontSize(Math.max(6, Math.min(18, fs * scale * 1.1)));
+      const align = anchor === "middle" ? "center" : anchor === "end" ? "right" : "left";
+      pdf.text(content, tx(x), ty(y), { align });
+      drewSomething = true;
+    }
+
+    return drewSomething;
+  } catch (_) {
+    return false;
+  }
+}
+
+function desenharAssinaturaNoPdf(
+  pdf: any,
+  sigData: unknown,
+  boxX: number,
+  boxY: number,
+  boxW: number,
+  boxH: number
+): boolean {
+  if (!isImagemAssinaturaValidaServidor(sigData)) return false;
+  const s = String(sigData).trim();
+
+  if (/^data:image\/svg\+xml/i.test(s)) {
+    return desenharSvgAssinaturaNoPdf(pdf, s, boxX, boxY, boxW, boxH);
+  }
+
+  const dims = extrairDimensoesRasterBase64(s);
+  if (!dims) return false;
+  try {
+    const scale = Math.min(boxW / dims.width, boxH / dims.height);
+    const drawW = Math.max(10, dims.width * scale);
+    const drawH = Math.max(8, dims.height * scale);
+    const drawX = boxX + (boxW - drawW) / 2;
+    const drawY = boxY + (boxH - drawH); // alinha elegantemente acima da linha de assinatura
+    pdf.addImage(s, dims.format, drawX, drawY, drawW, drawH);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 // GERADOR DE PDF SERVER-SIDE NATIVO E DETERMINÍSTICO (Deno / jsPDF)
 function gerarPdfServidorContrato(snap: any, docClinico?: any): Uint8Array {
   const pdf = new jsPDF({ unit: "pt", format: "a4" });
@@ -1846,12 +2209,14 @@ function gerarPdfServidorContrato(snap: any, docClinico?: any): Uint8Array {
   pdf.text(`${dentistaNome} (${dentistaCro})`, margin + 10, y + 25);
   pdf.text("Assinatura eletrônica com autorização prévia ativa", margin + 10, y + 34);
 
-  // Imagem assinatura dentista (se disponível)
+  // Imagem assinatura dentista (raster PNG/JPEG/WEBP com proporção preservada OU vetor SVG)
   const sigDentista = snap.assinaturaDentista?.assinaturaData;
-  if (sigDentista && typeof sigDentista === "string" && sigDentista.startsWith("data:image/")) {
-    try {
-      pdf.addImage(sigDentista, "PNG", margin + 14, y + 40, boxW - 28, 45);
-    } catch (_) {}
+  const desenhouDentista = desenharAssinaturaNoPdf(pdf, sigDentista, margin + 12, y + 38, boxW - 24, 50);
+  if (!desenhouDentista && snap.assinaturaDentista?.dataHora) {
+    pdf.setFont("helvetica", "italic");
+    pdf.setFontSize(6.5);
+    pdf.setTextColor(100, 116, 139);
+    pdf.text("Assinatura eletrônica registrada (imagem gráfica indisponível)", margin + 12, y + 72);
   }
 
   pdf.setDrawColor(203, 213, 225);
@@ -1878,12 +2243,15 @@ function gerarPdfServidorContrato(snap: any, docClinico?: any): Uint8Array {
   pdf.text(`${pacNome} - CPF: ${pacCpf}`, pX + 10, y + 25);
   pdf.text("Assinado eletronicamente via autenticação por token seguro", pX + 10, y + 34);
 
-  // Imagem assinatura paciente
-  const sigPac = snap.assinaturaPaciente?.assinaturaData || docClinico?.assinatura_data;
-  if (sigPac && typeof sigPac === "string" && sigPac.startsWith("data:image/")) {
-    try {
-      pdf.addImage(sigPac, "PNG", pX + 14, y + 40, boxW - 28, 45);
-    } catch (_) {}
+  // Imagem assinatura paciente (raster PNG/JPEG/WEBP com proporção preservada OU vetor SVG)
+  // Nota: docClinico.assinatura_data é coluna timestamptz (nunca imagem), portanto não é usado aqui.
+  const sigPac = snap.assinaturaPaciente?.assinaturaData;
+  const desenhouPaciente = desenharAssinaturaNoPdf(pdf, sigPac, pX + 12, y + 38, boxW - 24, 50);
+  if (!desenhouPaciente && (snap.assinaturaPaciente?.dataHora || docClinico?.assinado_em)) {
+    pdf.setFont("helvetica", "italic");
+    pdf.setFontSize(6.5);
+    pdf.setTextColor(100, 116, 139);
+    pdf.text("Assinatura eletrônica registrada (imagem gráfica indisponível)", pX + 12, y + 72);
   }
 
   pdf.setDrawColor(203, 213, 225);
@@ -2807,8 +3175,12 @@ Deno.serve(async (req) => {
       if (!targetId || !token) {
         return json({ error: "Identificador e token são obrigatórios" }, 400);
       }
-      if (!signature) {
-        return json({ error: "Traço de assinatura gráfica é obrigatório" }, 400);
+      if (!signature || !isImagemAssinaturaValidaServidor(signature)) {
+        return json({
+          ok: false,
+          code: "INVALID_SIGNATURE_IMAGE",
+          error: "A assinatura gráfica enviada é inválida ou está em branco. Por favor, desenhe sua assinatura novamente antes de confirmar.",
+        }, 400);
       }
 
       const tokenProf = String(body.token || body.t || "").trim();
@@ -3338,16 +3710,31 @@ Deno.serve(async (req) => {
       const isAssinadoDentista = !!doc.itens?.assinaturaDentista;
       const isFormalizadoTotal = isAssinadoPaciente && isAssinadoDentista;
 
-      const pdfPath = doc.pdf_path || doc.itens?.pdfPath || null;
+      const identificadorPdf = String(doc.itens?.contratoId || doc.identificador || doc.id || "").trim();
+      const rawPdfPaths = [
+        doc.pdf_path,
+        doc.itens?.pdfPath,
+        identificadorPdf ? `contratos/${identificadorPdf}/Contrato_Assinado_${identificadorPdf}.pdf` : null,
+        identificadorPdf ? `contratos/${identificadorPdf}/contrato_formalizado.pdf` : null,
+      ].filter((p): p is string => Boolean(p && typeof p === "string" && p.trim()));
+      const candidatePdfPaths = Array.from(new Set(rawPdfPaths.map((p) => p.replace(/^.*?documentos-pacientes\//, "").replace(/^\/+/, "").trim())));
+
+      let pdfPath: string | null = candidatePdfPaths[0] || null;
       let signedUrl: string | null = null;
 
-      if (pdfPath) {
+      for (const candPath of candidatePdfPaths) {
         try {
-          const { data: signUrlData } = await supabase.storage
+          const { data: signUrlData, error: sErr } = await supabase.storage
             .from("documentos-pacientes")
-            .createSignedUrl(pdfPath, 300); // 300s = 5 minutos
-          if (signUrlData?.signedUrl) {
-            signedUrl = signUrlData.signedUrl;
+            .createSignedUrl(candPath, 300); // 300s = 5 minutos
+          if (!sErr && signUrlData?.signedUrl) {
+            // Valida se o objeto realmente existe no Storage (createSignedUrl pode retornar URL para caminho inexistente)
+            const headRes = await fetch(signUrlData.signedUrl, { method: "HEAD" }).catch(() => null);
+            if (headRes && headRes.ok) {
+              pdfPath = candPath;
+              signedUrl = signUrlData.signedUrl;
+              break;
+            }
           }
         } catch (e) {
           console.warn("Erro ao gerar URL assinada:", e);
@@ -3423,6 +3810,28 @@ Deno.serve(async (req) => {
         await supabase.storage.createBucket("documentos-pacientes", { public: false });
       } catch (_) {}
 
+      // Proteção de imutabilidade de PDFs oficiais históricos já arquivados:
+      // Impede sobrescrita de PDFs históricos (>100KB) fora da janela inicial de formalização (10 min após assinatura).
+      const assinadoTs = doc.assinado_em ? Date.parse(doc.assinado_em) : NaN;
+      const foraDaJanelaFormalizacao = Number.isFinite(assinadoTs) && (Date.now() - assinadoTs) > 10 * 60 * 1000;
+      if (foraDaJanelaFormalizacao) {
+        const { data: existingOfficial } = await supabase.storage
+          .from("documentos-pacientes")
+          .download(canonicalPath)
+          .catch(() => ({ data: null }));
+        if (existingOfficial && existingOfficial.size >= 100_000) {
+          const { data: signedExisting } = await supabase.storage
+            .from("documentos-pacientes")
+            .createSignedUrl(canonicalPath, 300);
+          return json({
+            ok: true,
+            preservedImmutable: true,
+            pdfPath: canonicalPath,
+            signedUrl: signedExisting?.signedUrl || null,
+          });
+        }
+      }
+
       // Upload do arquivo para o bucket privado (versão sufixo e canônica)
       const { error: uploadErr } = await supabase.storage
         .from("documentos-pacientes")
@@ -3451,16 +3860,17 @@ Deno.serve(async (req) => {
 
       const nowIso = new Date().toISOString();
 
-      // Atualiza o documento clínico com o caminho do PDF
-      const updatedItens = { ...(doc.itens || {}), pdfPath: canonicalPath };
-      await supabase
-        .from("documentos_clinicos")
-        .update({
-          pdf_path: canonicalPath,
-          itens: updatedItens,
-          atualizado_em: nowIso,
-        })
-        .eq("id", doc.id);
+      // Atualiza o documento clínico com o caminho do PDF (somente se ainda não estiver registrado)
+      if (!doc.itens?.pdfPath) {
+        const updatedItens = { ...(doc.itens || {}), pdfPath: canonicalPath };
+        await supabase
+          .from("documentos_clinicos")
+          .update({
+            itens: updatedItens,
+            atualizado_em: nowIso,
+          })
+          .eq("id", doc.id);
+      }
 
       // ARQUIVAMENTO AUTOMÁTICO EM DOCUMENTOS DO PACIENTE (documentos_paciente)
       const isUuid = (val: any): boolean => typeof val === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);

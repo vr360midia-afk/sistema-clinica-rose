@@ -56,6 +56,7 @@ import {
   ContratoSnapshot,
   decodificarContratoUrl,
   gerarHtmlContrato,
+  isImagemAssinaturaValida,
   identificarTipoDocumento,
   isContratoLenteResina,
   isContratoEndodontia,
@@ -2913,16 +2914,20 @@ export default function AssinarContrato() {
                         </p>
 
                         <div className="flex items-center justify-center gap-2 pt-1">
-                          {snapshot.assinaturaPaciente?.assinaturaData && (
+                          {isImagemAssinaturaValida(snapshot.assinaturaPaciente?.assinaturaData) ? (
                             <img
-                              src={snapshot.assinaturaPaciente.assinaturaData}
+                              src={snapshot.assinaturaPaciente!.assinaturaData}
                               alt="Assinatura Paciente"
-                              className="max-h-12 max-w-[160px] object-contain border-b border-slate-300 pb-1"
+                              className="max-h-14 max-w-[190px] w-auto h-auto object-contain border-b border-slate-300 pb-1"
                             />
+                          ) : (
+                            <span className="text-[10px] italic text-slate-500 border-b border-slate-300 pb-1 px-2">
+                              Assinatura eletrônica registrada (imagem gráfica indisponível)
+                            </span>
                           )}
-                          {snapshot.assinaturaPaciente?.selfie && (
+                          {isImagemAssinaturaValida(snapshot.assinaturaPaciente?.selfie) && (
                             <img
-                              src={snapshot.assinaturaPaciente.selfie}
+                              src={snapshot.assinaturaPaciente!.selfie}
                               alt="Selfie"
                               className="w-12 h-12 object-cover rounded-md border border-emerald-300 shadow-2xs"
                               title="Selfie Biométrica"
@@ -3025,13 +3030,19 @@ export default function AssinarContrato() {
                           CRO: {snapshot.assinaturaDentista?.cro || snapshot.clinica.cro} • {snapshot.clinica.nome}
                         </p>
 
-                        {snapshot.assinaturaDentista?.assinaturaData && (
+                        {isImagemAssinaturaValida(snapshot.assinaturaDentista?.assinaturaData) ? (
                           <div className="flex items-center justify-center pt-1">
                             <img
-                              src={snapshot.assinaturaDentista.assinaturaData}
+                              src={snapshot.assinaturaDentista!.assinaturaData}
                               alt="Assinatura Dentista"
-                              className="max-h-12 max-w-[180px] object-contain border-b border-slate-300 pb-1"
+                              className="max-h-14 max-w-[200px] w-auto h-auto object-contain border-b border-slate-300 pb-1"
                             />
+                          </div>
+                        ) : (
+                          <div className="flex items-center justify-center pt-1">
+                            <span className="text-[10px] italic text-slate-500 border-b border-slate-300 pb-1 px-2">
+                              Assinatura eletrônica registrada (imagem gráfica indisponível)
+                            </span>
                           </div>
                         )}
                       </div>

@@ -10,6 +10,7 @@
  */
 
 const crypto = require('crypto');
+const zlib = require('zlib');
 const { createClient } = require('@supabase/supabase-js');
 
 const HOMOLOG_URL = process.env.HOMOLOG_URL || 'https://fsroaymkuopapwlnknhl.supabase.co';
@@ -72,7 +73,77 @@ function genToken(prefix) {
   return `${prefix}_${crypto.randomBytes(20).toString('hex')}`;
 }
 
-const FAKE_SIG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+const PLACEHOLDER_1X1_SIG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+// Gera um PNG RGBA real (320x90) com traço cursivo azul-escuro de assinatura fictícia
+function gerarAssinaturaPngReal(seed = 1) {
+  const width = 320, height = 90;
+  const raw = Buffer.alloc((width * 4 + 1) * height, 0);
+  const putPixel = (x, y, r, g, b, a) => {
+    const ix = Math.round(x), iy = Math.round(y);
+    if (ix < 0 || ix >= width || iy < 0 || iy >= height) return;
+    const idx = iy * (width * 4 + 1) + 1 + ix * 4;
+    raw[idx] = r; raw[idx + 1] = g; raw[idx + 2] = b; raw[idx + 3] = a;
+  };
+  const drawBrush = (cx, cy, rad = 2) => {
+    for (let dy = -rad; dy <= rad; dy++) {
+      for (let dx = -rad; dx <= rad; dx++) {
+        if (dx * dx + dy * dy <= rad * rad) putPixel(cx + dx, cy + dy, 15, 23, 62, 255);
+      }
+    }
+  };
+  // Traços cursivos fluidos simulando rubrica manuscrita real
+  for (let t = 0; t <= 500; t++) {
+    const u = t / 500;
+    const x = 22 + u * 276;
+    const y = 48 - Math.sin(u * Math.PI * (5.5 + seed * 0.4)) * 22 * Math.sin(u * Math.PI) + Math.cos(u * Math.PI * 11) * 6;
+    drawBrush(x, y, 2);
+  }
+  // Sublinhado fluido
+  for (let t = 0; t <= 220; t++) {
+    const u = t / 220;
+    drawBrush(45 + u * 230, 74 - Math.sin(u * Math.PI) * 5, 1);
+  }
+
+  const crcTable = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    crcTable[n] = c >>> 0;
+  }
+  const crc32 = (buf) => {
+    let c = 0xffffffff;
+    for (let i = 0; i < buf.length; i++) c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type, data) => {
+    const t = Buffer.from(type, 'ascii');
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length, 0);
+    const crcBuf = Buffer.alloc(4); crcBuf.writeUInt32BE(crc32(Buffer.concat([t, data])), 0);
+    return Buffer.concat([len, t, data, crcBuf]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0); ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; ihdr[9] = 6; // 8-bit RGBA
+  const png = Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', zlib.deflateSync(raw)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+  return `data:image/png;base64,${png.toString('base64')}`;
+}
+
+const REAL_SIG_PAC = gerarAssinaturaPngReal(1);
+const REAL_SIG_DENT_SVG =
+  'data:image/svg+xml;utf8,' +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 380 100" width="380" height="100">' +
+      '<path d="M24 68 C42 18, 74 16, 76 58 C78 82, 104 26, 132 46 C152 60, 168 30, 198 48 C222 62, 246 22, 286 44 C312 58, 336 38, 356 42" fill="none" stroke="#0f172a" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '<path d="M36 78 Q190 66 344 74" fill="none" stroke="#1e3a8a" stroke-width="1.8" stroke-linecap="round"/>' +
+      '<text x="190" y="93" text-anchor="middle" font-family="serif" font-style="italic" font-size="11" fill="#334155">Rubrica Profissional Homologação</text>' +
+    '</svg>'
+  );
 
 async function main() {
   console.log('====================================================================');
@@ -384,7 +455,7 @@ async function main() {
   ]);
 
   const getRev = await callFnAnon('contrato-publico', { action: 'get', id: ctrRetif, token: tokV1Rev });
-  const signRev = await callFnAnon('contrato-publico', { action: 'sign', id: ctrRetif, token: tokV1Rev, signature: FAKE_SIG, signerName: pac1Orig.nome });
+  const signRev = await callFnAnon('contrato-publico', { action: 'sign', id: ctrRetif, token: tokV1Rev, signature: REAL_SIG_PAC, signerName: pac1Orig.nome });
   const updRev = await callFnAnon('contrato-publico', { action: 'update_snapshot', id: ctrRetif, token: tokV1Rev, paciente: { endereco: 'X' } });
   const getVig = await callFnAnon('contrato-publico', { action: 'get', id: ctrRetif, token: tokV2Atv });
 
@@ -398,7 +469,7 @@ async function main() {
     action: 'sign',
     id: ctrRetif,
     token: tokV2Atv,
-    signature: FAKE_SIG,
+    signature: REAL_SIG_PAC,
     signerName: pac1Orig.nome,
     versaoExibida: '1.0',
   });
@@ -406,7 +477,7 @@ async function main() {
     action: 'sign',
     id: ctrRetif,
     token: tokV2Atv,
-    signature: FAKE_SIG,
+    signature: REAL_SIG_PAC,
     signerName: pac1Orig.nome,
     versaoExibida: '2.0',
     versaoHashExibida: '0000000000000000000000000000000000000000000000000000000000000000',
@@ -507,10 +578,22 @@ async function main() {
     },
   }, adminJwt);
   const get4Pre = await callFnAnon('contrato-publico', { action: 'get', id: ctr4, token: tok4 });
-  await callFnAdmin('contrato-publico', { action: 'sign_professional', id: ctr4, token: tok4, signature: FAKE_SIG, signerName: 'Dra. Rosângela Santos Pereira', cro: 'CRO-AL 06267' }, adminJwt);
+  await callFnAdmin('contrato-publico', { action: 'sign_professional', id: ctr4, token: tok4, signature: REAL_SIG_DENT_SVG, signerName: 'Dra. Rosângela Santos Pereira', cro: 'CRO-AL 06267' }, adminJwt);
+
+  // Valida rejeição de assinatura inválida (pixel 1x1 transparente e timestamp texto)
+  const signFake1x1 = await callFnAnon('contrato-publico', {
+    action: 'sign', id: ctr4, token: tok4, signature: PLACEHOLDER_1X1_SIG, signerName: 'Lucas Fictício Menor V3',
+    versaoExibida: get4Pre.data?.versaoContrato, versaoHashExibida: get4Pre.data?.versaoHash,
+  });
+  const signTextTs = await callFnAnon('contrato-publico', {
+    action: 'sign', id: ctr4, token: tok4, signature: '2026-11-02T03:20:16.099Z', signerName: 'Lucas Fictício Menor V3',
+    versaoExibida: get4Pre.data?.versaoContrato, versaoHashExibida: get4Pre.data?.versaoHash,
+  });
+  assert(signFake1x1.status === 400 && signFake1x1.data?.code === 'INVALID_SIGNATURE_IMAGE', `C9.0a Assinatura 1x1 transparente rejeitada com 400 INVALID_SIGNATURE_IMAGE (obtido: ${signFake1x1.status})`);
+  assert(signTextTs.status === 400 && signTextTs.data?.code === 'INVALID_SIGNATURE_IMAGE', `C9.0b Assinatura em texto/timestamp rejeitada com 400 INVALID_SIGNATURE_IMAGE (obtido: ${signTextTs.status})`);
 
   const sign4 = await callFnAnon('contrato-publico', {
-    action: 'sign', id: ctr4, token: tok4, signature: FAKE_SIG, signerName: 'Lucas Fictício Menor V3',
+    action: 'sign', id: ctr4, token: tok4, signature: REAL_SIG_PAC, signerName: 'Lucas Fictício Menor V3',
     signerInfo: { cpf: '111.444.777-35', rg: '4455661 SSP/AL', email: 'lucas.resp@hv3test.ficticio' },
     versaoExibida: get4Pre.data?.versaoContrato,
     versaoHashExibida: get4Pre.data?.versaoHash,
@@ -521,7 +604,10 @@ async function main() {
   const pdfResp = await fetch(pdfInfo.data.signedUrl);
   const pdfBuf = Buffer.from(await pdfResp.arrayBuffer());
   const pdfRawText = pdfBuf.toString('latin1');
+  const hasEmbeddedRasterImg = pdfRawText.includes('/Subtype /Image') && pdfRawText.includes('/Width 320') && pdfRawText.includes('/Height 90');
+  const hasSvgRubricaText = pdfRawText.includes('Rubrica Profissional');
   assert(pdfResp.status === 200 && pdfBuf.slice(0, 5).toString('latin1') === '%PDF-' && pdfRawText.includes('111.444.777-35') && pdfRawText.includes('987.654.321-00') && pdfRawText.includes(String(get4Pre.data.versaoHash).slice(0, 12)), 'C10.1 PDF final contém CPF paciente, CPF responsável legal e hash SHA-256 exato da versão assinada');
+  assert(hasEmbeddedRasterImg && hasSvgRubricaText, `C10.2 PDF do servidor embute imagem PNG 320x90 real do paciente E vetor SVG da profissional (img=${hasEmbeddedRasterImg}, svg=${hasSvgRubricaText})`);
 
   // Imutabilidade pós-assinatura
   await sbAdmin.from('pacientes').update({ nome: 'ALTERADO POS', cpf: '000.000.000-00', endereco: 'ENDERECO ALTERADO' }).eq('id', pac2Id);

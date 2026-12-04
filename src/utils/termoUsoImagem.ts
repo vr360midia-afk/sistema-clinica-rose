@@ -1,4 +1,4 @@
-import { ContratoSnapshot, ContratoTermoUsoImagem, formatarData, formatarDataPorExtenso } from './contratoEngine';
+import { ContratoSnapshot, ContratoTermoUsoImagem, formatarData, formatarDataPorExtenso, isImagemAssinaturaValida } from './contratoEngine';
 import { identificarTipoDocumento, temValorValido } from './documentoFormat';
 import { downloadHtmlAsPdf } from './pdfDownload';
 
@@ -643,18 +643,22 @@ export const gerarFragmentoHtmlTermoUsoImagem = (snapshot: ContratoSnapshot, num
 
     <div class="grid-assinaturas" style="margin-top: 20px;">
       <div class="campo-assinatura">
-        ${snapshot.assinaturaPaciente?.assinaturaData ? `
-          <img src="${snapshot.assinaturaPaciente.assinaturaData}" alt="Assinatura Paciente" />
-        ` : '<div style="height: 45px;"></div>'}
+        ${isImagemAssinaturaValida(snapshot.assinaturaPaciente?.assinaturaData) ? `
+          <div style="display: flex; align-items: center; justify-content: center; margin-bottom: 6px; min-height: 52px;">
+            <img src="${snapshot.assinaturaPaciente!.assinaturaData}" alt="Assinatura Paciente" style="max-height: 58px; max-width: 210px; width: auto; height: auto; object-fit: contain;" />
+          </div>
+        ` : '<div style="height: 48px;"></div>'}
         <div class="linha-assinatura"></div>
         <div class="assinatura-nome">${snapshot.assinaturaPaciente?.nome || paciente.nome}</div>
         <div class="assinatura-papel">Paciente / Titular da Imagem</div>
         <div class="assinatura-detalhes">${labelDocPaciente}: ${snapshot.assinaturaPaciente?.cpf || paciente.cpf}${temValorValido(snapshot.assinaturaPaciente?.rg) ? ` • RG: ${snapshot.assinaturaPaciente.rg}` : (temValorValido(paciente.rg) ? ` • RG: ${paciente.rg}` : '')}</div>
       </div>
       <div class="campo-assinatura">
-        ${snapshot.assinaturaDentista?.assinaturaData ? `
-          <img src="${snapshot.assinaturaDentista.assinaturaData}" alt="Assinatura Dentista" />
-        ` : '<div style="height: 45px;"></div>'}
+        ${isImagemAssinaturaValida(snapshot.assinaturaDentista?.assinaturaData) ? `
+          <div style="display: flex; align-items: center; justify-content: center; margin-bottom: 6px; min-height: 52px;">
+            <img src="${snapshot.assinaturaDentista!.assinaturaData}" alt="Assinatura Dentista" style="max-height: 58px; max-width: 220px; width: auto; height: auto; object-fit: contain;" />
+          </div>
+        ` : '<div style="height: 48px;"></div>'}
         <div class="linha-assinatura"></div>
         <div class="assinatura-nome">${dentistaNome}</div>
         <div class="assinatura-papel">Cirurgiã-Dentista — ${dentistaCro}</div>

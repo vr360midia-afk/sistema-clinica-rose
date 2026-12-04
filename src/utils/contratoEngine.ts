@@ -1,5 +1,34 @@
 import { supabase } from '@/integrations/supabase/client';
 export { valorPorExtenso } from './recibo';
+
+/**
+ * Valida se um valor de assinatura representa uma imagem gráfica real
+ * (PNG, JPEG, WEBP, GIF, SVG Data URL ou URL HTTPS válida), rejeitando
+ * placeholders 1x1 transparentes, timestamps ISO ou strings de texto legadas.
+ */
+const PLACEHOLDER_PNG_1X1 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+export const isImagemAssinaturaValida = (val?: string | null): boolean => {
+  if (!val || typeof val !== 'string') return false;
+  const s = val.trim();
+  if (!s) return false;
+  if (s.includes(PLACEHOLDER_PNG_1X1)) return false;
+
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(s)) {
+    const payload = s.split(',')[1] || '';
+    // Uma assinatura raster real possui sempre mais de 180 chars base64
+    return payload.length >= 180;
+  }
+  if (/^data:image\/svg\+xml(;charset=[^;,]+)?(;utf8|;base64)?,/i.test(s)) {
+    const payload = s.split(',')[1] || '';
+    return payload.length >= 40;
+  }
+  if (/^https?:\/\/.+/i.test(s)) {
+    return true;
+  }
+  return false;
+};
 import { valorPorExtenso } from './recibo';
 import { formatMoney } from './exportCsv';
 import {
@@ -3647,9 +3676,23 @@ export const gerarHtmlContrato = (snapshot: ContratoSnapshot): string => {
       font-family: Arial, sans-serif;
     }
     .campo-assinatura img {
-      max-height: 60px;
-      margin: 0 auto 3px;
+      max-height: 64px;
+      max-width: 220px;
+      width: auto;
+      height: auto;
+      object-fit: contain;
+      margin: 0 auto 6px;
       display: block;
+    }
+    .assinatura-sem-imagem {
+      height: 50px;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      padding-bottom: 4px;
+      font-size: 9px;
+      font-style: italic;
+      color: #64748b;
     }
     .linha-assinatura {
       border-top: 1px solid #111827;
@@ -4441,17 +4484,19 @@ export const gerarHtmlContrato = (snapshot: ContratoSnapshot): string => {
       <div class="grid-assinaturas">
         <!-- Assinatura Contratante -->
         <div class="campo-assinatura">
-          ${snapshot.assinaturaPaciente?.assinaturaData ? `
-            <div style="display: flex; align-items: center; justify-content: center; gap: 12px; margin-bottom: 6px;">
-              ${snapshot.assinaturaPaciente?.selfie ? `
+          ${isImagemAssinaturaValida(snapshot.assinaturaPaciente?.assinaturaData) ? `
+            <div style="display: flex; align-items: center; justify-content: center; gap: 12px; margin-bottom: 6px; min-height: 56px;">
+              ${isImagemAssinaturaValida(snapshot.assinaturaPaciente?.selfie) ? `
                 <div style="text-align: center;">
-                  <img src="${snapshot.assinaturaPaciente.selfie}" alt="Selfie do Paciente" style="width: 54px; height: 54px; object-fit: cover; border-radius: 6px; border: 1.5px solid #10b981; box-shadow: 0 1px 3px rgba(0,0,0,0.12);" />
+                  <img src="${snapshot.assinaturaPaciente!.selfie}" alt="Selfie do Paciente" style="width: 54px; height: 54px; object-fit: cover; border-radius: 6px; border: 1.5px solid #10b981; box-shadow: 0 1px 3px rgba(0,0,0,0.12);" />
                   <div style="font-size: 8px; color: #059669; font-weight: bold; margin-top: 1px;">Selfie Biométrica</div>
                 </div>
               ` : ''}
-              <img src="${snapshot.assinaturaPaciente.assinaturaData}" alt="Assinatura Paciente" style="max-height: 52px; max-width: 170px;" />
+              <img src="${snapshot.assinaturaPaciente!.assinaturaData}" alt="Assinatura Paciente" style="max-height: 62px; max-width: 210px; width: auto; height: auto; object-fit: contain;" />
             </div>
-          ` : '<div style="height: 50px;"></div>'}
+          ` : (snapshot.assinaturaPaciente?.dataHora
+            ? '<div class="assinatura-sem-imagem">Assinatura eletrônica registrada (imagem gráfica original indisponível)</div>'
+            : '<div style="height: 54px;"></div>')}
           <div class="linha-assinatura"></div>
           <div class="assinatura-nome">${snapshot.assinaturaPaciente?.nome || paciente.nome}</div>
           <div class="assinatura-papel">Contratante / Paciente</div>
@@ -4469,9 +4514,13 @@ export const gerarHtmlContrato = (snapshot: ContratoSnapshot): string => {
 
         <!-- Assinatura Contratada -->
         <div class="campo-assinatura">
-          ${snapshot.assinaturaDentista?.assinaturaData ? `
-            <img src="${snapshot.assinaturaDentista.assinaturaData}" alt="Assinatura Dentista" />
-          ` : '<div style="height: 50px;"></div>'}
+          ${isImagemAssinaturaValida(snapshot.assinaturaDentista?.assinaturaData) ? `
+            <div style="display: flex; align-items: center; justify-content: center; margin-bottom: 6px; min-height: 56px;">
+              <img src="${snapshot.assinaturaDentista!.assinaturaData}" alt="Assinatura Dentista" style="max-height: 62px; max-width: 220px; width: auto; height: auto; object-fit: contain;" />
+            </div>
+          ` : (snapshot.assinaturaDentista?.dataHora
+            ? '<div class="assinatura-sem-imagem">Assinatura eletrônica registrada (imagem gráfica original indisponível)</div>'
+            : '<div style="height: 54px;"></div>')}
           <div class="linha-assinatura"></div>
           <div class="assinatura-nome">${clinica.dentistaResponsavel}</div>
           <div class="assinatura-papel">${clinica.nome} — Contratada</div>
@@ -4531,18 +4580,22 @@ export const gerarHtmlContrato = (snapshot: ContratoSnapshot): string => {
 
       <div class="grid-assinaturas" style="margin-top: 24px;">
         <div class="campo-assinatura">
-          ${snapshot.assinaturaPaciente?.assinaturaData ? `
-            <img src="${snapshot.assinaturaPaciente.assinaturaData}" alt="Assinatura Paciente" />
-          ` : '<div style="height: 45px;"></div>'}
+          ${isImagemAssinaturaValida(snapshot.assinaturaPaciente?.assinaturaData) ? `
+            <div style="display: flex; align-items: center; justify-content: center; margin-bottom: 6px; min-height: 52px;">
+              <img src="${snapshot.assinaturaPaciente!.assinaturaData}" alt="Assinatura Paciente" style="max-height: 58px; max-width: 210px; width: auto; height: auto; object-fit: contain;" />
+            </div>
+          ` : '<div style="height: 48px;"></div>'}
           <div class="linha-assinatura"></div>
           <div class="assinatura-nome">${snapshot.assinaturaPaciente?.nome || paciente.nome}</div>
           <div class="assinatura-papel">Paciente / Consentinte (TCLE)</div>
           <div class="assinatura-detalhes">CPF: ${snapshot.assinaturaPaciente?.cpf || paciente.cpf}</div>
         </div>
         <div class="campo-assinatura">
-          ${snapshot.assinaturaDentista?.assinaturaData ? `
-            <img src="${snapshot.assinaturaDentista.assinaturaData}" alt="Assinatura Dentista" />
-          ` : '<div style="height: 45px;"></div>'}
+          ${isImagemAssinaturaValida(snapshot.assinaturaDentista?.assinaturaData) ? `
+            <div style="display: flex; align-items: center; justify-content: center; margin-bottom: 6px; min-height: 52px;">
+              <img src="${snapshot.assinaturaDentista!.assinaturaData}" alt="Assinatura Dentista" style="max-height: 58px; max-width: 220px; width: auto; height: auto; object-fit: contain;" />
+            </div>
+          ` : '<div style="height: 48px;"></div>'}
           <div class="linha-assinatura"></div>
           <div class="assinatura-nome">${clinica.dentistaResponsavel}</div>
           <div class="assinatura-papel">Cirurgiã(o)-Dentista Responsável</div>
