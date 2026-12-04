@@ -1504,6 +1504,7 @@ const PatientOrcamentos = ({ patient }: Props) => {
     setCondicaoAtivaId('');
     const propInicial = aplicarModeloRapido('pix_a_vista', 0);
     propInicial.titulo = 'Opção 1: PIX à vista';
+    propInicial.tituloEditadoManualmente = false;
     propInicial.padrao = true;
     setPropostasV3([propInicial]);
     setPropostaPadraoIdV3(propInicial.id);
@@ -1930,10 +1931,7 @@ const PatientOrcamentos = ({ patient }: Props) => {
       let mudou = false;
       const atualizadas = prev.map((p) => {
         if (p.aprovada || p.id === propostaAprovadaIdV3) return p;
-        if (
-          p.valorBaseCentavos !== totalCentavos ||
-          (p.formas.length === 1 && p.formas[0].valorCentavos !== p.valorFinalCentavos)
-        ) {
+        if (p.valorBaseCentavos !== totalCentavos) {
           mudou = true;
           return sincronizarPropostaComValorOrcamento(p, totalCentavos);
         }

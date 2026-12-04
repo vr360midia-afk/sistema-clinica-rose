@@ -187,8 +187,17 @@ export interface PropostaComercialCanonica {
   padrao?: boolean;
   aprovada?: boolean;
   aprovadaEm?: string | null;
+  /** ID da forma de pagamento que absorve automaticamente o saldo restante (padrão: última forma editável) */
+  formaSaldoId?: string | null;
+  /** Quando false/undefined, o título atualiza automaticamente conforme os meios de pagamento */
+  tituloEditadoManualmente?: boolean;
   descontoElevadoConfirmado?: boolean;
   descontoElevadoConfirmadoEm?: string | null;
+  descontoElevadoConfirmadoPor?: string | null;
+  descontoElevadoConfirmadoPorEmail?: string | null;
+  descontoElevadoValorOriginalCentavos?: number | null;
+  descontoElevadoValorNegociadoCentavos?: number | null;
+  descontoElevadoPercentual?: number | null;
   motivoDescontoElevado?: string | null;
   observacoesAdicionais?: string | null;
   modeloRapidoOrigem?: ModeloRapidoId | null;
@@ -970,11 +979,321 @@ export function avaliarDescontoElevado(
 }
 
 /**
+ * Indica se uma forma de pagamento já possui recebimento/autorização confirmada
+ * e portanto NUNCA pode ter seu valor alterado automaticamente pela redistribuição.
+ */
+export function isFormaPagamentoProtegida(forma: FormaPagamentoComposicao): boolean {
+  if (
+    forma.situacao === 'recebido' ||
+    forma.situacao === 'recebido_parcialmente' ||
+    forma.situacao === 'autorizado' ||
+    forma.situacao === 'liquidado_operadora' ||
+    forma.situacao === 'repasse_recebido' ||
+    forma.situacao === 'cumprido' ||
+    forma.situacao === 'cumprido_parcialmente'
+  ) {
+    return true;
+  }
+  if (isMeioCartao(forma.meio) && forma.transacaoConfirmada) {
+    return true;
+  }
+  if (
+    Array.isArray(forma.parcelas) &&
+    forma.parcelas.some(
+      (p) =>
+        p.situacao === 'recebido' ||
+        p.situacao === 'recebido_parcialmente' ||
+        p.situacao === 'autorizado' ||
+        p.situacao === 'liquidado_operadora'
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Retorna o ID da forma de pagamento responsável por absorver automaticamente o saldo restante.
+ * Padrão: a última forma editável (não recebida/autorizada).
+ */
+export function obterFormaSaldoId(proposta: PropostaComercialCanonica): string | null {
+  const formas = proposta.formas || [];
+  if (formas.length === 0) return null;
+
+  if (proposta.formaSaldoId) {
+    const escolhida = formas.find((f) => f.id === proposta.formaSaldoId);
+    if (escolhida && !isFormaPagamentoProtegida(escolhida)) {
+      return escolhida.id;
+    }
+  }
+
+  for (let i = formas.length - 1; i >= 0; i--) {
+    if (!isFormaPagamentoProtegida(formas[i])) {
+      return formas[i].id;
+    }
+  }
+  return null;
+}
+
+/**
+ * Gera automaticamente título canônico coerente com os meios de pagamento ativos da proposta.
+ * Preserva prefixo "Opção N: " caso já exista no título atual.
+ */
+export function gerarTituloAutomaticoProposta(
+  proposta: PropostaComercialCanonica,
+  opcoes?: { prefixoOpcao?: string | null }
+): string {
+  const prefixoExistente = proposta.titulo?.match(/^(Op[cç][aã]o\s+\d+\s*:\s*)/i)?.[1] || '';
+  const prefixo = opcoes?.prefixoOpcao !== undefined ? (opcoes.prefixoOpcao || '') : prefixoExistente;
+
+  const formas = proposta.formas || [];
+  const ativas = formas.filter((f) => Math.round(f.valorCentavos || 0) > 0);
+  const lista = ativas.length > 0 ? ativas : formas;
+  if (lista.length === 0) return `${prefixo}Condição de pagamento`;
+
+  if (lista.length === 1) {
+    const f = lista[0];
+    const qtd = Math.max(1, Math.round(f.quantidadeParcelas || 1));
+    switch (f.meio) {
+      case 'pix': {
+        if (proposta.descontoCentavos > 0 && proposta.valorBaseCentavos > 0) {
+          const perc = ((proposta.descontoCentavos / proposta.valorBaseCentavos) * 100).toFixed(0);
+          return `${prefixo}PIX à vista (${perc}% de desconto)`;
+        }
+        return `${prefixo}PIX à vista`;
+      }
+      case 'cartao_credito':
+        return qtd > 1
+          ? `${prefixo}Cartão de crédito em ${qtd}x`
+          : `${prefixo}Cartão de crédito à vista`;
+      case 'cartao_debito':
+        return `${prefixo}Cartão de débito`;
+      case 'pix_parcelado':
+        return `${prefixo}PIX Parcelado em ${qtd}x`;
+      case 'boleto_parcelado':
+        return `${prefixo}Boleto parcelado em ${qtd}x`;
+      case 'dinheiro':
+        return `${prefixo}Dinheiro à vista`;
+      case 'parceria':
+        return `${prefixo}Parceria`;
+      case 'financiamento_capim':
+        return `${prefixo}Financiamento Capim`;
+      default:
+        return `${prefixo}${obterLabelMeio(f.meio)}`;
+    }
+  }
+
+  const partes: string[] = [];
+  for (const f of lista) {
+    const qtd = Math.max(1, Math.round(f.quantidadeParcelas || 1));
+    let label = obterLabelMeio(f.meio);
+    if (f.meio === 'cartao_credito' && qtd > 1) {
+      label = `Cartão de crédito (${qtd}x)`;
+    } else if ((f.meio === 'pix_parcelado' || f.meio === 'boleto_parcelado') && qtd > 1) {
+      label = `${obterLabelMeio(f.meio)} (${qtd}x)`;
+    }
+    if (partes[partes.length - 1] !== label) {
+      partes.push(label);
+    }
+  }
+  return `${prefixo}${partes.join(' + ')}`;
+}
+
+/**
+ * Atualiza o título automaticamente quando a proposta não foi aprovada nem editada manualmente.
+ */
+export function atualizarTituloAutomaticoSeElegivel(
+  proposta: PropostaComercialCanonica
+): PropostaComercialCanonica {
+  if (proposta.aprovada || proposta.tituloEditadoManualmente) {
+    return proposta;
+  }
+  const novoTitulo = gerarTituloAutomaticoProposta(proposta);
+  if (novoTitulo === proposta.titulo) return proposta;
+  return { ...proposta, titulo: novoTitulo };
+}
+
+/**
+ * Detecta contradição direta entre o título da proposta e os meios de pagamento configurados.
+ * Ex.: Bloqueia uma proposta intitulada "PIX à vista" quando o pagamento é exclusivamente Cartão de crédito.
+ */
+export function detectarInconsistenciaTituloMeios(proposta: PropostaComercialCanonica): string | null {
+  const titulo = (proposta.titulo || '').trim();
+  if (!titulo) return null;
+  const formas = proposta.formas || [];
+  if (formas.length === 0) return null;
+
+  const ativas = formas.filter((f) => Math.round(f.valorCentavos || 0) > 0);
+  const lista = ativas.length > 0 ? ativas : formas;
+  const meios = new Set<MeioPagamentoCanonico>(lista.map((f) => f.meio));
+
+  const norm = titulo
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+  if (/\bpix\b/.test(norm) && !meios.has('pix') && !meios.has('pix_parcelado')) {
+    return `O título "${titulo}" menciona PIX, mas nenhum pagamento via PIX está configurado nesta proposta.`;
+  }
+  if (/\b(cartao|credito|debito)\b/.test(norm) && !meios.has('cartao_credito') && !meios.has('cartao_debito')) {
+    return `O título "${titulo}" menciona Cartão, mas nenhum pagamento em cartão está configurado nesta proposta.`;
+  }
+  if (/\bboleto\b/.test(norm) && !meios.has('boleto_parcelado')) {
+    return `O título "${titulo}" menciona Boleto, mas nenhum pagamento em boleto está configurado nesta proposta.`;
+  }
+  if (/\bdinheiro\b/.test(norm) && !meios.has('dinheiro')) {
+    return `O título "${titulo}" menciona Dinheiro, mas nenhum pagamento em dinheiro está configurado nesta proposta.`;
+  }
+  if (/\b(capim|financiamento)\b/.test(norm) && !meios.has('financiamento_capim')) {
+    return `O título "${titulo}" menciona Financiamento Capim, mas este meio não está configurado nesta proposta.`;
+  }
+  if (/\bparceria\b/.test(norm) && !meios.has('parceria')) {
+    return `O título "${titulo}" menciona Parceria, mas nenhuma compensação por parceria está configurada nesta proposta.`;
+  }
+  return null;
+}
+
+/**
+ * Invalida qualquer confirmação anterior de desconto elevado (sempre que o valor negociado ou base mudar).
+ */
+export function invalidarConfirmacaoDescontoElevado(
+  proposta: PropostaComercialCanonica
+): PropostaComercialCanonica {
+  return {
+    ...proposta,
+    descontoElevadoConfirmado: false,
+    descontoElevadoConfirmadoEm: null,
+    descontoElevadoConfirmadoPor: null,
+    descontoElevadoConfirmadoPorEmail: null,
+    descontoElevadoValorOriginalCentavos: null,
+    descontoElevadoValorNegociadoCentavos: null,
+    descontoElevadoPercentual: null,
+  };
+}
+
+/**
+ * Registra a confirmação explícita de desconto elevado vinculada ao par exato
+ * (valor original, valor negociado, percentual, usuário responsável e timestamp).
+ */
+export function confirmarDescontoElevadoProposta(
+  proposta: PropostaComercialCanonica,
+  usuario?: { userId?: string | null; email?: string | null },
+  valorBaseOrcamentoCentavos?: number
+): PropostaComercialCanonica {
+  const base =
+    valorBaseOrcamentoCentavos !== undefined
+      ? Math.max(0, Math.round(valorBaseOrcamentoCentavos))
+      : Math.max(0, Math.round(proposta.valorBaseCentavos || 0));
+  const aval = avaliarDescontoElevado(base, proposta.descontoCentavos);
+  return {
+    ...proposta,
+    descontoElevadoConfirmado: true,
+    descontoElevadoConfirmadoEm: new Date().toISOString(),
+    descontoElevadoConfirmadoPor: usuario?.userId ?? null,
+    descontoElevadoConfirmadoPorEmail: usuario?.email ?? null,
+    descontoElevadoValorOriginalCentavos: base,
+    descontoElevadoValorNegociadoCentavos: proposta.valorFinalCentavos,
+    descontoElevadoPercentual: aval.percentualDesconto,
+  };
+}
+
+/**
+ * DISTRIBUIÇÃO AUTOMÁTICA CONTÍNUA DO SALDO RESTANTE:
+ * Recalcula automaticamente em tempo real a forma designada para absorver o saldo
+ * (padrão: última forma editável), preservando integralmente pagamentos já recebidos/autorizados.
+ */
+export function redistribuirSaldoAutomatico(
+  propostaRaw: PropostaComercialCanonica,
+  opcoes?: {
+    formaAlteradaId?: string | null;
+    permitirAjusteOutraSeEditouSaldo?: boolean;
+  }
+): PropostaComercialCanonica {
+  if (propostaRaw.aprovada) return propostaRaw;
+
+  const baseRecalc = recalcularPropostaComercial(propostaRaw);
+  const formas = baseRecalc.formas || [];
+  if (formas.length === 0) return baseRecalc;
+
+  const valorFinal = baseRecalc.valorFinalCentavos;
+  const formaSaldoId = obterFormaSaldoId(baseRecalc);
+
+  // Caso 1: apenas 1 forma -> absorve 100% se não estiver protegida (recebida/autorizada)
+  if (formas.length === 1) {
+    const unica = formas[0];
+    if (isFormaPagamentoProtegida(unica) || unica.valorCentavos === valorFinal) {
+      return atualizarTituloAutomaticoSeElegivel({
+        ...baseRecalc,
+        formaSaldoId: isFormaPagamentoProtegida(unica) ? null : unica.id,
+      });
+    }
+    const atualizada: FormaPagamentoComposicao = {
+      ...unica,
+      valorCentavos: valorFinal,
+      valor: centavosParaReais(valorFinal),
+    };
+    atualizada.parcelas = gerarParcelasForma(atualizada);
+    return atualizarTituloAutomaticoSeElegivel(
+      recalcularPropostaComercial({
+        ...baseRecalc,
+        formaSaldoId: atualizada.id,
+        formas: [atualizada],
+      })
+    );
+  }
+
+  // Caso 2: 2+ formas -> determina qual forma absorverá o saldo restante
+  let alvoId: string | null = formaSaldoId;
+  if (
+    opcoes?.formaAlteradaId &&
+    opcoes.formaAlteradaId === formaSaldoId &&
+    opcoes.permitirAjusteOutraSeEditouSaldo !== false
+  ) {
+    // Se o usuário editou diretamente a forma de saldo, absorve a diferença na outra forma editável mais recente
+    const outrasEditaveis = formas.filter(
+      (f) => f.id !== formaSaldoId && !isFormaPagamentoProtegida(f)
+    );
+    alvoId = outrasEditaveis.length > 0 ? outrasEditaveis[outrasEditaveis.length - 1].id : null;
+  }
+
+  if (!alvoId) {
+    return atualizarTituloAutomaticoSeElegivel({ ...baseRecalc, formaSaldoId });
+  }
+
+  const somaOutras = formas
+    .filter((f) => f.id !== alvoId)
+    .reduce((acc, f) => acc + Math.round(f.valorCentavos || 0), 0);
+  const restante = valorFinal - somaOutras;
+  const novoValorAlvo = Math.max(0, restante);
+
+  const novasFormas = formas.map((f) => {
+    if (f.id !== alvoId) return f;
+    if (f.valorCentavos === novoValorAlvo) return f;
+    const atualizada: FormaPagamentoComposicao = {
+      ...f,
+      valorCentavos: novoValorAlvo,
+      valor: centavosParaReais(novoValorAlvo),
+    };
+    atualizada.parcelas = gerarParcelasForma(atualizada);
+    return atualizada;
+  });
+
+  return atualizarTituloAutomaticoSeElegivel(
+    recalcularPropostaComercial({
+      ...baseRecalc,
+      formaSaldoId,
+      formas: novasFormas,
+    })
+  );
+}
+
+/**
  * Sincroniza uma proposta comercial com o valor final oficial do orçamento (FONTE ÚNICA DE VERDADE).
  * - NUNCA modifica propostas já aprovadas.
  * - Atualiza valorBaseCentavos = valorFinalOrcamentoCentavos.
  * - Recalcula valorFinalCentavos = valorBase - desconto + acrescimo.
- * - Quando há 1 forma de pagamento (ou todas estavam zeradas), assume automaticamente 100% do novo valor final.
+ * - Redistribui automaticamente o saldo restante na forma de saldo designada (padrão: última forma editável),
+ *   sem jamais alterar pagamentos já recebidos ou autorizados.
  */
 export function sincronizarPropostaComValorOrcamento(
   proposta: PropostaComercialCanonica,
@@ -989,73 +1308,37 @@ export function sincronizarPropostaComValorOrcamento(
   const acrescimoAtual = Math.max(0, Math.round(proposta.acrescimoCentavos || 0));
   const novoFinal = Math.max(0, novoBase - descontoAtual + acrescimoAtual);
 
-  const formasAtuais = proposta.formas || [];
-  const somaAtual = formasAtuais.reduce((acc, f) => acc + Math.round(f.valorCentavos || 0), 0);
+  const formasAtuais =
+    (proposta.formas || []).length > 0
+      ? proposta.formas
+      : [
+          criarFormaPagamento({
+            meio: 'pix',
+            valorCentavos: novoFinal,
+            dataPrevista: obterHojeIso(),
+          }),
+        ];
 
-  let novasFormas: FormaPagamentoComposicao[];
-  if (formasAtuais.length === 0) {
-    novasFormas = [
-      criarFormaPagamento({
-        meio: 'pix',
-        valorCentavos: novoFinal,
-        dataPrevista: obterHojeIso(),
-      }),
-    ];
-  } else if (formasAtuais.length === 1) {
-    const unica = formasAtuais[0];
-    const atualizada: FormaPagamentoComposicao = {
-      ...unica,
-      valorCentavos: novoFinal,
-      valor: centavosParaReais(novoFinal),
-    };
-    atualizada.parcelas = gerarParcelasForma(atualizada);
-    novasFormas = [atualizada];
-  } else if (somaAtual === 0 && novoFinal > 0) {
-    // Se todas as formas estavam zeradas, a primeira assume o valor integral
-    novasFormas = formasAtuais.map((f, idx) => {
-      const vCent = idx === 0 ? novoFinal : 0;
-      const atualizada: FormaPagamentoComposicao = {
-        ...f,
-        valorCentavos: vCent,
-        valor: centavosParaReais(vCent),
-      };
-      atualizada.parcelas = gerarParcelasForma(atualizada);
-      return atualizada;
-    });
-  } else {
-    // Com múltiplas formas já preenchidas, mantém valores para evitar sobrescrita silenciosa;
-    // qualquer diferença será sinalizada explicitamente pela validação e pelo botão "Distribuir saldo restante".
-    novasFormas = formasAtuais;
-  }
+  const mudouValorNegociado =
+    proposta.valorBaseCentavos !== novoBase ||
+    proposta.descontoCentavos !== descontoAtual ||
+    proposta.valorFinalCentavos !== novoFinal;
 
-  const avalAnterior = avaliarDescontoElevado(proposta.valorBaseCentavos, proposta.descontoCentavos);
-  const avalNova = avaliarDescontoElevado(novoBase, descontoAtual);
-  const manteveMesmoDesconto =
-    proposta.descontoCentavos === descontoAtual &&
-    avalAnterior.descontoElevado === avalNova.descontoElevado &&
-    proposta.valorBaseCentavos === novoBase;
-
-  return recalcularPropostaComercial({
-    ...proposta,
+  const baseAtualizada: PropostaComercialCanonica = {
+    ...(mudouValorNegociado ? invalidarConfirmacaoDescontoElevado(proposta) : proposta),
     valorBaseCentavos: novoBase,
     descontoCentavos: descontoAtual,
     acrescimoCentavos: acrescimoAtual,
     valorFinalCentavos: novoFinal,
-    descontoElevadoConfirmado: avalNova.exigeConfirmacao
-      ? manteveMesmoDesconto
-        ? Boolean(proposta.descontoElevadoConfirmado)
-        : false
-      : false,
-    descontoElevadoConfirmadoEm: avalNova.exigeConfirmacao && manteveMesmoDesconto
-      ? proposta.descontoElevadoConfirmadoEm ?? null
-      : null,
-    formas: novasFormas,
-  });
+    formas: formasAtuais,
+  };
+
+  return redistribuirSaldoAutomatico(baseAtualizada);
 }
 
 /**
  * Aplica ajuste explícito de desconto ou acréscimo específico da proposta,
- * recalculando automaticamente o valor final e atualizando a 1ª forma quando única.
+ * recalculando automaticamente o valor final e redistribuindo o saldo restante em tempo real.
  */
 export function aplicarDescontoOuAcrescimoProposta(
   proposta: PropostaComercialCanonica,
@@ -1086,30 +1369,21 @@ export function aplicarDescontoOuAcrescimoProposta(
   }
 
   const novoFinal = Math.max(0, base - desconto + acrescimo);
-  const formas = (proposta.formas || []).length === 1
-    ? proposta.formas.map((f) => {
-        const atualizada: FormaPagamentoComposicao = {
-          ...f,
-          valorCentavos: novoFinal,
-          valor: centavosParaReais(novoFinal),
-        };
-        atualizada.parcelas = gerarParcelasForma(atualizada);
-        return atualizada;
-      })
-    : proposta.formas;
+  const mudouValorNegociado =
+    desconto !== proposta.descontoCentavos ||
+    acrescimo !== proposta.acrescimoCentavos ||
+    base !== proposta.valorBaseCentavos ||
+    novoFinal !== proposta.valorFinalCentavos;
 
-  const mudouDesconto = desconto !== proposta.descontoCentavos || base !== proposta.valorBaseCentavos;
-
-  return recalcularPropostaComercial({
-    ...proposta,
+  const atualizada: PropostaComercialCanonica = {
+    ...(mudouValorNegociado ? invalidarConfirmacaoDescontoElevado(proposta) : proposta),
     valorBaseCentavos: base,
     descontoCentavos: desconto,
     acrescimoCentavos: acrescimo,
     valorFinalCentavos: novoFinal,
-    descontoElevadoConfirmado: mudouDesconto ? false : Boolean(proposta.descontoElevadoConfirmado),
-    descontoElevadoConfirmadoEm: mudouDesconto ? null : proposta.descontoElevadoConfirmadoEm ?? null,
-    formas,
-  });
+  };
+
+  return redistribuirSaldoAutomatico(atualizada);
 }
 
 /**
@@ -1443,6 +1717,11 @@ export function validarPropostaComercial(
 
   if (!proposta.titulo || !proposta.titulo.trim()) {
     erros.push('Informe um título para a proposta comercial.');
+  } else {
+    const erroTituloMeios = detectarInconsistenciaTituloMeios(proposta);
+    if (erroTituloMeios) {
+      erros.push(erroTituloMeios);
+    }
   }
 
   const valorBaseRaw = Number(proposta.valorBaseCentavos);
@@ -1506,22 +1785,33 @@ export function validarPropostaComercial(
     erros.push('O valor final da proposta deve ser maior que R$ 0,00.');
   }
 
-  // 4. Avaliação de desconto elevado (>= 30% exige confirmação explícita)
-  const avalDesconto = avaliarDescontoElevado(
-    valorBaseOrcamentoCentavos ?? valorBaseCentavos,
-    descontoCentavos
-  );
+  // 4. Avaliação de desconto elevado (>= 30% exige confirmação explícita vinculada ao valor exato)
+  const baseParaAvalDesconto = valorBaseOrcamentoCentavos ?? valorBaseCentavos;
+  const avalDesconto = avaliarDescontoElevado(baseParaAvalDesconto, descontoCentavos);
+  const confirmacaoSnapshotDivergente =
+    Boolean(proposta.descontoElevadoConfirmado) &&
+    ((proposta.descontoElevadoValorOriginalCentavos !== undefined &&
+      proposta.descontoElevadoValorOriginalCentavos !== null &&
+      Math.round(proposta.descontoElevadoValorOriginalCentavos) !== baseParaAvalDesconto) ||
+      (proposta.descontoElevadoValorNegociadoCentavos !== undefined &&
+        proposta.descontoElevadoValorNegociadoCentavos !== null &&
+        Math.round(proposta.descontoElevadoValorNegociadoCentavos) !== valorFinalCentavos));
+  const confirmacaoDescontoValida =
+    Boolean(proposta.descontoElevadoConfirmado) && !confirmacaoSnapshotDivergente;
+
   if (avalDesconto.exigeConfirmacao) {
     avisos.push(
       `Desconto elevado de ${formatarCentavos(descontoCentavos)} (${avalDesconto.percentualDesconto.toFixed(1)}% sobre ${formatarCentavos(avalDesconto.valorBaseCentavos)}).`
     );
     if (
       opcoes?.exigirConfirmacaoDescontoElevado &&
-      !proposta.descontoElevadoConfirmado &&
+      !confirmacaoDescontoValida &&
       !proposta.aprovada
     ) {
       erros.push(
-        `Desconto elevado de ${formatarCentavos(descontoCentavos)} (${avalDesconto.percentualDesconto.toFixed(1)}%) exige confirmação explícita antes de salvar ou publicar.`
+        confirmacaoSnapshotDivergente
+          ? `A confirmação de desconto elevado perdeu a validade após alteração do valor negociado (${formatarCentavos(valorFinalCentavos)}). Confirme novamente antes de salvar.`
+          : `Desconto elevado de ${formatarCentavos(descontoCentavos)} (${avalDesconto.percentualDesconto.toFixed(1)}%) exige confirmação explícita antes de salvar ou publicar.`
       );
     }
   }
@@ -1625,7 +1915,8 @@ export function validarPropostaComercial(
     valorEsperadoPropostaCentavos,
     descontoElevado: avalDesconto.descontoElevado,
     percentualDescontoProposta: avalDesconto.percentualDesconto,
-    exigeConfirmacaoDescontoElevado: avalDesconto.exigeConfirmacao && !proposta.descontoElevadoConfirmado && !proposta.aprovada,
+    exigeConfirmacaoDescontoElevado:
+      avalDesconto.exigeConfirmacao && !confirmacaoDescontoValida && !proposta.aprovada,
   };
 }
 

@@ -50,6 +50,10 @@ import {
   obterSituacaoPadraoPorMeio,
   obterHojeIso,
   somarDiasCorridosIso,
+  isFormaPagamentoProtegida,
+  obterFormaSaldoId,
+  redistribuirSaldoAutomatico,
+  atualizarTituloAutomaticoSeElegivel,
 } from '@/utils/composicaoFinanceira';
 import { CampoMoedaBRL } from './CampoMoedaBRL';
 import { SimulacaoFinanceiraInterna } from './SimulacaoFinanceiraInterna';
@@ -104,13 +108,42 @@ export const ConstrutorPagamentoUniversal: React.FC<ConstrutorPagamentoUniversal
     [proposta, valorBaseOrcamentoCentavos]
   );
   const saldoNaoDistribuido = useMemo(() => calcularSaldoNaoDistribuidoCentavos(proposta), [proposta]);
+  const formaSaldoAtualId = useMemo(() => obterFormaSaldoId(proposta), [proposta]);
 
-  const atualizarFormas = (novasFormas: FormaPagamentoComposicao[]) => {
+  const atualizarFormas = (
+    novasFormas: FormaPagamentoComposicao[],
+    opcoes?: {
+      formaAlteradaId?: string | null;
+      formaSaldoIdOverride?: string | null;
+      redistribuir?: boolean;
+    }
+  ) => {
+    if (bloqueado) return;
+    const baseAtualizada: PropostaComercialCanonica = {
+      ...proposta,
+      formaSaldoId:
+        opcoes?.formaSaldoIdOverride !== undefined
+          ? opcoes.formaSaldoIdOverride
+          : proposta.formaSaldoId,
+      formas: novasFormas,
+    };
+    if (opcoes?.redistribuir !== false) {
+      onChange(
+        redistribuirSaldoAutomatico(baseAtualizada, {
+          formaAlteradaId: opcoes?.formaAlteradaId ?? null,
+        })
+      );
+    } else {
+      onChange(atualizarTituloAutomaticoSeElegivel(recalcularPropostaComercial(baseAtualizada)));
+    }
+  };
+
+  const handleDefinirFormaSaldo = (formaId: string) => {
     if (bloqueado) return;
     onChange(
-      recalcularPropostaComercial({
+      redistribuirSaldoAutomatico({
         ...proposta,
-        formas: novasFormas,
+        formaSaldoId: formaId,
       })
     );
   };
@@ -120,19 +153,25 @@ export const ConstrutorPagamentoUniversal: React.FC<ConstrutorPagamentoUniversal
     const baseOficial =
       valorBaseOrcamentoCentavos !== undefined ? valorBaseOrcamentoCentavos : proposta.valorBaseCentavos;
     const nova = aplicarModeloRapido(modeloId, baseOficial);
-    onChange(
-      recalcularPropostaComercial({
-        ...proposta,
-        valorBaseCentavos: nova.valorBaseCentavos,
-        descontoCentavos: nova.descontoCentavos,
-        acrescimoCentavos: nova.acrescimoCentavos,
-        valorFinalCentavos: nova.valorFinalCentavos,
-        descontoElevadoConfirmado: false,
-        descontoElevadoConfirmadoEm: null,
-        modeloRapidoOrigem: modeloId,
-        formas: nova.formas,
-      })
-    );
+    const ultimaEditavel = [...nova.formas].reverse().find((f) => !isFormaPagamentoProtegida(f));
+    const atualizada: PropostaComercialCanonica = recalcularPropostaComercial({
+      ...proposta,
+      valorBaseCentavos: nova.valorBaseCentavos,
+      descontoCentavos: nova.descontoCentavos,
+      acrescimoCentavos: nova.acrescimoCentavos,
+      valorFinalCentavos: nova.valorFinalCentavos,
+      descontoElevadoConfirmado: false,
+      descontoElevadoConfirmadoEm: null,
+      descontoElevadoConfirmadoPor: null,
+      descontoElevadoConfirmadoPorEmail: null,
+      descontoElevadoValorOriginalCentavos: null,
+      descontoElevadoValorNegociadoCentavos: null,
+      descontoElevadoPercentual: null,
+      formaSaldoId: ultimaEditavel?.id || null,
+      modeloRapidoOrigem: modeloId,
+      formas: nova.formas,
+    });
+    onChange(atualizarTituloAutomaticoSeElegivel(atualizada));
   };
 
   const handleAdicionarForma = (meioInicial: MeioPagamentoCanonico = 'pix') => {
@@ -147,38 +186,31 @@ export const ConstrutorPagamentoUniversal: React.FC<ConstrutorPagamentoUniversal
           ? { operadoraId: operadoraPadrao.id, operadoraNome: operadoraPadrao.nome }
           : null,
     });
-    atualizarFormas([...proposta.formas, nova]);
+    // A nova última forma passa a ser a absorvedora automática do saldo restante por padrão
+    atualizarFormas([...proposta.formas, nova], {
+      formaSaldoIdOverride: nova.id,
+      redistribuir: true,
+    });
   };
 
   const handleRemoverForma = (formaId: string) => {
     if (bloqueado || proposta.formas.length <= 1) return;
+    const alvo = proposta.formas.find((f) => f.id === formaId);
+    if (alvo && isFormaPagamentoProtegida(alvo)) return;
     const restantes = proposta.formas.filter((f) => f.id !== formaId);
-    // Se restou apenas 1 forma, ela assume automaticamente 100% do valor final da proposta
-    if (restantes.length === 1) {
-      const unica = {
-        ...restantes[0],
-        valorCentavos: proposta.valorFinalCentavos,
-        valor: centavosParaReais(proposta.valorFinalCentavos),
-      };
-      unica.parcelas = gerarParcelasForma(unica);
-      atualizarFormas([unica]);
-      return;
-    }
-    atualizarFormas(restantes);
+    const novoSaldoId =
+      proposta.formaSaldoId === formaId
+        ? [...restantes].reverse().find((f) => !isFormaPagamentoProtegida(f))?.id || null
+        : proposta.formaSaldoId;
+    atualizarFormas(restantes, {
+      formaSaldoIdOverride: novoSaldoId,
+      redistribuir: true,
+    });
   };
 
   const handleDistribuirSaldoRestante = () => {
     if (bloqueado || proposta.formas.length === 0) return;
-    if (proposta.formas.length === 1) {
-      handleAtualizarForma(proposta.formas[0].id, { valorCentavos: proposta.valorFinalCentavos }, true);
-      return;
-    }
-    const ultima = proposta.formas[proposta.formas.length - 1];
-    const somaAnteriores = proposta.formas
-      .slice(0, -1)
-      .reduce((acc, f) => acc + Math.round(f.valorCentavos || 0), 0);
-    const restante = Math.max(0, proposta.valorFinalCentavos - somaAnteriores);
-    handleAtualizarForma(ultima.id, { valorCentavos: restante }, true);
+    onChange(redistribuirSaldoAutomatico(proposta));
   };
 
   const handleAtualizarForma = (formaId: string, patch: Partial<FormaPagamentoComposicao>, regenerarParcelas = false) => {
@@ -242,7 +274,11 @@ export const ConstrutorPagamentoUniversal: React.FC<ConstrutorPagamentoUniversal
       return atualizada;
     });
 
-    atualizarFormas(novas);
+    const alterouValor = patch.valorCentavos !== undefined;
+    atualizarFormas(novas, {
+      formaAlteradaId: alterouValor ? formaId : null,
+      redistribuir: alterouValor,
+    });
   };
 
   const handleAplicarPercentualForma = (formaId: string, percentual: number) => {
@@ -419,6 +455,7 @@ export const ConstrutorPagamentoUniversal: React.FC<ConstrutorPagamentoUniversal
                   {/* Finalidade ESTRITAMENTE OPCIONAL */}
                   <select
                     value={forma.finalidade || ''}
+                    disabled={bloqueado}
                     onChange={(e) =>
                       handleAtualizarForma(forma.id, {
                         finalidade: (e.target.value || null) as FinalidadePagamento | null,
@@ -434,13 +471,32 @@ export const ConstrutorPagamentoUniversal: React.FC<ConstrutorPagamentoUniversal
                       </option>
                     ))}
                   </select>
+
+                  {isFormaPagamentoProtegida(forma) ? (
+                    <Badge variant="outline" className="text-[10px] border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">
+                      Protegido (recebido/autorizado)
+                    </Badge>
+                  ) : proposta.formas.length > 1 && formaSaldoAtualId === forma.id ? (
+                    <Badge variant="outline" className="text-[10px] border-primary/40 bg-primary/10 text-primary font-semibold">
+                      Saldo automático
+                    </Badge>
+                  ) : proposta.formas.length > 1 && !bloqueado ? (
+                    <button
+                      type="button"
+                      onClick={() => handleDefinirFormaSaldo(forma.id)}
+                      className="text-[10px] font-medium px-2 py-0.5 rounded-full border border-border bg-muted/40 text-muted-foreground hover:border-primary/50 hover:text-primary transition-colors"
+                      title="Definir esta forma para absorver automaticamente o saldo restante"
+                    >
+                      Assumir saldo
+                    </button>
+                  ) : null}
                 </div>
 
                 <div className="flex items-center gap-1.5">
                   <span className="text-sm font-black text-primary">
                     {formatarCentavos(forma.valorCentavos)}
                   </span>
-                  {proposta.formas.length > 1 && (
+                  {proposta.formas.length > 1 && !bloqueado && !isFormaPagamentoProtegida(forma) && (
                     <Button
                       type="button"
                       variant="ghost"
@@ -471,7 +527,7 @@ export const ConstrutorPagamentoUniversal: React.FC<ConstrutorPagamentoUniversal
                       onChangeCentavos={(centavos) =>
                         handleAtualizarForma(forma.id, { valorCentavos: centavos }, true)
                       }
-                      disabled={bloqueado}
+                      disabled={bloqueado || isFormaPagamentoProtegida(forma)}
                       className="h-8 text-xs font-bold"
                     />
                   </div>

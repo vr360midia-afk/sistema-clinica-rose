@@ -55,6 +55,7 @@ import { formatMoney } from '@/utils/exportCsv';
 import { gerarPayloadPix, gerarQrCodePixUrl } from '@/utils/pixPayload';
 import { useConfiguracoes } from '@/hooks/useConfiguracoes';
 import { useConfiguracoesContrato } from '@/hooks/useConfiguracoesContrato';
+import { useAuth } from '@/context/AuthContext';
 import { Orcamento, OrcamentoItem } from '@/hooks/useOrcamentos';
 import { mapearDadosContrato, gerarLinkAssinaturaContrato, garantirContratoPersistido, emitirContratoPersistido } from '@/utils/contratoEngine';
 import { copiarTextoParaClipboard } from '@/utils/clipboardHelper';
@@ -96,6 +97,8 @@ import {
   aplicarDescontoOuAcrescimoProposta,
   ajustarValorFinalProposta,
   avaliarDescontoElevado,
+  confirmarDescontoElevadoProposta,
+  invalidarConfirmacaoDescontoElevado,
   formatarCentavos,
 } from '@/utils/composicaoFinanceira';
 
@@ -182,6 +185,7 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
 }) => {
   const { configuracoes } = useConfiguracoes();
   const { configContrato } = useConfiguracoesContrato();
+  const { user } = useAuth();
 
   const [isFullScreen, setIsFullScreen] = useState(false);
   const [salvando, setSalvando] = useState(false);
@@ -1944,11 +1948,13 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
                           onChange={(e) =>
                             setCondicaoEmEdicao((prev) => ({
                               ...prev,
-                              propostaV3: {
-                                ...propV3Atual,
-                                descontoElevadoConfirmado: e.target.checked,
-                                descontoElevadoConfirmadoEm: e.target.checked ? new Date().toISOString() : null,
-                              },
+                              propostaV3: e.target.checked
+                                ? confirmarDescontoElevadoProposta(
+                                    propV3Atual,
+                                    { userId: user?.id ?? null, email: user?.email ?? null },
+                                    reaisParaCentavos(total)
+                                  )
+                                : invalidarConfirmacaoDescontoElevado(propV3Atual),
                             }))
                           }
                           className="h-4 w-4 rounded accent-primary"

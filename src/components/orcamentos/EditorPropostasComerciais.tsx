@@ -26,6 +26,10 @@ import {
   recalcularPropostaComercial,
   validarPropostaComercial,
   gerarDescricaoEstruturadaProposta,
+  gerarTituloAutomaticoProposta,
+  detectarInconsistenciaTituloMeios,
+  confirmarDescontoElevadoProposta,
+  invalidarConfirmacaoDescontoElevado,
   gerarIdEstavel,
   formatarCentavos,
   avaliarDescontoElevado,
@@ -33,6 +37,7 @@ import {
   ajustarValorFinalProposta,
   sincronizarPropostaComValorOrcamento,
 } from '@/utils/composicaoFinanceira';
+import { useAuth } from '@/context/AuthContext';
 import { CampoMoedaBRL } from './CampoMoedaBRL';
 import { ConstrutorPagamentoUniversal } from './ConstrutorPagamentoUniversal';
 
@@ -67,6 +72,7 @@ export const EditorPropostasComerciais: React.FC<EditorPropostasComerciaisProps>
   onChange,
   onGerarTrioSugerido,
 }) => {
+  const { user } = useAuth();
   const [expandidaId, setExpandidaId] = useState<string | null>(propostas[0]?.id || null);
   const [ajustandoValorId, setAjustandoValorId] = useState<string | null>(null);
   const [valorAjusteTempCentavos, setValorAjusteTempCentavos] = useState<number>(0);
@@ -87,13 +93,16 @@ export const EditorPropostasComerciais: React.FC<EditorPropostasComerciaisProps>
   const handleAdicionarProposta = () => {
     if (somenteLeitura) return;
     // Toda nova proposta herda automaticamente o valor final do orçamento, com desconto/acréscimo = 0
-    // e a primeira forma assumindo 100% do valor.
+    // e a primeira forma assumindo 100% do valor, com título automático dinâmico.
     const nova = aplicarModeloRapido('pix_a_vista', valorBaseCentavos);
-    nova.titulo = `Opção ${propostas.length + 1}: Nova proposta comercial`;
     nova.descontoCentavos = 0;
     nova.acrescimoCentavos = 0;
     nova.valorBaseCentavos = valorBaseCentavos;
     nova.valorFinalCentavos = valorBaseCentavos;
+    nova.tituloEditadoManualmente = false;
+    nova.titulo = gerarTituloAutomaticoProposta(nova, {
+      prefixoOpcao: `Opção ${propostas.length + 1}: `,
+    });
     const novas = [...propostas, recalcularPropostaComercial(nova)];
     onChange({
       propostas: novas,
@@ -350,16 +359,53 @@ export const EditorPropostasComerciais: React.FC<EditorPropostasComerciaisProps>
                     </div>
                   )}
 
-                  {/* Título da proposta */}
+                  {/* Título da proposta (atualizado automaticamente pelos meios; bloqueia contradições) */}
                   <div className="space-y-1">
-                    <Label className="text-[11px] font-semibold">Título da proposta</Label>
+                    <div className="flex items-center justify-between gap-2">
+                      <Label className="text-[11px] font-semibold">
+                        Título da proposta
+                        {!prop.tituloEditadoManualmente && (
+                          <span className="ml-1.5 text-[10px] font-normal text-muted-foreground">
+                            (automático conforme meios)
+                          </span>
+                        )}
+                      </Label>
+                      {!bloqueada && (prop.tituloEditadoManualmente || detectarInconsistenciaTituloMeios(prop)) && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleAtualizarProposta({
+                              ...prop,
+                              tituloEditadoManualmente: false,
+                              titulo: gerarTituloAutomaticoProposta(prop),
+                            })
+                          }
+                          className="text-[10px] text-primary hover:underline flex items-center gap-1 font-medium"
+                        >
+                          <RefreshCw className="h-3 w-3" /> Sincronizar título automático
+                        </button>
+                      )}
+                    </div>
                     <Input
                       value={prop.titulo}
                       disabled={bloqueada}
-                      onChange={(e) => handleAtualizarProposta({ ...prop, titulo: e.target.value })}
-                      className="h-8 text-xs font-semibold"
+                      onChange={(e) =>
+                        handleAtualizarProposta({
+                          ...prop,
+                          titulo: e.target.value,
+                          tituloEditadoManualmente: true,
+                        })
+                      }
+                      className={`h-8 text-xs font-semibold ${
+                        detectarInconsistenciaTituloMeios(prop) ? 'border-rose-500 focus-visible:ring-rose-500' : ''
+                      }`}
                       placeholder="Ex: Opção 1: Cartão + PIX"
                     />
+                    {detectarInconsistenciaTituloMeios(prop) && (
+                      <p className="text-[10.5px] text-rose-600 dark:text-rose-400 font-medium">
+                        {detectarInconsistenciaTituloMeios(prop)}
+                      </p>
+                    )}
                   </div>
 
                   {/* Hierarquia Oficial da Proposta: Base do Orçamento -> Desconto / Acréscimo -> Valor Final Calculado + Botão Ajustar Valor */}
@@ -545,14 +591,18 @@ export const EditorPropostasComerciais: React.FC<EditorPropostasComerciaisProps>
                       <label className="flex items-center gap-2 cursor-pointer select-none pt-1 font-semibold text-[11.5px]">
                         <input
                           type="checkbox"
-                          checked={Boolean(prop.descontoElevadoConfirmado)}
+                          checked={Boolean(prop.descontoElevadoConfirmado) && !valid.exigeConfirmacaoDescontoElevado}
                           disabled={bloqueada}
                           onChange={(e) =>
-                            handleAtualizarProposta({
-                              ...prop,
-                              descontoElevadoConfirmado: e.target.checked,
-                              descontoElevadoConfirmadoEm: e.target.checked ? new Date().toISOString() : null,
-                            })
+                            handleAtualizarProposta(
+                              e.target.checked
+                                ? confirmarDescontoElevadoProposta(
+                                    prop,
+                                    { userId: user?.id ?? null, email: user?.email ?? null },
+                                    valorBaseCentavos
+                                  )
+                                : invalidarConfirmacaoDescontoElevado(prop)
+                            )
                           }
                           className="h-4 w-4 rounded border-border accent-primary"
                         />
@@ -560,6 +610,11 @@ export const EditorPropostasComerciais: React.FC<EditorPropostasComerciaisProps>
                           Confirmo conscientemente o desconto elevado de {formatarCentavos(avalDesconto.descontoCentavos)} ({avalDesconto.percentualDesconto.toFixed(1)}%) nesta proposta.
                         </span>
                       </label>
+                      {prop.descontoElevadoConfirmado && !valid.exigeConfirmacaoDescontoElevado && (
+                        <p className="text-[10px] opacity-80">
+                          Confirmado por {prop.descontoElevadoConfirmadoPorEmail || user?.email || 'usuário autenticado'} para o valor negociado de {formatarCentavos(prop.valorFinalCentavos)} (será auditado no backend ao salvar; qualquer alteração de valor invalida esta confirmação).
+                        </p>
+                      )}
                     </div>
                   )}
 

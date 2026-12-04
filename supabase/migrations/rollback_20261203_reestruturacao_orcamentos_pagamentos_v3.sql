@@ -149,3 +149,8 @@ BEGIN
   );
 END;
 $$;
+
+-- Remove triggers de validação V3 (20261204) mantendo 100% dos registros e auditorias preservados
+DROP TRIGGER IF EXISTS trg_validar_consistencia_financeira_orcamento_v3 ON public.orcamentos;
+DROP TRIGGER IF EXISTS trg_auditar_desconto_elevado_orcamento_v3 ON public.orcamentos;
+

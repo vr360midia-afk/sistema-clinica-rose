@@ -174,17 +174,26 @@ async function main() {
     assert(valSemConf.descontoElevado === true, 'descontoElevado deve ser true');
     assert(valSemConf.exigeConfirmacaoDescontoElevado === true, 'exigeConfirmacaoDescontoElevado deve ser true');
 
-    // Com confirmação explícita: DEVE APROVAR!
-    const propConfirmada = {
-      ...propAjustada,
-      descontoElevadoConfirmado: true,
-      descontoElevadoConfirmadoEm: new Date().toISOString(),
-    };
+    // Com confirmação explícita vinculada ao valor exato: DEVE APROVAR!
+    const propConfirmada = cf.confirmarDescontoElevadoProposta(
+      propAjustada,
+      { userId: '00000000-0000-0000-0000-000000000001', email: 'dra@clinicarose.teste' },
+      150000
+    );
     const valComConf = cf.validarPropostaComercial(propConfirmada, {
       valorFinalOrcamentoCentavos: 150000,
       exigirConfirmacaoDescontoElevado: true,
     });
     assert(valComConf.valido, `Com confirmação explícita deve liberar: ${valComConf.erros.join('; ')}`);
+
+    // Alterar o valor negociado (ex: R$ 5,00 -> R$ 10,00) DEVE invalidar a confirmação anterior!
+    const propAlterada = cf.ajustarValorFinalProposta(propConfirmada, 1000, 150000);
+    assert(propAlterada.descontoElevadoConfirmado === false, 'Alterar valor negociado deve invalidar confirmação anterior');
+    const valAposAlterar = cf.validarPropostaComercial(propAlterada, {
+      valorFinalOrcamentoCentavos: 150000,
+      exigirConfirmacaoDescontoElevado: true,
+    });
+    assert(!valAposAlterar.valido, 'Após alterar valor negociado com desconto >= 30%, deve exigir NOVA confirmação');
   });
 
   // 6. Botão "Ajustar valor" para cima (acréscimo automático)
@@ -244,6 +253,7 @@ async function main() {
     await db.exec(`
       CREATE TABLE public.orcamentos (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        user_id UUID NULL,
         titulo TEXT,
         itens JSONB DEFAULT '[]'::jsonb,
         desconto NUMERIC DEFAULT 0,
@@ -299,8 +309,12 @@ async function main() {
     }
     assert(erroDescAlto && erroDescAlto.includes('HIGH_DISCOUNT_UNCONFIRMED'), `DB deveria bloquear desconto elevado sem confirmação, erro: ${erroDescAlto}`);
 
-    // 9c. Insere orçamento R$ 1.500,00 com desconto explícito R$ 1.495,00 COM confirmação -> DEVE PERMITIR!
-    const propDescAltoConf = { ...propDescAlto, descontoElevadoConfirmado: true, descontoElevadoConfirmadoEm: new Date().toISOString() };
+    // 9c. Insere orçamento R$ 1.500,00 com desconto explícito R$ 1.495,00 COM confirmação -> DEVE PERMITIR E AUDITAR!
+    const propDescAltoConf = cf.confirmarDescontoElevadoProposta(
+      propDescAlto,
+      { userId: '11111111-1111-1111-1111-111111111111', email: 'admin@clinicarose.teste' },
+      150000
+    );
     const negDescAltoComConf = cf.serializarNegociacaoV3({
       schemaVersion: 3,
       modoProcedimentos: 'cumulativo',
@@ -309,10 +323,89 @@ async function main() {
       propostas: [propDescAltoConf],
     });
     const resOkConf = await db.query(
-      `INSERT INTO public.orcamentos (titulo, itens, desconto, total, status, formas_pagamento) VALUES ($1, $2::jsonb, $3, $4, $5, $6) RETURNING id`,
-      ['Teste Desconto Confirmado', JSON.stringify([{ nome: 'Clareamento', quantidade: 1, valor: 1500 }]), 0, 1500, 'rascunho', negDescAltoComConf]
+      `INSERT INTO public.orcamentos (user_id, titulo, itens, desconto, total, status, formas_pagamento) VALUES ($1, $2, $3::jsonb, $4, $5, $6, $7) RETURNING id`,
+      ['11111111-1111-1111-1111-111111111111', 'Teste Desconto Confirmado', JSON.stringify([{ nome: 'Clareamento', quantidade: 1, valor: 1500 }]), 0, 1500, 'rascunho', negDescAltoComConf]
     );
     assert(resOkConf.rows.length === 1, 'Insert com desconto elevado confirmado deve ser aceito');
+    const orcConfId = resOkConf.rows[0].id;
+
+    // Verifica auditoria gravada na tabela `orcamento_descontos_confirmacoes`
+    const auditRows = await db.query(
+      `SELECT * FROM public.orcamento_descontos_confirmacoes WHERE orcamento_id = $1`,
+      [orcConfId]
+    );
+    assert(auditRows.rows.length === 1, `Esperado 1 registro de auditoria, veio ${auditRows.rows.length}`);
+    assert(Number(auditRows.rows[0].valor_original_centavos) === 150000, 'Auditoria valor original = 150000');
+    assert(Number(auditRows.rows[0].valor_negociado_centavos) === 500, 'Auditoria valor negociado = 500');
+    assert(Number(auditRows.rows[0].percentual_desconto) === 99.67, `Auditoria percentual = 99.67, veio ${auditRows.rows[0].percentual_desconto}`);
+    assert(auditRows.rows[0].valido === true, 'Auditoria deve iniciar válida');
+
+    // 9c2. Altera o valor negociado para R$ 100,00 sem nova confirmação -> DEVE BLOQUEAR (STALE)!
+    const propStale = {
+      ...propDescAltoConf,
+      descontoCentavos: 140000,
+      valorFinalCentavos: 10000,
+      formas: [cf.criarFormaPagamento({ meio: 'pix', valorCentavos: 10000 })],
+    };
+    const negStale = cf.serializarNegociacaoV3({
+      schemaVersion: 3,
+      modoProcedimentos: 'cumulativo',
+      valorProcedimentosCentavos: 150000,
+      propostaPadraoId: propStale.id,
+      propostas: [propStale],
+    });
+    let erroStale = null;
+    try {
+      await db.query(`UPDATE public.orcamentos SET formas_pagamento = $1 WHERE id = $2`, [negStale, orcConfId]);
+    } catch (e) {
+      erroStale = e.message;
+    }
+    assert(erroStale && erroStale.includes('HIGH_DISCOUNT_CONFIRMATION_STALE'), `DB deveria bloquear confirmação obsoleta, erro: ${erroStale}`);
+
+    // 9c3. Reconfirma para R$ 100,00 -> DEVE invalidar o registro antigo (valido=false) e criar novo (valido=true)!
+    const propReconf = cf.confirmarDescontoElevadoProposta(
+      cf.ajustarValorFinalProposta(propDescAltoConf, 10000, 150000),
+      { userId: '11111111-1111-1111-1111-111111111111', email: 'admin@clinicarose.teste' },
+      150000
+    );
+    const negReconf = cf.serializarNegociacaoV3({
+      schemaVersion: 3,
+      modoProcedimentos: 'cumulativo',
+      valorProcedimentosCentavos: 150000,
+      propostaPadraoId: propReconf.id,
+      propostas: [propReconf],
+    });
+    await db.query(`UPDATE public.orcamentos SET formas_pagamento = $1 WHERE id = $2`, [negReconf, orcConfId]);
+    const auditApos = await db.query(
+      `SELECT valor_negociado_centavos, valido FROM public.orcamento_descontos_confirmacoes WHERE orcamento_id = $1 ORDER BY criado_em ASC`,
+      [orcConfId]
+    );
+    assert(auditApos.rows.length === 2, 'Deve manter histórico de 2 confirmações');
+    assert(auditApos.rows[0].valido === false, 'Confirmação antiga de R$ 5,00 deve ser invalidada (valido=false)');
+    assert(auditApos.rows[1].valido === true && Number(auditApos.rows[1].valor_negociado_centavos) === 10000, 'Nova confirmação de R$ 100,00 deve estar válida');
+
+    // 9c4. Tenta inserir proposta intitulada "PIX à vista" contendo apenas Cartão de crédito -> DEVE BLOQUEAR!
+    const propTituloContraditorio = {
+      ...cf.aplicarModeloRapido('cartao_parcelado', 150000),
+      titulo: 'Opção 1: PIX à vista',
+    };
+    const negTituloRuim = cf.serializarNegociacaoV3({
+      schemaVersion: 3,
+      modoProcedimentos: 'cumulativo',
+      valorProcedimentosCentavos: 150000,
+      propostaPadraoId: propTituloContraditorio.id,
+      propostas: [propTituloContraditorio],
+    });
+    let erroTitulo = null;
+    try {
+      await db.query(
+        `INSERT INTO public.orcamentos (titulo, itens, desconto, total, status, formas_pagamento) VALUES ($1, $2::jsonb, $3, $4, $5, $6)`,
+        ['Teste Título Contraditório', JSON.stringify([{ nome: 'Clareamento', quantidade: 1, valor: 1500 }]), 0, 1500, 'rascunho', negTituloRuim]
+      );
+    } catch (e) {
+      erroTitulo = e.message;
+    }
+    assert(erroTitulo && erroTitulo.includes('TITLE_PAYMENT_MISMATCH'), `DB deveria bloquear título PIX à vista em proposta de Cartão, erro: ${erroTitulo}`);
 
     // 9d. Insere orçamento legado texto puro -> DEVE PERMITIR (compatibilidade retroativa)!
     const resLegado = await db.query(
@@ -337,6 +430,101 @@ async function main() {
     assert(resOk.rows.length === 1, 'Orçamento consistente R$ 1.500,00 deve ser aceito');
 
     await db.close();
+  });
+
+  // 10. Distribuição automática contínua (PIX + Cartão + Boleto em R$ 1.500,00)
+  await runTest('10. Distribuição automática contínua (PIX + Cartão + Boleto) sem depender de botão', async () => {
+    let prop = cf.aplicarModeloRapido('pix_a_vista', 150000);
+    prop.titulo = 'Opção 1: PIX à vista';
+    prop.tituloEditadoManualmente = false;
+
+    // Adiciona Cartão (nova última forma assume saldo automático) e altera PIX para R$ 500,00
+    const formaCartao = cf.criarFormaPagamento({ meio: 'cartao_credito', valorCentavos: 0, quantidadeParcelas: 5 });
+    prop = cf.redistribuirSaldoAutomatico(
+      { ...prop, formaSaldoId: formaCartao.id, formas: [{ ...prop.formas[0], valorCentavos: 50000 }, formaCartao] },
+      { formaAlteradaId: prop.formas[0].id }
+    );
+    assert(prop.formas[1].valorCentavos === 100000, `Cartão deve recalcular automaticamente para 100000, veio ${prop.formas[1].valorCentavos}`);
+    assert(prop.titulo.includes('PIX') && prop.titulo.includes('Cartão'), `Título automático deve refletir PIX + Cartão: ${prop.titulo}`);
+
+    // Adiciona Boleto (nova última forma assume saldo) e altera Cartão para R$ 600,00 -> Boleto = R$ 400,00
+    const formaBoleto = cf.criarFormaPagamento({ meio: 'boleto_parcelado', valorCentavos: 0, quantidadeParcelas: 2 });
+    prop = cf.redistribuirSaldoAutomatico(
+      {
+        ...prop,
+        formaSaldoId: formaBoleto.id,
+        formas: [prop.formas[0], { ...prop.formas[1], valorCentavos: 60000 }, formaBoleto],
+      },
+      { formaAlteradaId: prop.formas[1].id }
+    );
+    assert(prop.formas[2].valorCentavos === 40000, `Boleto deve recalcular automaticamente para 40000, veio ${prop.formas[2].valorCentavos}`);
+    assert(prop.titulo.includes('Boleto'), `Título automático deve incluir Boleto: ${prop.titulo}`);
+
+    // Altera PIX de R$ 500 para R$ 300 -> Boleto (última) deve virar R$ 600 automaticamente
+    prop = cf.redistribuirSaldoAutomatico(
+      { ...prop, formas: [{ ...prop.formas[0], valorCentavos: 30000 }, prop.formas[1], prop.formas[2]] },
+      { formaAlteradaId: prop.formas[0].id }
+    );
+    assert(prop.formas[2].valorCentavos === 60000, `Boleto deve recalcular para 60000, veio ${prop.formas[2].valorCentavos}`);
+
+    // Escolhe Cartão como responsável pelo saldo e altera PIX para R$ 400 -> Cartão vira R$ 500, Boleto fica R$ 600
+    prop = cf.redistribuirSaldoAutomatico(
+      {
+        ...prop,
+        formaSaldoId: prop.formas[1].id,
+        formas: [{ ...prop.formas[0], valorCentavos: 40000 }, prop.formas[1], prop.formas[2]],
+      },
+      { formaAlteradaId: prop.formas[0].id }
+    );
+    assert(prop.formas[1].valorCentavos === 50000, `Cartão (saldo escolhido) deve virar 50000, veio ${prop.formas[1].valorCentavos}`);
+    assert(prop.formas[2].valorCentavos === 60000, `Boleto deve permanecer 60000, veio ${prop.formas[2].valorCentavos}`);
+
+    // Aplica desconto de R$ 100 no orçamento (R$ 1.500 -> R$ 1.400) -> Cartão (saldo) vira R$ 400 automaticamente!
+    prop = cf.sincronizarPropostaComValorOrcamento(prop, 140000);
+    assert(prop.formas[1].valorCentavos === 40000, `Cartão deve absorver redução do orçamento para 40000, veio ${prop.formas[1].valorCentavos}`);
+    assert(cf.validarPropostaComercial(prop, { valorFinalOrcamentoCentavos: 140000 }).valido, 'Composição deve permanecer fechada em R$ 1.400,00');
+  });
+
+  // 11. Pagamentos recebidos ou autorizados NUNCA são alterados automaticamente
+  await runTest('11. Pagamentos recebidos ou autorizados NÃO são alterados pela redistribuição automática', async () => {
+    const fPixRecebido = cf.criarFormaPagamento({ meio: 'pix', valorCentavos: 50000, situacao: 'recebido' });
+    const fCartaoAutorizado = cf.criarFormaPagamento({ meio: 'cartao_credito', valorCentavos: 100000, situacao: 'autorizado', transacaoConfirmada: true });
+    const prop = cf.recalcularPropostaComercial({
+      id: 'prop_prot',
+      titulo: 'Opção 1: PIX + Cartão de crédito',
+      valorBaseCentavos: 150000,
+      descontoCentavos: 0,
+      acrescimoCentavos: 0,
+      valorFinalCentavos: 150000,
+      valorBase: 1500,
+      desconto: 0,
+      acrescimo: 0,
+      valorFinal: 1500,
+      formas: [fPixRecebido, fCartaoAutorizado],
+    });
+    assert(cf.isFormaPagamentoProtegida(fPixRecebido), 'PIX recebido deve ser protegido');
+    assert(cf.isFormaPagamentoProtegida(fCartaoAutorizado), 'Cartão autorizado deve ser protegido');
+    const aposSync = cf.sincronizarPropostaComValorOrcamento(prop, 200000);
+    assert(aposSync.formas[0].valorCentavos === 50000, 'PIX recebido NÃO pode ser alterado automaticamente');
+    assert(aposSync.formas[1].valorCentavos === 100000, 'Cartão autorizado NÃO pode ser alterado automaticamente');
+  });
+
+  // 12. Nomenclaturas automáticas e bloqueio de título contraditório (PIX à vista em proposta de Cartão)
+  await runTest('12. Nomenclatura automática e bloqueio de "PIX à vista" em proposta exclusivamente de Cartão', async () => {
+    let prop = cf.aplicarModeloRapido('pix_a_vista', 150000);
+    prop.titulo = 'Opção 1: PIX à vista';
+    prop.tituloEditadoManualmente = false;
+
+    // Troca meio de PIX para Cartão 10x -> título atualiza automaticamente!
+    const fCartao = cf.criarFormaPagamento({ meio: 'cartao_credito', valorCentavos: 150000, quantidadeParcelas: 10 });
+    prop = cf.redistribuirSaldoAutomatico({ ...prop, formas: [fCartao] });
+    assert(prop.titulo === 'Opção 1: Cartão de crédito em 10x', `Título deveria atualizar para "Opção 1: Cartão de crédito em 10x", veio "${prop.titulo}"`);
+
+    // Se usuário forçar manualmente "PIX à vista" em proposta só de Cartão -> BLOQUEADO!
+    const propManualErrada = { ...prop, titulo: 'PIX à vista', tituloEditadoManualmente: true };
+    const valErr = cf.validarPropostaComercial(propManualErrada, { valorFinalOrcamentoCentavos: 150000 });
+    assert(!valErr.valido, 'DEVE bloquear título "PIX à vista" quando pagamento é exclusivamente Cartão de crédito');
+    assert(valErr.erros.some((e) => e.includes('menciona PIX')), 'Erro deve explicar contradição PIX vs Cartão');
   });
 
   console.log('\n======================================================================');

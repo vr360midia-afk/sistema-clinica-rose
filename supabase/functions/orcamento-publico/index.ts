@@ -1076,14 +1076,15 @@ Deno.serve(async (req) => {
     if (action === "approve" || action === "aprovar") {
       const targetId = String(body.identificador || body.id || body.orcamentoId || "").trim();
       const token = String(body.token || body.t || "").trim();
-      const condicaoEscolhida = body.condicaoEscolhida || body.condicao;
+      const condicaoClienteRaw = body.condicaoEscolhida || body.condicao;
+      let condicaoEscolhida = condicaoClienteRaw;
       const versaoAprovada = body.versaoAprovada ? Number(body.versaoAprovada) : null;
       const evidencias = body.evidencias || {};
 
       if (!targetId || !token) {
         return json({ ok: false, error: "Identificador e token são obrigatórios", code: "INVALID_PARAM" }, 400);
       }
-      if (!condicaoEscolhida) {
+      if (!condicaoClienteRaw) {
         return json({ ok: false, error: "Condição de pagamento deve ser selecionada para aprovação.", code: "INVALID_PARAM" }, 400);
       }
 
@@ -1154,13 +1155,10 @@ Deno.serve(async (req) => {
       }
 
       // =========================================================================
-      // VALIDAÇÃO FINANCEIRA ESTRITA NO BACKEND (BUG-004 — FONTE ÚNICA DE VERDADE)
-      // Hierarquia:
-      // 1. Subtotal dos procedimentos
-      // 2. Desconto geral do orçamento
-      // 3. Valor final do orçamento = max(0, subtotal - descontoGeral)
-      // 4. Valor final da proposta = valorFinalOrcamento - descontoProposta + acrescimoProposta
-      // 5. Soma das formas de pagamento === valor final da proposta (em centavos exatos)
+      // VALIDAÇÃO FINANCEIRA ESTRITA NO BACKEND (BUG-004 — FONTE ÚNICA DO BANCO)
+      // - NUNCA confia nos valores financeiros ou confirmações enviados pelo navegador!
+      // - Carrega a proposta/condição EXCLUSIVAMENTE a partir de `row.formas_pagamento`
+      //   persistido no banco de dados e bloqueia qualquer manipulação pelo cliente.
       // =========================================================================
       const ocultarValorTotalOrc = Boolean(row.ocultar_valor_total ?? snap.ocultarValorTotal ?? false);
       const subtotalCentavosOrc = (row.itens || []).reduce((acc: number, it: any) => {
@@ -1183,7 +1181,136 @@ Deno.serve(async (req) => {
         ? Math.round((Number(row.total) || 0) * 100)
         : Math.max(0, subtotalCentavosOrc > 0 ? subtotalCentavosOrc - descontoGeralCentavosOrc : Math.round((Number(row.total) || 0) * 100));
 
-      const propV3Aprov = condicaoEscolhida?.propostaV3;
+      // Carrega propostas/condições persistidas no banco como referência única autoritativa
+      let parsedFormasBanco: any = null;
+      if (typeof row.formas_pagamento === "string" && row.formas_pagamento.trim().startsWith("{")) {
+        try {
+          parsedFormasBanco = JSON.parse(row.formas_pagamento);
+        } catch (_) {
+          parsedFormasBanco = null;
+        }
+      } else if (row.formas_pagamento && typeof row.formas_pagamento === "object") {
+        parsedFormasBanco = row.formas_pagamento;
+      }
+
+      const negV3Banco = parsedFormasBanco?.negociacaoV3?.schemaVersion === 3
+        ? parsedFormasBanco.negociacaoV3
+        : parsedFormasBanco?.schemaVersion === 3
+          ? parsedFormasBanco
+          : null;
+
+      let propV3Aprov: any = null;
+      const idCliente = String(condicaoClienteRaw?.id || condicaoClienteRaw?.propostaV3?.id || "").trim();
+      const tituloCliente = String(condicaoClienteRaw?.titulo || condicaoClienteRaw?.propostaV3?.titulo || "").trim();
+
+      if (negV3Banco && Array.isArray(negV3Banco.propostas) && negV3Banco.propostas.length > 0) {
+        // Resolve a proposta EXCLUSIVAMENTE no conjunto persistido no banco
+        const encontrada =
+          negV3Banco.propostas.find((p: any) => idCliente && String(p?.id || "") === idCliente) ||
+          (negV3Banco.propostas.length === 1 && !idCliente ? negV3Banco.propostas[0] : null);
+
+        if (!encontrada) {
+          return json({
+            ok: false,
+            error: "Divergência financeira bloqueada: proposta selecionada não corresponde às condições oficiais persistidas no banco.",
+            code: "FINANCIAL_INCONSISTENCY",
+          }, 400);
+        }
+
+        // Detecta tentativa de manipulação pelo navegador (valores, desconto ou flag de confirmação)
+        const propCliente = condicaoClienteRaw?.propostaV3;
+        if (propCliente && typeof propCliente === "object") {
+          const cliFinal = propCliente.valorFinalCentavos !== undefined ? Math.round(Number(propCliente.valorFinalCentavos)) : null;
+          const cliBase = propCliente.valorBaseCentavos !== undefined ? Math.round(Number(propCliente.valorBaseCentavos)) : null;
+          const cliDesc = propCliente.descontoCentavos !== undefined ? Math.round(Number(propCliente.descontoCentavos)) : null;
+          const dbFinal = Math.round(Number(encontrada.valorFinalCentavos));
+          const dbBase = Math.round(Number(encontrada.valorBaseCentavos));
+          const dbDesc = Math.round(Number(encontrada.descontoCentavos ?? 0));
+          if (
+            (cliFinal !== null && cliFinal !== dbFinal) ||
+            (cliBase !== null && cliBase !== dbBase) ||
+            (cliDesc !== null && cliDesc !== dbDesc) ||
+            (Boolean(propCliente.descontoElevadoConfirmado) && !Boolean(encontrada.descontoElevadoConfirmado))
+          ) {
+            return json({
+              ok: false,
+              error: "Divergência financeira bloqueada: os valores enviados pelo navegador divergem dos valores oficiais persistidos no banco.",
+              code: "FINANCIAL_INCONSISTENCY",
+            }, 400);
+          }
+        }
+        if (typeof condicaoClienteRaw?.valorTotal === "number") {
+          const cliTotalCent = Math.round(condicaoClienteRaw.valorTotal * 100);
+          const dbFinalCent = Math.round(Number(encontrada.valorFinalCentavos));
+          if (Math.abs(cliTotalCent - dbFinalCent) > 1) {
+            return json({
+              ok: false,
+              error: "Divergência financeira bloqueada: valor total enviado pelo navegador diverge da proposta oficial no banco.",
+              code: "FINANCIAL_INCONSISTENCY",
+            }, 400);
+          }
+        }
+
+        propV3Aprov = encontrada;
+        const condCompativelBanco = Array.isArray(parsedFormasBanco?.condicoes)
+          ? parsedFormasBanco.condicoes.find((c: any) => String(c?.id || "") === String(encontrada.id))
+          : null;
+        // Substitui integralmente `condicaoEscolhida` pelo objeto oficial vindo do BANCO
+        condicaoEscolhida = {
+          ...(condCompativelBanco || {}),
+          id: encontrada.id,
+          titulo: encontrada.titulo,
+          valorTotal: Number((Math.round(Number(encontrada.valorFinalCentavos)) / 100).toFixed(2)),
+          descontoValor: Number((Math.round(Number(encontrada.descontoCentavos || 0)) / 100).toFixed(2)),
+          descricao: condCompativelBanco?.descricao || encontrada.titulo,
+          propostaV3: encontrada,
+          selecionada: true,
+        };
+      } else if (Array.isArray(parsedFormasBanco?.condicoes) && parsedFormasBanco.condicoes.length > 0) {
+        // Legado v2: resolve contra `condicoes` persistidas no banco
+        const condBanco =
+          parsedFormasBanco.condicoes.find((c: any) => idCliente && String(c?.id || "") === idCliente) ||
+          parsedFormasBanco.condicoes.find((c: any) => tituloCliente && String(c?.titulo || "").trim() === tituloCliente) ||
+          (parsedFormasBanco.condicoes.length === 1 ? parsedFormasBanco.condicoes[0] : null);
+        if (!condBanco) {
+          return json({
+            ok: false,
+            error: "Divergência financeira bloqueada: condição selecionada não existe no orçamento salvo.",
+            code: "FINANCIAL_INCONSISTENCY",
+          }, 400);
+        }
+        if (typeof condicaoClienteRaw?.valorTotal === "number" && typeof condBanco.valorTotal === "number") {
+          if (Math.abs(Math.round(condicaoClienteRaw.valorTotal * 100) - Math.round(condBanco.valorTotal * 100)) > 1) {
+            return json({
+              ok: false,
+              error: "Divergência financeira bloqueada: valor enviado pelo navegador diverge do banco.",
+              code: "FINANCIAL_INCONSISTENCY",
+            }, 400);
+          }
+        }
+        condicaoEscolhida = { ...condBanco, selecionada: true };
+        propV3Aprov = condBanco.propostaV3 || null;
+      } else {
+        // Texto livre legado v1: usa valor persistido em row.total / row.desconto (nunca confia em valorTotal menor do navegador)
+        const totalBancoCent = Math.round((Number(row.total) || 0) * 100);
+        if (typeof condicaoClienteRaw?.valorTotal === "number" && totalBancoCent > 0) {
+          if (Math.abs(Math.round(condicaoClienteRaw.valorTotal * 100) - totalBancoCent) > 1) {
+            return json({
+              ok: false,
+              error: "Divergência financeira bloqueada: valor enviado pelo navegador diverge do total oficial do orçamento.",
+              code: "FINANCIAL_INCONSISTENCY",
+            }, 400);
+          }
+        }
+        condicaoEscolhida = {
+          ...condicaoClienteRaw,
+          valorTotal: Number((totalBancoCent / 100).toFixed(2)),
+          descontoValor: Number(row.desconto || 0),
+          propostaV3: undefined,
+        };
+        propV3Aprov = null;
+      }
+
       if (propV3Aprov && typeof propV3Aprov === "object") {
         const pBase = Math.round(Number(propV3Aprov.valorBaseCentavos));
         const pDesc = Math.round(Number(propV3Aprov.descontoCentavos ?? 0));
@@ -1219,13 +1346,40 @@ Deno.serve(async (req) => {
             code: "FINANCIAL_INCONSISTENCY",
           }, 400);
         }
-        // Desconto elevado (>= 30%) exige confirmação explícita registrada na proposta
-        if (pBase > 0 && pDesc * 100 >= pBase * 30 && !propV3Aprov.descontoElevadoConfirmado) {
-          return json({
-            ok: false,
-            error: `Desconto elevado de ${((pDesc / pBase) * 100).toFixed(1)}% exige confirmação explícita da clínica antes da aprovação.`,
-            code: "HIGH_DISCOUNT_UNCONFIRMED",
-          }, 400);
+        // Desconto elevado (>= 30%) exige confirmação explícita persistida no BANCO e válida para o valor exato
+        if (pBase > 0 && pDesc * 100 >= pBase * 30) {
+          const confSnapshotValida =
+            Boolean(propV3Aprov.descontoElevadoConfirmado) &&
+            (propV3Aprov.descontoElevadoValorOriginalCentavos == null || Math.round(Number(propV3Aprov.descontoElevadoValorOriginalCentavos)) === pBase) &&
+            (propV3Aprov.descontoElevadoValorNegociadoCentavos == null || Math.round(Number(propV3Aprov.descontoElevadoValorNegociadoCentavos)) === pFinal);
+          if (!confSnapshotValida) {
+            return json({
+              ok: false,
+              error: `Desconto elevado de ${((pDesc / pBase) * 100).toFixed(1)}% exige confirmação válida da clínica registrada no backend antes da aprovação.`,
+              code: "HIGH_DISCOUNT_UNCONFIRMED",
+            }, 400);
+          }
+          // Verifica também a tabela de auditoria no backend (se existir registro, deve estar válido para os valores exatos)
+          try {
+            const { data: confDb } = await supabase
+              .from("orcamento_descontos_confirmacoes")
+              .select("id, valido, valor_original_centavos, valor_negociado_centavos")
+              .eq("orcamento_id", row.id)
+              .eq("proposta_id", String(propV3Aprov.id || ""))
+              .eq("valido", true)
+              .order("confirmado_em", { ascending: false })
+              .limit(1)
+              .maybeSingle();
+            if (!confDb || Number(confDb.valor_original_centavos) !== pBase || Number(confDb.valor_negociado_centavos) !== pFinal) {
+              return json({
+                ok: false,
+                error: "Desconto elevado sem registro de auditoria válido no backend para o valor negociado atual.",
+                code: "HIGH_DISCOUNT_UNCONFIRMED",
+              }, 400);
+            }
+          } catch (_) {
+            // Se tabela ainda não existir em ambiente legado, mantém validação da snapshot do banco acima
+          }
         }
         const formasV3 = Array.isArray(propV3Aprov.formas) ? propV3Aprov.formas : [];
         if (formasV3.length === 0) {
