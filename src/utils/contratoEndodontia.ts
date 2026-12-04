@@ -443,6 +443,20 @@ export const gerarHtmlContratoEndodontia = (snapshot: ContratoSnapshot): string 
           ${temValorValido(paciente.telefone) ? `<strong>Telefone/WhatsApp:</strong> ${formatarTelefone(paciente.telefone)}<br/>` : ''}
           ${temValorValido(paciente.email) ? `<strong>E-mail:</strong> ${paciente.email}<br/>` : ''}
           <strong>Endereço completo:</strong> ${formatarEnderecoCompleto(paciente.endereco) || (temValorValido(paciente.endereco) ? paciente.endereco : 'Não informado')}
+          ${(() => {
+            const resp = paciente.responsavelLegal?.nome
+              ? paciente.responsavelLegal
+              : ((snapshot as any).responsavelLegal?.nome
+                  ? (snapshot as any).responsavelLegal
+                  : (snapshot.termoUsoImagem?.responsavelLegal?.nome ? snapshot.termoUsoImagem.responsavelLegal : null));
+            if (!resp || !temValorValido(resp.nome)) return '';
+            const detalhes = [
+              temValorValido(resp.vinculo) ? resp.vinculo : '',
+              temValorValido(resp.cpf) ? `CPF: ${formatarDocumento(String(resp.cpf))}` : '',
+              temValorValido(resp.rg) ? `RG: ${String(resp.rg).trim()}` : '',
+            ].filter(Boolean).join(' • ');
+            return `<br/><strong>Responsável legal:</strong> ${String(resp.nome).trim()}${detalhes ? ` (${detalhes})` : ''}`;
+          })()}
         </div>
       </div>
 

@@ -582,15 +582,20 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
         await updatePaciente(patient.id, updates);
       }
 
+      const nextPacAtualizado = {
+        ...(snapshotAtual?.paciente || {}),
+        cpf: quickCpf.trim() ? formatarDocumento(quickCpf.trim()) : snapshotAtual?.paciente?.cpf,
+        endereco: quickEndereco.trim() ? quickEndereco.trim() : snapshotAtual?.paciente?.endereco,
+        telefone: quickTelefone.trim() ? formatarTelefone(quickTelefone.trim()) : snapshotAtual?.paciente?.telefone,
+      };
+
       setSnapshotAtual((prev) => {
         if (!prev) return prev;
         return {
           ...prev,
           paciente: {
             ...prev.paciente,
-            cpf: quickCpf.trim() ? formatarDocumento(quickCpf.trim()) : prev.paciente.cpf,
-            endereco: quickEndereco.trim() ? quickEndereco.trim() : prev.paciente.endereco,
-            telefone: quickTelefone.trim() ? formatarTelefone(quickTelefone.trim()) : prev.paciente.telefone,
+            ...nextPacAtualizado,
           },
         };
       });
@@ -599,6 +604,21 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
         if (quickCpf.trim()) patient.cpf = quickCpf.trim();
         if (quickEndereco.trim()) patient.endereco = quickEndereco.trim();
         if (quickTelefone.trim()) patient.telefone = quickTelefone.trim();
+      }
+
+      // Persiste também no contrato PENDENTE (nunca altera contrato já assinado!) para manter paridade imediata com o link público
+      if (snapshotAtual && !hasAssinaturaPaciente && !contratoVisualizacao?.assinadoEm) {
+        const snapSinc = {
+          ...snapshotAtual,
+          paciente: {
+            ...snapshotAtual.paciente,
+            ...nextPacAtualizado,
+          },
+        };
+        const idAlvo = contratoVisualizacao?.id || contratoExistenteOrcamento?.id || snapSinc.contratoId;
+        if (idAlvo && snapSinc.contratoId) {
+          emitirContratoPersistido(snapSinc, idAlvo).catch(() => {});
+        }
       }
 
       toast.success('Dados do paciente salvos com sucesso e atualizados no contrato!');
@@ -1636,6 +1656,45 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
     }
   };
 
+  // Garante Fonte Única de Verdade antes de gerar/compartilhar o link público:
+  // Em contratos pendentes (não assinados), se o snapshot exibido no painel administrativo tiver dados do paciente
+  // hidratados em memória mais completos do que o salvo no banco (ou ainda não salvo), persiste via Edge Function
+  // preservando identificador e token — sem nunca alterar contratos já assinados.
+  const sincronizarSnapshotPendenteAntesDoLink = async (snap: ContratoSnapshot, identificador: string, token: string) => {
+    const jaAssinado = Boolean(
+      hasAssinaturaPaciente ||
+      contratoVisualizacao?.assinadoEm ||
+      snap.status === 'assinado' ||
+      snap.status === 'formalizado' ||
+      snap.assinaturaPaciente?.assinaturaData
+    );
+    if (jaAssinado) return;
+
+    const pacBanco = ((contratoVisualizacao?.itens || contratoExistenteOrcamento?.itens || {}) as any)?.paciente || {};
+    const pacMem = snap.paciente || ({} as any);
+    const campos = ['nome', 'cpf', 'rg', 'endereco', 'telefone', 'email', 'dataNascimento', 'profissao', 'estadoCivil'];
+    const haDadosMaisCompletos = campos.some((c) => {
+      const mVal = pacMem[c];
+      const bVal = pacBanco[c];
+      return temValorValido(mVal) && (!temValorValido(bVal) || String(mVal).trim() !== String(bVal).trim());
+    });
+    const respMem = JSON.stringify(pacMem.responsavelLegal || null);
+    const respBanco = JSON.stringify(pacBanco.responsavelLegal || null);
+    const faltaPersistirDoc = !contratoVisualizacao?.id && !contratoExistenteOrcamento?.id;
+
+    if (faltaPersistirDoc || haDadosMaisCompletos || respMem !== respBanco) {
+      const snapComIdToken: ContratoSnapshot = {
+        ...snap,
+        contratoId: identificador,
+        token,
+        pacienteId: snap.pacienteId || patient?.id || snap.paciente?.id || '',
+        pacienteNome: snap.pacienteNome || patient?.nome || snap.paciente?.nome || 'Paciente',
+      };
+      const targetDocId = contratoVisualizacao?.id || contratoExistenteOrcamento?.id || identificador;
+      await emitirContratoPersistido(snapComIdToken, targetDocId);
+    }
+  };
+
   // Copia link de assinatura pública do contrato vigente (instantâneo, sem delay e com fallback universal)
   const handleCopiarLinkAssinatura = async () => {
     if (!snapshotAtual) return;
@@ -1665,10 +1724,14 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
       });
     }
 
-    // Se houver edições manuais pendentes, salva em segundo plano sem travar a cópia
+    // Garante que o snapshot exibido no painel esteja persistido no banco com os dados completos do paciente
     if (isEmModoEdicaoOuRetificacao) {
       handleEmitirContrato().catch((err) => {
         console.warn('[ContratoModal] Gravação em segundo plano ao copiar link:', err);
+      });
+    } else {
+      sincronizarSnapshotPendenteAntesDoLink(snapshotAtual, identificador, token).catch((err) => {
+        console.warn('[ContratoModal] Sincronização do snapshot pendente ao copiar link:', err);
       });
     }
   };
@@ -1694,6 +1757,12 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
     const pacienteNome = snapshotAtual.pacienteNome || patient?.nome || 'Paciente';
     const identificador = snapshotAtual.contratoId || gerarIdentificadorContrato();
     const token = snapshotAtual.token || gerarTokenAcesso();
+
+    try {
+      await sincronizarSnapshotPendenteAntesDoLink(snapshotAtual, identificador, token);
+    } catch (err) {
+      console.warn('[ContratoModal] Sincronização antes de abrir link:', err);
+    }
 
     const link = construirUrlPublicaContrato({
       pacienteNome,
@@ -1734,6 +1803,10 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
       pacienteNome,
       identificador,
       token,
+    });
+
+    sincronizarSnapshotPendenteAntesDoLink(snapshotAtual, identificador, token).catch((err) => {
+      console.warn('[ContratoModal] Sincronização do snapshot pendente ao enviar WhatsApp:', err);
     });
 
     // Baixa o PDF no computador para facilitar anexar caso a recepcionista deseje arrastar na conversa

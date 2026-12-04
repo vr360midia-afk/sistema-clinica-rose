@@ -1443,12 +1443,20 @@ Deno.serve(async (req) => {
         }, 400);
       }
 
-      // 2. Busca dados complementares do paciente e clínica
+      // 2. Busca dados contratuais complementares do paciente (somente colunas contratuais - LGPD) e clínica
       let pacienteDados: any = { id: row.paciente_id, nome: row.paciente_nome || snap.pacienteNome || "Paciente" };
+      const COLUNAS_PACIENTE_CONTRATO = "id, nome, cpf, rg, telefone, email, endereco, data_nascimento, idade, profissao, estado_civil";
       if (row.paciente_id) {
         try {
-          const { data: pRow } = await supabase.from("pacientes").select("*").eq("id", row.paciente_id).maybeSingle();
+          const { data: pRow } = await supabase.from("pacientes").select(COLUNAS_PACIENTE_CONTRATO).eq("id", row.paciente_id).maybeSingle();
           if (pRow) pacienteDados = { ...pacienteDados, ...pRow };
+        } catch (_) { }
+      } else if (pacienteDados.nome && pacienteDados.nome !== "Paciente") {
+        try {
+          const { data: pRows } = await supabase.from("pacientes").select(COLUNAS_PACIENTE_CONTRATO).ilike("nome", pacienteDados.nome.trim()).limit(2);
+          if (Array.isArray(pRows) && pRows.length === 1) {
+            pacienteDados = { ...pacienteDados, ...pRows[0] };
+          }
         } catch (_) { }
       }
 
@@ -1689,19 +1697,51 @@ Deno.serve(async (req) => {
           }),
           formasPagamento: sanitizarTextoPublicoServidor(condicaoEscolhida.titulo || condicaoEscolhida.descricao || ""),
         },
-        paciente: {
-          id: row.paciente_id || null,
-          nome: pacienteDados.nome,
-          cpf: pacienteDados.cpf || null,
-          rg: pacienteDados.rg || null,
-          email: pacienteDados.email || null,
-          telefone: pacienteDados.telefone || null,
-          endereco: formatarEnderecoCompleto(pacienteDados) || pacienteDados.endereco || null,
-          dataNascimento: pacienteDados.data_nascimento || pacienteDados.dataNascimento || null,
-          idade: pacienteDados.idade || null,
-          profissao: pacienteDados.profissao || null,
-          estadoCivil: pacienteDados.estado_civil || pacienteDados.estadoCivil || null,
-        },
+        paciente: (() => {
+          const formatarDocOrc = (v?: string | null) => {
+            if (!v) return null;
+            const d = String(v).replace(/\D/g, "").slice(0, 14);
+            if (!d) return null;
+            if (d.length <= 11) return d.replace(/^(\d{3})(\d)/, "$1.$2").replace(/^(\d{3})\.(\d{3})(\d)/, "$1.$2.$3").replace(/\.(\d{3})(\d{1,2})$/, ".$1-$2");
+            return d.replace(/^(\d{2})(\d)/, "$1.$2").replace(/^(\d{2})\.(\d{3})(\d)/, "$1.$2.$3").replace(/\.(\d{3})(\d)/, ".$1/$2").replace(/(\d{4})(\d{1,2})$/, "$1-$2");
+          };
+          const formatarTelOrc = (v?: string | null) => {
+            if (!v) return null;
+            const d = String(v).replace(/\D/g, "");
+            if (d.length === 11) return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
+            if (d.length === 10) return `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`;
+            return String(v).trim() || null;
+          };
+          const formatarDataNascOrc = (v?: string | null) => {
+            if (!v) return null;
+            const s = String(v).trim();
+            const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+            return m ? `${m[3]}/${m[2]}/${m[1]}` : s;
+          };
+          const respRaw = snap?.responsavelLegal || snap?.paciente?.responsavelLegal || null;
+          const responsavelLegal = respRaw && typeof respRaw === "object" && String(respRaw.nome || "").trim()
+            ? {
+                nome: String(respRaw.nome).trim(),
+                ...(respRaw.cpf ? { cpf: formatarDocOrc(respRaw.cpf) || String(respRaw.cpf).trim() } : {}),
+                ...(respRaw.rg ? { rg: String(respRaw.rg).trim() } : {}),
+                ...(respRaw.vinculo ? { vinculo: String(respRaw.vinculo).trim() } : {}),
+              }
+            : undefined;
+          return {
+            id: pacienteDados.id || row.paciente_id || null,
+            nome: pacienteDados.nome,
+            cpf: formatarDocOrc(pacienteDados.cpf),
+            rg: pacienteDados.rg ? String(pacienteDados.rg).trim() : null,
+            email: pacienteDados.email ? String(pacienteDados.email).trim() : null,
+            telefone: formatarTelOrc(pacienteDados.telefone),
+            endereco: formatarEnderecoCompleto(pacienteDados) || (pacienteDados.endereco ? String(pacienteDados.endereco).trim() : null),
+            dataNascimento: formatarDataNascOrc(pacienteDados.data_nascimento || pacienteDados.dataNascimento),
+            idade: pacienteDados.idade ? `${pacienteDados.idade} anos` : null,
+            profissao: pacienteDados.profissao ? String(pacienteDados.profissao).trim() : null,
+            estadoCivil: pacienteDados.estado_civil || pacienteDados.estadoCivil || null,
+            ...(responsavelLegal ? { responsavelLegal } : {}),
+          };
+        })(),
         clinica: clinicaDados,
       };
 

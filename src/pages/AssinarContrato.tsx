@@ -95,8 +95,8 @@ import {
 } from '@/utils/contratoPdfOficial';
 
 const Shell = ({ children }: { children: React.ReactNode }) => (
-  <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-start py-8 px-3 sm:px-6">
-    <div className="w-full max-w-4xl space-y-6">{children}</div>
+  <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-start py-6 sm:py-8 px-3 sm:px-6 overflow-x-hidden">
+    <div className="w-full max-w-4xl min-w-0 space-y-6">{children}</div>
   </div>
 );
 
@@ -450,9 +450,10 @@ export default function AssinarContrato() {
 
         // 1.1 Tenta recuperar prioritariamente via Edge Function 'contrato-publico' (valida token no servidor com service_role)
         // Com retry curto para resiliência em conexões lentas ou logo após aprovação do orçamento
+        let bloqueadoPorSeguranca = false;
         if (token) {
           const atrasosRetry = [0, 650];
-          for (let tent = 0; tent < atrasosRetry.length && !foundSnapshot; tent++) {
+          for (let tent = 0; tent < atrasosRetry.length && !foundSnapshot && !bloqueadoPorSeguranca; tent++) {
             if (atrasosRetry[tent] > 0) {
               await new Promise((r) => setTimeout(r, atrasosRetry[tent]));
             }
@@ -475,18 +476,32 @@ export default function AssinarContrato() {
                     window.history.replaceState({}, document.title, urlObj.pathname + (urlObj.search ? urlObj.search : ''));
                   } catch (_) {}
                 }
-              } else if (edgeData?.error && edgeErr?.status === 403) {
-                setErroSeguranca(edgeData.error || 'Token de acesso inválido ou expirado.');
-                setLoading(false);
-                return;
+              } else if (edgeErr) {
+                // Em @supabase/supabase-js v2, HTTP 403 chega em edgeErr.context (Response)
+                const ctx = (edgeErr as any)?.context;
+                const httpStatus = Number(ctx?.status || (edgeErr as any)?.status || 0);
+                if (httpStatus === 403) {
+                  let msg403 = edgeData?.error || 'Token de acesso inválido ou expirado.';
+                  try {
+                    if (ctx && typeof ctx.json === 'function') {
+                      const errBody = await ctx.json();
+                      if (errBody?.error) msg403 = errBody.error;
+                    }
+                  } catch (_) {}
+                  bloqueadoPorSeguranca = true;
+                  setErroSeguranca(msg403);
+                  setLoading(false);
+                  return;
+                }
               }
             } catch (_) { }
           }
         }
 
-        // 1.2 Auto-Recuperação: Se o contrato ainda não consta em documentos_clinicos mas temos token,
+        // 1.2 Auto-Recuperação (APENAS se não houve bloqueio de segurança 403):
+        // Se o contrato ainda não consta em documentos_clinicos mas temos token,
         // verifica se targetId corresponde a um orçamento aprovado para materializar e persistir o contrato imediatamente
-        if (!foundSnapshot && token) {
+        if (!foundSnapshot && !bloqueadoPorSeguranca && token) {
           try {
             const { data: orcData, error: orcErr } = await supabase.functions.invoke('orcamento-publico', {
               body: { action: 'get', identificador: targetId, token },
@@ -852,65 +867,10 @@ export default function AssinarContrato() {
           } catch (_) { }
         }
 
-        // Hidratação cadastral preventiva para contratos em aberto (sem alterar contratos já assinados)
-        const targetPacId = foundSnapshot.pacienteId || foundSnapshot.paciente?.id;
-        const targetPacNome = (foundSnapshot.pacienteNome || foundSnapshot.paciente?.nome || '').trim();
-        const pacCurrent = foundSnapshot.paciente || {};
+        // Segurança LGPD & Fonte Única de Verdade:
+        // A hidratação de contratos pendentes é realizada exclusivamente no servidor (Edge Function `contrato-publico` após validação de token).
+        // O cliente público NUNCA consulta a tabela `pacientes` diretamente, preservando o RLS e a imutabilidade de contratos assinados.
         const isContratoJaAssinado = Boolean(foundSnapshot.assinaturaPaciente?.assinaturaData || foundSnapshot.status === 'assinado' || foundSnapshot.status === 'formalizado');
-        if (
-          !isContratoJaAssinado &&
-          (targetPacId || targetPacNome) &&
-          (!temValorValido(pacCurrent.cpf) || !temValorValido(pacCurrent.endereco) || !temValorValido(pacCurrent.telefone) || !temValorValido(pacCurrent.email))
-        ) {
-          try {
-            let pDb: any = null;
-            // 1. Tenta carregar do cache local
-            if (typeof window !== 'undefined' && window.localStorage) {
-              const rawPacientes = localStorage.getItem('dental-system-pacientes');
-              if (rawPacientes) {
-                try {
-                  const arr = JSON.parse(rawPacientes);
-                  if (Array.isArray(arr)) {
-                    pDb = arr.find((p: any) => (targetPacId && p.id === targetPacId) || (targetPacNome && p.nome && p.nome.trim().toLowerCase() === targetPacNome.toLowerCase()));
-                  }
-                } catch (_) {}
-              }
-            }
-
-            // 2. Se não achou no cache local, tenta carregar do Supabase (com proteção de UUID)
-            const isPacUuid = Boolean(targetPacId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(targetPacId)));
-            if (!pDb && isPacUuid) {
-              const res = await supabase.from('pacientes').select('*').eq('id', targetPacId).maybeSingle();
-              if (res.data) pDb = res.data;
-            }
-            if (!pDb && targetPacNome) {
-              const nomeLimpo = targetPacNome.trim();
-              const res = await supabase.from('pacientes').select('*').ilike('nome', nomeLimpo).maybeSingle();
-              if (res.data) pDb = res.data;
-              if (!pDb) {
-                const resLike = await supabase.from('pacientes').select('*').ilike('nome', `%${nomeLimpo}%`).limit(1).maybeSingle();
-                if (resLike.data) pDb = resLike.data;
-              }
-            }
-
-            if (pDb) {
-              const endCompleto = formatarEnderecoCompleto(pDb) || (temValorValido(pDb.endereco) ? pDb.endereco : '');
-              foundSnapshot.paciente = {
-                ...pacCurrent,
-                id: pDb.id || pacCurrent.id || targetPacId,
-                nome: pacCurrent.nome || pDb.nome,
-                cpf: temValorValido(pacCurrent.cpf) ? pacCurrent.cpf : (pDb.cpf ? formatarDocumento(pDb.cpf) : 'Não informado'),
-                rg: temValorValido(pacCurrent.rg) ? pacCurrent.rg : (pDb.rg || ''),
-                telefone: temValorValido(pacCurrent.telefone) ? pacCurrent.telefone : (pDb.telefone ? formatarTelefone(pDb.telefone) : 'Não informado'),
-                email: temValorValido(pacCurrent.email) ? pacCurrent.email : (pDb.email || 'Não informado'),
-                endereco: temValorValido(pacCurrent.endereco) ? pacCurrent.endereco : (endCompleto || 'Não informado'),
-                dataNascimento: temValorValido(pacCurrent.dataNascimento) ? pacCurrent.dataNascimento : (pDb.data_nascimento ? formatarData(pDb.data_nascimento) : 'Não informada'),
-                profissao: temValorValido(pacCurrent.profissao) ? pacCurrent.profissao : (pDb.profissao || ''),
-                estadoCivil: temValorValido(pacCurrent.estadoCivil) ? pacCurrent.estadoCivil : (pDb.estado_civil || ''),
-              };
-            }
-          } catch (_) {}
-        }
 
         const sanitizado = sanitizarSnapshotContrato(foundSnapshot);
         setSnapshot(sanitizado);
@@ -1014,15 +974,8 @@ export default function AssinarContrato() {
         telefone: formatarTelefone(telefoneLimpo),
       };
 
-      // 1. Atualiza no Supabase (tabela pacientes)
-      if (targetPacId) {
-        await supabase.from('pacientes').update(payloadAtualizacao).eq('id', targetPacId);
-      } else if (targetPacNome) {
-        await supabase.from('pacientes').update(payloadAtualizacao).ilike('nome', targetPacNome.trim());
-      }
-
-      // 2. Atualiza snapshot em memória
-      const updatedSnapshot: ContratoSnapshot = {
+      // 1. Monta snapshot atualizado em memória
+      let updatedSnapshot: ContratoSnapshot = {
         ...snapshot,
         paciente: {
           ...snapshot.paciente,
@@ -1033,18 +986,21 @@ export default function AssinarContrato() {
         },
       };
 
-      // 3. Atualiza no backend caso já esteja emitido
-      if (docDbId && token) {
-        try {
-          await supabase.functions.invoke('contrato-publico', {
-            body: {
-              action: 'update_snapshot',
-              id: docDbId,
-              token,
-              snapshot: updatedSnapshot,
-            },
-          });
-        } catch (_) {}
+      // 2. Persiste com segurança exclusivamente via Edge Function 'contrato-publico' (valida token e bloqueia assinados; nunca expõe tabela pacientes ao cliente anônimo)
+      const contractIdUpd = docDbId || targetId || snapshot.contratoId;
+      const contractTokenUpd = token || snapshot.token || '';
+      if (contractIdUpd && contractTokenUpd) {
+        const { data: updRes, error: updErr } = await supabase.functions.invoke('contrato-publico', {
+          body: {
+            action: 'update_snapshot',
+            id: contractIdUpd,
+            token: contractTokenUpd,
+            snapshot: updatedSnapshot,
+          },
+        });
+        if (!updErr && updRes?.ok && updRes?.snapshot) {
+          updatedSnapshot = sanitizarSnapshotContrato(updRes.snapshot as ContratoSnapshot);
+        }
       }
 
       // 4. Salva no cache local
@@ -1913,19 +1869,73 @@ export default function AssinarContrato() {
               ? "md:grid-cols-3"
               : "md:grid-cols-2"
           )}>
-            <div className="p-4 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-              <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
+            <div className="p-4 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1">
+              <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1.5">
                 <User className="h-3.5 w-3.5 text-primary" /> Contratante (Paciente)
               </div>
-              <p className="font-bold text-base text-slate-800 dark:text-slate-100">{snapshot.paciente.nome}</p>
-              <p className="text-xs text-muted-foreground mt-1">
-                CPF: <span className="font-medium text-slate-700 dark:text-slate-300">{snapshot.paciente.cpf}</span>
-                {temValorValido(snapshot.paciente.rg) ? ` • RG: ${snapshot.paciente.rg}` : ''}
-              </p>
-              <p className="text-xs text-muted-foreground mt-0.5">Telefone: {snapshot.paciente.telefone}</p>
-              {snapshot.paciente.endereco && snapshot.paciente.endereco !== 'Não informado' && (
-                <p className="text-xs text-muted-foreground mt-0.5 truncate">Endereço: {snapshot.paciente.endereco}</p>
+              <p className="font-bold text-base text-slate-800 dark:text-slate-100">{snapshot.paciente?.nome || 'Paciente'}</p>
+              {(temValorValido(snapshot.paciente?.cpf) || temValorValido(snapshot.paciente?.rg)) && (
+                <p className="text-xs text-muted-foreground">
+                  {temValorValido(snapshot.paciente?.cpf) && (
+                    <>
+                      CPF: <span className="font-medium text-slate-700 dark:text-slate-300">{formatarDocumento(snapshot.paciente.cpf)}</span>
+                    </>
+                  )}
+                  {temValorValido(snapshot.paciente?.cpf) && temValorValido(snapshot.paciente?.rg) ? ' • ' : ''}
+                  {temValorValido(snapshot.paciente?.rg) && (
+                    <>
+                      RG: <span className="font-medium text-slate-700 dark:text-slate-300">{snapshot.paciente.rg}</span>
+                    </>
+                  )}
+                </p>
               )}
+              {(temValorValido(snapshot.paciente?.dataNascimento) || temValorValido(snapshot.paciente?.estadoCivil) || temValorValido(snapshot.paciente?.profissao)) && (
+                <p className="text-xs text-muted-foreground">
+                  {[
+                    temValorValido(snapshot.paciente?.dataNascimento) ? `Nasc.: ${formatarData(snapshot.paciente.dataNascimento)}` : '',
+                    temValorValido(snapshot.paciente?.estadoCivil) ? snapshot.paciente.estadoCivil : '',
+                    temValorValido(snapshot.paciente?.profissao) ? snapshot.paciente.profissao : '',
+                  ].filter(Boolean).join(' • ')}
+                </p>
+              )}
+              {temValorValido(snapshot.paciente?.telefone) && (
+                <p className="text-xs text-muted-foreground">
+                  Telefone: <span className="font-medium text-slate-700 dark:text-slate-300">{formatarTelefone(snapshot.paciente.telefone)}</span>
+                </p>
+              )}
+              {temValorValido(snapshot.paciente?.email) && (
+                <p className="text-xs text-muted-foreground break-all">
+                  E-mail: <span className="font-medium text-slate-700 dark:text-slate-300">{snapshot.paciente.email}</span>
+                </p>
+              )}
+              {temValorValido(formatarEnderecoCompleto(snapshot.paciente?.endereco) || snapshot.paciente?.endereco) && (
+                <p className="text-xs text-muted-foreground leading-relaxed break-words">
+                  Endereço: <span className="font-medium text-slate-700 dark:text-slate-300">{formatarEnderecoCompleto(snapshot.paciente?.endereco) || snapshot.paciente.endereco}</span>
+                </p>
+              )}
+              {(() => {
+                const resp = snapshot.paciente?.responsavelLegal?.nome
+                  ? snapshot.paciente.responsavelLegal
+                  : ((snapshot as any).responsavelLegal?.nome
+                      ? (snapshot as any).responsavelLegal
+                      : (snapshot.termoUsoImagem?.responsavelLegal?.nome ? snapshot.termoUsoImagem.responsavelLegal : null));
+                if (!resp || !temValorValido(resp.nome)) return null;
+                return (
+                  <div className="mt-2 pt-2 border-t border-slate-200 dark:border-slate-800 text-xs text-muted-foreground space-y-0.5">
+                    <p className="font-semibold text-slate-700 dark:text-slate-200">
+                      Responsável Legal: {resp.nome}{temValorValido(resp.vinculo) ? ` (${resp.vinculo})` : ''}
+                    </p>
+                    {(temValorValido(resp.cpf) || temValorValido(resp.rg)) && (
+                      <p>
+                        {[
+                          temValorValido(resp.cpf) ? `CPF: ${formatarDocumento(String(resp.cpf))}` : '',
+                          temValorValido(resp.rg) ? `RG: ${String(resp.rg).trim()}` : '',
+                        ].filter(Boolean).join(' • ')}
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
 
             <div className="p-4 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
@@ -1978,9 +1988,9 @@ export default function AssinarContrato() {
                   ({totalExtensoContrato})
                 </p>
               </div>
-              <div className="text-left sm:text-right">
+              <div className="text-left sm:text-right min-w-0">
                 <span className="text-xs text-muted-foreground block">Forma Acordada:</span>
-                <Badge variant="outline" className="bg-white dark:bg-slate-900 border-blue-300 text-blue-800 dark:text-blue-300 text-xs font-semibold mt-0.5">
+                <Badge variant="outline" className="bg-white dark:bg-slate-900 border-blue-300 text-blue-800 dark:text-blue-300 text-xs font-semibold mt-0.5 whitespace-normal break-words text-left max-w-full">
                   {limparFormaPagamentoParaContrato(snapshot.financeiro.formaPagamento)}
                 </Badge>
               </div>
