@@ -56,6 +56,16 @@ export function isDataNoMesString(data: any, mesAnoStr: string): boolean {
  */
 export function ehTransacaoPaga(t: any): boolean {
   if (!t) return false;
+  const nat = String(t.naturezaMovimento || t.natureza_movimento || 'operacional').toLowerCase();
+  if (
+    nat === 'transferencia_saida' ||
+    nat === 'transferencia_entrada' ||
+    nat === 'pagamento_fatura' ||
+    nat === 'ajuste_conciliacao' ||
+    nat === 'repasse_operadora'
+  ) {
+    return false;
+  }
   const metodo = String(t.metodoPagamento || t.metodo_pagamento || '').toLowerCase().trim();
   // Parceria é compensação e não entra como recebimento em dinheiro no caixa
   if (t.tipo === 'receita' && metodo === 'parceria') return false;
