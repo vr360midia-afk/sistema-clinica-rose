@@ -899,10 +899,12 @@ export default function AssinarContrato() {
           } catch (_) { }
         }
 
-        // Se o contrato já estiver assinado pelo paciente, assegura sincronização do PDF no Storage privado se houver token
+        // Se o contrato já estiver assinado pelo paciente e ainda NÃO possuir PDF oficial arquivado,
+        // sincroniza uma única vez no Storage privado (nunca regenera/sobrescreve PDFs históricos existentes).
         const isJaAssinadoPac = Boolean(sanitizado.assinaturaPaciente?.assinaturaData || sanitizado.status === 'assinado');
+        const jaPossuiPdfArquivado = Boolean((sanitizado as any)?.pdfPath || (sanitizado as any)?.pdf_path);
         const tok = token || sanitizado.token;
-        if (isJaAssinadoPac && tok && (targetId || foundDocId)) {
+        if (isJaAssinadoPac && !jaPossuiPdfArquivado && tok && (targetId || foundDocId)) {
           sincronizarArmazenamentoPdf(sanitizado, foundDocId || targetId, tok);
         }
       } else {

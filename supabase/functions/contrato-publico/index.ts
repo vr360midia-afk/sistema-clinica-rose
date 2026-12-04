@@ -2400,8 +2400,16 @@ async function executarArquivamentoPdfServidor(
       throw signErr || new Error("Falha ao validar URL assinada do PDF no Storage");
     }
 
-    // 6. Vincular o PDF ao contrato em documentos_clinicos
-    const finalItens = { ...(doc.itens || {}), ...(updatedSnapshot || {}), pdfPath: canonicalPath };
+    // 6. Vincular o PDF ao contrato em documentos_clinicos preservando 100% do itens imutável no banco
+    const { data: freshDocRow } = await supabase
+      .from("documentos_clinicos")
+      .select("itens")
+      .eq("id", doc.id)
+      .maybeSingle();
+    const baseItensDb = (freshDocRow?.itens && typeof freshDocRow.itens === "object")
+      ? freshDocRow.itens
+      : (doc.itens || updatedSnapshot || {});
+    const finalItens = { ...baseItensDb, pdfPath: canonicalPath };
     await supabase
       .from("documentos_clinicos")
       .update({
@@ -3391,8 +3399,25 @@ Deno.serve(async (req) => {
         versaoHash: versaoHashServidor,
       };
 
-      if (body.termoUsoImagem) {
-        updatedSnapshot.termoUsoImagem = body.termoUsoImagem;
+      if (body.termoUsoImagem && typeof body.termoUsoImagem === "object") {
+        const rawTermo = body.termoUsoImagem as Record<string, any>;
+        const termoSanitizado: Record<string, any> = {};
+        const chavesPermitidasTermo = [
+          "ativo",
+          "autorizado",
+          "usoDidaticoCientifico",
+          "usoPublicitarioRedesSociais",
+          "identificacaoFacialVoz",
+          "depoimentos",
+          "canalContatoLgpd",
+        ];
+        for (const k of chavesPermitidasTermo) {
+          if (rawTermo[k] !== undefined) termoSanitizado[k] = rawTermo[k];
+        }
+        if (termoSanitizado.autorizado !== undefined) {
+          termoSanitizado.autorizado = Boolean(termoSanitizado.autorizado);
+        }
+        updatedSnapshot.termoUsoImagem = termoSanitizado;
       }
 
       let docAlvoId = doc.id;
@@ -3451,13 +3476,28 @@ Deno.serve(async (req) => {
         docAlvoId = newDocCreated.id;
         finalDoc = newDocCreated;
       } else {
+        // Atualização in-place: preserva bit-a-bit todas as chaves originais de existingItens
+        // (paciente, financeiro, clinica, orcamento, assinaturaDentista, token, versao) para
+        // conformidade estrita com o trigger de imutabilidade PostgreSQL (garantir_imutabilidade_contrato_v3),
+        // alterando exclusivamente os campos autorizados de formalização da assinatura do paciente.
+        const itensUpdateInPlace: Record<string, any> = {
+          ...existingItens,
+          status: updatedSnapshot.status,
+          statusAssinaturaPaciente: updatedSnapshot.statusAssinaturaPaciente,
+          isFormalizadoTotal: updatedSnapshot.isFormalizadoTotal,
+          assinaturaPaciente: updatedSnapshot.assinaturaPaciente,
+        };
+        if (updatedSnapshot.termoUsoImagem !== undefined) {
+          itensUpdateInPlace.termoUsoImagem = updatedSnapshot.termoUsoImagem;
+        }
+
         const { error: updateErr } = await supabase
           .from("documentos_clinicos")
           .update({
             assinado_em: dataHoraIso,
             assinante_nome: signerName || doc.paciente_nome || "Paciente",
             assinatura_data: dataHoraIso,
-            itens: updatedSnapshot,
+            itens: itensUpdateInPlace,
             atualizado_em: dataHoraIso,
           })
           .eq("id", doc.id);
