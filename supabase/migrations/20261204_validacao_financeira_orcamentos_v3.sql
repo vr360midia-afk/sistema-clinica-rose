@@ -48,6 +48,7 @@ ALTER TABLE public.orcamento_descontos_confirmacoes ENABLE ROW LEVEL SECURITY;
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+    EXECUTE 'GRANT SELECT, INSERT, UPDATE, DELETE ON public.orcamento_descontos_confirmacoes TO authenticated';
     IF NOT EXISTS (
       SELECT 1 FROM pg_policies
       WHERE schemaname = 'public'
@@ -72,6 +73,17 @@ BEGIN
     ) THEN
       EXECUTE 'CREATE POLICY "orc_desc_conf_update_authenticated" ON public.orcamento_descontos_confirmacoes FOR UPDATE TO authenticated USING (true) WITH CHECK (true)';
     END IF;
+    IF NOT EXISTS (
+      SELECT 1 FROM pg_policies
+      WHERE schemaname = 'public'
+        AND tablename = 'orcamento_descontos_confirmacoes'
+        AND policyname = 'orc_desc_conf_delete_authenticated'
+    ) THEN
+      EXECUTE 'CREATE POLICY "orc_desc_conf_delete_authenticated" ON public.orcamento_descontos_confirmacoes FOR DELETE TO authenticated USING (true)';
+    END IF;
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
+    EXECUTE 'GRANT ALL ON public.orcamento_descontos_confirmacoes TO service_role';
   END IF;
 END $$;
 
@@ -521,3 +533,5 @@ CREATE TRIGGER trg_auditar_desconto_elevado_orcamento_v3
   AFTER INSERT OR UPDATE ON public.orcamentos
   FOR EACH ROW
   EXECUTE FUNCTION public.auditar_desconto_elevado_orcamento_v3();
+
+NOTIFY pgrst, 'reload schema';
