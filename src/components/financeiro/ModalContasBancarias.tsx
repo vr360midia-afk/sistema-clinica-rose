@@ -447,7 +447,7 @@ export const ModalContasBancarias: React.FC<ModalContasBancariasProps> = ({
               <div className="flex items-center justify-between pb-2 border-b">
                 <h4 className="font-semibold text-sm flex items-center gap-2">
                   <Sparkles className="h-4 w-4 text-primary" />
-                  {contaEmEdicaoId ? 'Editar Conta Bancária' : 'Nova Conta Bancária / Financeira'}
+                  {contaEmEdicaoId ? 'Editar Conta Bancária ou Cartão' : 'Nova Conta Bancária ou Cartão'}
                 </h4>
                 <Button
                   type="button"
@@ -499,6 +499,7 @@ export const ModalContasBancarias: React.FC<ModalContasBancariasProps> = ({
                     <SelectContent>
                       <SelectItem value="corrente">Conta Corrente</SelectItem>
                       <SelectItem value="pagamento">Conta de Pagamento (Fintech / Maquininha)</SelectItem>
+                      <SelectItem value="cartao">Cartão de Crédito / Débito</SelectItem>
                       <SelectItem value="caixa">Caixa Físico / Gaveta</SelectItem>
                       <SelectItem value="poupanca">Conta Poupança</SelectItem>
                     </SelectContent>

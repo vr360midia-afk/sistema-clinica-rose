@@ -157,48 +157,10 @@ const Financeiro = () => {
     }
   }, [selectedMonth]);
 
-  const handleBaixaImediata = async (transacao: Transacao) => {
-    try {
-      await updateTransacao(transacao.id, {
-        status: 'pago',
-        data: new Date(),
-      });
-
-      // Se for cartão, lança a taxa da máquina como despesa se configurado
-      const isCartao = transacao.metodoPagamento === 'cartao' || (transacao.descricao || '').toLowerCase().includes('cart');
-      if (isCartao && configMaquinas?.lancarTaxaComoDespesa !== false) {
-        const det = getDetalhesCartao(transacao);
-        if (det && det.taxaValor > 0) {
-          const catDespesa = configMaquinas?.categoriaDespesaPadrao || 'Taxas de Cartão';
-          const opNome = operadoras.find(o => o.id === transacao.operadoraCartao)?.nome || 'Cartão';
-          await addTransacao({
-            pacienteId: transacao.pacienteId,
-            pacienteNome: transacao.pacienteNome,
-            valor: Number(det.taxaValor.toFixed(2)),
-            tipo: 'despesa',
-            status: 'pago',
-            metodoPagamento: 'cartao',
-            operadoraCartao: transacao.operadoraCartao,
-            data: new Date(),
-            vencimento: new Date(),
-            descricao: `Taxa da Máquina (${opNome}) - ${transacao.descricao}`,
-            categoria: catDespesa,
-            orcamentoId: transacao.orcamentoId,
-          });
-        }
-      }
-
-      await registrarAuditoria({
-        acao: 'editar',
-        entidade: 'transacao',
-        entidadeId: transacao.id,
-        descricao: `Baixa imediata confirmada: ${formatMoney(transacao.valor || 0)} no Caixa`,
-      });
-      toast.success(`Baixa confirmada! ${formatMoney(transacao.valor || 0)} recebido e lançado no Caixa.`);
-    } catch (err) {
-      console.error('Erro ao dar baixa imediata:', err);
-      toast.error('Erro ao dar baixa imediata na transação');
-    }
+  // Sempre abrir o modal de baixa para exigir a seleção obrigatória de conta bancária ou cartão (sem baixa silenciosa)
+  const handleBaixaImediata = (transacao: Transacao) => {
+    setTransacaoParaReceber(transacao);
+    setShowModalReceber(true);
   };
 
   const handleDelete = async (id: string) => {
@@ -1211,18 +1173,26 @@ const Financeiro = () => {
                               </td>
                               <td className="py-2 px-3 text-right whitespace-nowrap">
                                 <div className="flex items-center justify-end gap-1">
-                                  {!isPago && isReceita && (
+                                  {!isPago && (
                                     <Button
                                       size="sm"
                                       variant="ghost"
-                                      className="h-6 px-1.5 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 text-[10px] gap-1"
+                                      className={`h-6 px-1.5 text-[10px] gap-1 ${
+                                        isReceita
+                                          ? 'text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50'
+                                          : 'text-rose-600 hover:text-rose-700 hover:bg-rose-50'
+                                      }`}
                                       onClick={() => {
                                         setTransacaoParaReceber(transacao);
                                         setShowModalReceber(true);
                                       }}
-                                      title="Dar baixa e receber no caixa"
+                                      title={
+                                        isReceita
+                                          ? 'Informar conta/cartão e dar baixa no recebimento'
+                                          : 'Informar conta/cartão e dar baixa na despesa'
+                                      }
                                     >
-                                      <CheckCircle2 className="h-3 w-3" /> Receber
+                                      <CheckCircle2 className="h-3 w-3" /> {isReceita ? 'Receber' : 'Dar Baixa'}
                                     </Button>
                                   )}
                                   {isPago && isReceita && (
@@ -1406,14 +1376,14 @@ const Financeiro = () => {
                             )}
 
                             <div className="flex items-center gap-1">
-                              {/* Ações para transação pendente: Baixa Imediata no Caixa ou Baixa Personalizada/Mista */}
+                              {/* Ações para transação pendente: sempre pergunta conta bancária ou cartão */}
                               {!isPago && isReceita && (
                                 <div className="flex items-center gap-1">
                                   <Button
                                     size="sm"
                                     onClick={() => handleBaixaImediata(transacao)}
                                     className="h-8 text-xs bg-emerald-600 hover:bg-emerald-700 text-white gap-1 font-semibold shadow-xs"
-                                    title="Confirmar recebimento no Caixa agora (1 clique)"
+                                    title="Informar conta bancária ou cartão e dar baixa no recebimento"
                                   >
                                     <CheckCircle2 className="h-3.5 w-3.5" />
                                     <span>Dar Baixa</span>
@@ -1433,6 +1403,17 @@ const Financeiro = () => {
                                     <span className="hidden xl:inline">Misto / Alterar</span>
                                   </Button>
                                 </div>
+                              )}
+                              {!isPago && !isReceita && (
+                                <Button
+                                  size="sm"
+                                  onClick={() => handleBaixaImediata(transacao)}
+                                  className="h-8 text-xs bg-rose-600 hover:bg-rose-700 text-white gap-1 font-semibold shadow-xs"
+                                  title="Informar conta bancária ou cartão e dar baixa na despesa"
+                                >
+                                  <CheckCircle2 className="h-3.5 w-3.5" />
+                                  <span>Dar Baixa</span>
+                                </Button>
                               )}
 
                               {isReceita && isPago && (

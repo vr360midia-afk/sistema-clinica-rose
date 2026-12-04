@@ -52,6 +52,7 @@ import {
   type ItemNotaFiscalExtraido,
 } from '@/services/geminiService';
 import type { MetodoPagamento, StatusTransacao } from '@/types/shared';
+import { validarSelecaoContaPagamento } from '@/utils/validacaoContaPagamento';
 
 interface ModalScannerDespesaProps {
   isOpen: boolean;
@@ -77,7 +78,7 @@ export const ModalScannerDespesa = ({
   const { user } = useAuth();
   const { addTransacao } = useDentalSystem();
   const { configuracoes } = useConfiguracoes();
-  const { contasAtivas, obterContaSugeridaParaMetodo } = useContasBancarias();
+  const { contasAtivas } = useContasBancarias();
 
   // Estados de captura de imagem
   const [modoEntrada, setModoEntrada] = useState<'upload' | 'camera'>('upload');
@@ -108,15 +109,18 @@ export const ModalScannerDespesa = ({
   const [dataEmissao, setDataEmissao] = useState('');
   const [dataVencimento, setDataVencimento] = useState('');
   const [contaBancariaId, setContaBancariaId] = useState('');
+  const [tentouSalvar, setTentouSalvar] = useState(false);
   const [observacoes, setObservacoes] = useState('');
   const [itens, setItens] = useState<ItemNotaFiscalExtraido[]>([]);
 
-  // Inicializa data padrão
+  // Inicializa data padrão e garante conta bancária/cartão sem pré-seleção
   useEffect(() => {
     if (isOpen) {
       const hoje = new Date().toISOString().split('T')[0];
       setDataEmissao(hoje);
       setDataVencimento(hoje);
+      setContaBancariaId('');
+      setTentouSalvar(false);
     }
   }, [isOpen]);
 
@@ -287,13 +291,8 @@ export const ModalScannerDespesa = ({
       setItens(dados.itens || []);
       setObservacoes(dados.observacoes || '');
 
-      // Sugere conta bancária compatível
-      const contaSugerida = obterContaSugeridaParaMetodo(dados.metodoPagamentoSugerido || 'boleto');
-      if (contaSugerida) {
-        setContaBancariaId(contaSugerida.id);
-      } else if (contasAtivas.length > 0) {
-        setContaBancariaId(contasAtivas[0].id);
-      }
+      // Nunca pré-selecionar conta bancária ou cartão — preenchimento obrigatório pelo usuário
+      setContaBancariaId('');
 
       toast.success('Nota Fiscal lida com sucesso pelo Gemini 3.8 Flash!');
     } catch (err: any) {
@@ -305,6 +304,7 @@ export const ModalScannerDespesa = ({
   };
 
   const handleSalvarDespesa = async () => {
+    setTentouSalvar(true);
     if (!fornecedorNome.trim()) {
       toast.error('Informe o nome ou razão social do fornecedor.');
       return;
@@ -313,6 +313,16 @@ export const ModalScannerDespesa = ({
     const valorNum = parseFloat(valorTotal.replace(',', '.'));
     if (isNaN(valorNum) || valorNum <= 0) {
       toast.error('Informe um valor válido para a despesa.');
+      return;
+    }
+
+    const valConta = validarSelecaoContaPagamento({
+      contaId: contaBancariaId,
+      metodo: metodoPagamento,
+      tipo: 'despesa',
+    });
+    if (!valConta.valido) {
+      toast.error(valConta.erro || 'Selecione de qual conta bancária ou cartão foi o pagamento.');
       return;
     }
 
@@ -781,21 +791,39 @@ export const ModalScannerDespesa = ({
               {/* Linha 4: Conta Bancária de Saída e Número da Nota */}
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
                 <div className="sm:col-span-7">
-                  <Label htmlFor="contaBancaria" className="text-xs">
-                    Conta Bancária de Saída
+                  <Label htmlFor="contaBancaria" className="text-xs font-semibold">
+                    De qual Conta Bancária ou Cartão foi o pagamento? *
                   </Label>
                   <Select value={contaBancariaId} onValueChange={setContaBancariaId}>
-                    <SelectTrigger id="contaBancaria" className="text-xs h-8 mt-1">
-                      <SelectValue placeholder="Selecione a conta" />
+                    <SelectTrigger
+                      id="contaBancaria"
+                      className={`text-xs h-8 mt-1 ${
+                        tentouSalvar && !contaBancariaId
+                          ? 'border-destructive ring-1 ring-destructive/40'
+                          : !contaBancariaId
+                          ? 'border-amber-500/60'
+                          : ''
+                      }`}
+                    >
+                      <SelectValue placeholder="Selecione a conta bancária ou cartão (obrigatório)..." />
                     </SelectTrigger>
                     <SelectContent>
                       {contasAtivas.map((c) => (
                         <SelectItem key={c.id} value={c.id} className="text-xs">
-                          {c.nome} ({c.banco})
+                          {c.nome} ({c.tipo === 'cartao' ? 'Cartão' : c.banco})
                         </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
+                  {!contaBancariaId && (
+                    <p
+                      className={`text-[10px] font-medium mt-0.5 ${
+                        tentouSalvar ? 'text-destructive' : 'text-amber-700 dark:text-amber-400'
+                      }`}
+                    >
+                      Preenchimento obrigatório.
+                    </p>
+                  )}
                 </div>
 
                 <div className="sm:col-span-5">

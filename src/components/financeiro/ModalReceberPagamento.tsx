@@ -35,6 +35,10 @@ import { gerarPayloadPix, gerarQrCodePixUrl } from '@/utils/pixPayload';
 import { MetodoPagamento, Transacao } from '@/types/shared';
 import { toast } from 'sonner';
 import { PacienteCombobox } from '@/components/pacientes/PacienteCombobox';
+import {
+  validarSelecaoContaPagamento,
+  validarSelecaoPagamentoMisto,
+} from '@/utils/validacaoContaPagamento';
 
 interface ModalReceberPagamentoProps {
   isOpen: boolean;
@@ -62,11 +66,13 @@ export const ModalReceberPagamento = ({
   const { configuracoes } = useConfiguracoes();
   const { orcamentos, reload: reloadOrcamentos } = useOrcamentos();
   const { operadoras, operadoraPadrao, config: configMaquinas } = useMaquinasCartao();
-  const { contas, contasAtivas, obterContaSugeridaParaMetodo, getContaById } = useContasBancarias();
+  const { contas, contasAtivas, getContaById } = useContasBancarias();
   const [modalContasOpen, setModalContasOpen] = useState(false);
-  const [contaId, setContaId] = useState<string>('inter');
-  const [mistoPixContaId, setMistoPixContaId] = useState<string>('inter');
-  const [mistoCartaoContaId, setMistoCartaoContaId] = useState<string>('infinitepay');
+  const [contaId, setContaId] = useState<string>('');
+  const [mistoPixContaId, setMistoPixContaId] = useState<string>('');
+  const [mistoCartaoContaId, setMistoCartaoContaId] = useState<string>('');
+  const [tentouConfirmar, setTentouConfirmar] = useState(false);
+  const isDespesa = transacaoPendente?.tipo === 'despesa';
 
   const [pacienteId, setPacienteId] = useState('');
   const [orcamentoId, setOrcamentoId] = useState<string>('nenhum');
@@ -84,7 +90,7 @@ export const ModalReceberPagamento = ({
   const [qrTelaCheiaOpen, setQrTelaCheiaOpen] = useState(false);
 
   // Máquinas de Cartão (Pagamento 100% Cartão)
-  const [selectedOperadoraId, setSelectedOperadoraId] = useState<string>('infinitepay');
+  const [selectedOperadoraId, setSelectedOperadoraId] = useState<string>('');
   const [parcelas, setParcelas] = useState<string>('1');
   const [taxaCartaoPercentual, setTaxaCartaoPercentual] = useState<string>('');
   const [taxaCartaoValorManual, setTaxaCartaoValorManual] = useState<string>('');
@@ -92,7 +98,7 @@ export const ModalReceberPagamento = ({
   // Suporte a Pagamento Misto (PIX + Cartão de Crédito/Débito)
   const [mistoPixValor, setMistoPixValor] = useState('');
   const [mistoCartaoValor, setMistoCartaoValor] = useState('');
-  const [mistoOperadoraCartaoId, setMistoOperadoraCartaoId] = useState<string>('infinitepay');
+  const [mistoOperadoraCartaoId, setMistoOperadoraCartaoId] = useState<string>('');
   const [mistoParcelasCartao, setMistoParcelasCartao] = useState<string>('1');
   const [mistoTipoCartao, setMistoTipoCartao] = useState<'credito' | 'debito'>('credito');
   const [mistoTaxaCartaoPercentual, setMistoTaxaCartaoPercentual] = useState<string>('');
@@ -100,32 +106,27 @@ export const ModalReceberPagamento = ({
 
   useEffect(() => {
     if (isOpen) {
+      // Nunca pré-selecionar conta bancária ou cartão/maquininha ao lançar pagamento ou dar baixa
+      setContaId('');
+      setMistoPixContaId('');
+      setMistoCartaoContaId('');
+      setSelectedOperadoraId('');
+      setMistoOperadoraCartaoId('');
+      setTentouConfirmar(false);
+
       if (transacaoPendente) {
         setPacienteId(transacaoPendente.pacienteId || '');
         setOrcamentoId(transacaoPendente.orcamentoId || 'nenhum');
         setValor(String(transacaoPendente.valor || ''));
-        setDescricao(transacaoPendente.descricao || 'Recebimento');
+        setDescricao(
+          transacaoPendente.descricao ||
+            (transacaoPendente.tipo === 'despesa' ? 'Pagamento de Despesa' : 'Recebimento')
+        );
         const m = transacaoPendente.metodoPagamento;
         if (m && ['pix', 'cartao', 'misto', 'dinheiro', 'transferencia', 'boleto'].includes(m)) {
-          setMetodo(m as any);
+          setMetodo(transacaoPendente.tipo === 'despesa' && m === 'misto' ? 'pix' : (m as any));
         } else {
           setMetodo('pix');
-        }
-        if (transacaoPendente.contaBancaria) {
-          setContaId(transacaoPendente.contaBancaria);
-        } else {
-          const sug = obterContaSugeridaParaMetodo(m || 'pix', 'receita');
-          setContaId(sug?.id || 'inter');
-        }
-
-        // Auto-detecta operadora do cartão da transação ou descrição
-        const tDescLower = `${transacaoPendente.descricao || ''} ${transacaoPendente.operadoraCartao || ''}`.toLowerCase();
-        if (tDescLower.includes('pagbank') || tDescLower.includes('pagseguro') || tDescLower.includes('pag bank')) {
-          setSelectedOperadoraId('pagbank');
-          setMistoOperadoraCartaoId('pagbank');
-        } else if (tDescLower.includes('infinite')) {
-          setSelectedOperadoraId('infinitepay');
-          setMistoOperadoraCartaoId('infinitepay');
         }
       } else {
         setPacienteId(pacientePredefinidoId || '');
@@ -136,6 +137,7 @@ export const ModalReceberPagamento = ({
       }
       setMistoPixValor('');
       setMistoCartaoValor('');
+      setTaxaCartaoPercentual('');
       setTaxaCartaoValorManual('');
       setMistoTaxaCartaoPercentual('');
       setMistoTaxaCartaoValorManual('');
@@ -206,10 +208,11 @@ export const ModalReceberPagamento = ({
   const mistoValCartaoNum = parseFloat(mistoCartaoValor) || 0;
   const mistoTotalInformado = Number((mistoValPixNum + mistoValCartaoNum).toFixed(2));
 
-  // Atualiza taxa da máquina no misto quando muda operadora, parcelas ou tipo
+  // Atualiza taxa da máquina no misto quando o usuário seleciona operadora, parcelas ou tipo
   useEffect(() => {
-    if (metodo === 'misto') {
-      const op = operadoras.find((o) => o.id === mistoOperadoraCartaoId) || operadoraPadrao;
+    if (metodo === 'misto' && mistoOperadoraCartaoId) {
+      const op = operadoras.find((o) => o.id === mistoOperadoraCartaoId);
+      if (!op) return;
       const p = Math.max(1, parseInt(mistoParcelasCartao) || 1);
       const isDeb = mistoTipoCartao === 'debito';
       const calc = calcularTaxaCartao(op, p, mistoValCartaoNum > 0 ? mistoValCartaoNum : 100, isDeb);
@@ -220,7 +223,7 @@ export const ModalReceberPagamento = ({
         setMistoTaxaCartaoValorManual('');
       }
     }
-  }, [metodo, mistoOperadoraCartaoId, mistoParcelasCartao, mistoTipoCartao, operadoras, operadoraPadrao]);
+  }, [metodo, mistoOperadoraCartaoId, mistoParcelasCartao, mistoTipoCartao, operadoras]);
 
   // Atualiza taxa em R$ no misto quando valor muda e tem taxa %
   useEffect(() => {
@@ -235,7 +238,7 @@ export const ModalReceberPagamento = ({
   // Cálculo de taxas para a parte de Cartão no Pagamento Misto
   const mistoCalculoCartao = useMemo(() => {
     if (metodo !== 'misto' || mistoValCartaoNum <= 0) return null;
-    const op = operadoras.find((o) => o.id === mistoOperadoraCartaoId) || operadoraPadrao;
+    const op = operadoras.find((o) => o.id === mistoOperadoraCartaoId);
     const p = Math.max(1, parseInt(mistoParcelasCartao) || 1);
     const isDeb = mistoTipoCartao === 'debito';
     const taxaPerc = parseFloat(mistoTaxaCartaoPercentual) || 0;
@@ -263,16 +266,16 @@ export const ModalReceberPagamento = ({
     mistoTaxaCartaoPercentual,
     mistoTaxaCartaoValorManual,
     operadoras,
-    operadoraPadrao,
   ]);
 
   // Alvo de valor para geração de payload/QR Code de PIX
   const valorPixAlvo = metodo === 'misto' ? mistoValPixNum : valNum;
 
-  // Atualiza taxa da máquina quando muda operadora ou parcelas
+  // Atualiza taxa da máquina quando o usuário seleciona operadora ou parcelas
   useEffect(() => {
-    if (metodo === 'cartao') {
-      const op = operadoras.find((o) => o.id === selectedOperadoraId) || operadoraPadrao;
+    if (metodo === 'cartao' && !isDespesa && selectedOperadoraId) {
+      const op = operadoras.find((o) => o.id === selectedOperadoraId);
+      if (!op) return;
       const p = parseInt(parcelas) || 1;
       const calc = calcularTaxaCartao(op, p, valNum > 0 ? valNum : 100);
       setTaxaCartaoPercentual(String(calc.taxaPercentual));
@@ -282,7 +285,7 @@ export const ModalReceberPagamento = ({
         setTaxaCartaoValorManual('');
       }
     }
-  }, [metodo, selectedOperadoraId, parcelas, operadoras, operadoraPadrao]);
+  }, [metodo, isDespesa, selectedOperadoraId, parcelas, operadoras]);
 
   // Atualiza taxa em R$ quando o valor total do cartão muda
   useEffect(() => {
@@ -296,7 +299,7 @@ export const ModalReceberPagamento = ({
 
   // Cálculo de Cartão
   const calculoCartao = useMemo(() => {
-    if (metodo !== 'cartao') return null;
+    if (metodo !== 'cartao' || isDespesa) return null;
     const p = Math.max(1, parseInt(parcelas) || 1);
     const taxaPerc = parseFloat(taxaCartaoPercentual) || 0;
     const taxaValor =
@@ -305,7 +308,7 @@ export const ModalReceberPagamento = ({
         : Number(((valNum * taxaPerc) / 100).toFixed(2));
     const valorLiquido = Math.max(0, Number((valNum - taxaValor).toFixed(2)));
     const valorParcela = Number((valNum / p).toFixed(2));
-    const op = operadoras.find((o) => o.id === selectedOperadoraId) || operadoraPadrao;
+    const op = operadoras.find((o) => o.id === selectedOperadoraId);
     return {
       operadora: op,
       parcelas: p,
@@ -314,7 +317,7 @@ export const ModalReceberPagamento = ({
       valorLiquido,
       valorParcela,
     };
-  }, [metodo, parcelas, taxaCartaoPercentual, taxaCartaoValorManual, valNum, operadoras, selectedOperadoraId, operadoraPadrao]);
+  }, [metodo, isDespesa, parcelas, taxaCartaoPercentual, taxaCartaoValorManual, valNum, operadoras, selectedOperadoraId]);
 
   // Gera o Payload Oficial Bacen (EMV) dinâmico com o valor em tempo real
   const payloadPix = useMemo(() => {
@@ -409,15 +412,6 @@ export const ModalReceberPagamento = ({
         ) {
           setDescricao(`Recebimento - ${orc.titulo}`);
         }
-        // Auto-detecta operadora da maquininha a partir do orçamento
-        const formasTexto = `${orc.formasPagamento || ''} ${orc.titulo || ''}`.toLowerCase();
-        if (formasTexto.includes('pagbank') || formasTexto.includes('pagseguro') || formasTexto.includes('pag bank')) {
-          setSelectedOperadoraId('pagbank');
-          setMistoOperadoraCartaoId('pagbank');
-        } else if (formasTexto.includes('infinite') || formasTexto.includes('infinitepay')) {
-          setSelectedOperadoraId('infinitepay');
-          setMistoOperadoraCartaoId('infinitepay');
-        }
       }
     } else {
       if (descricao.startsWith('Recebimento - ')) {
@@ -428,8 +422,6 @@ export const ModalReceberPagamento = ({
 
   const handleMetodoChange = (novoMetodo: any) => {
     setMetodo(novoMetodo);
-    const sug = obterContaSugeridaParaMetodo(novoMetodo === 'misto' ? 'pix' : novoMetodo, 'receita');
-    if (sug) setContaId(sug.id);
     if (novoMetodo === 'misto' && valNum > 0) {
       if (!mistoPixValor && !mistoCartaoValor) {
         const metade = Number((valNum / 2).toFixed(2));
@@ -440,23 +432,46 @@ export const ModalReceberPagamento = ({
   };
 
   const handleConfirmarRecebimento = async () => {
+    setTentouConfirmar(true);
     if (!valNum || valNum <= 0) {
       toast.error('Informe um valor válido');
       return;
     }
     const pId = pacienteId || transacaoPendente?.pacienteId || '';
-    if (!pId) {
+    if (!isDespesa && !pId) {
       toast.error('Selecione o paciente');
       return;
     }
 
-    if (metodo === 'misto') {
+    if (metodo === 'misto' && !isDespesa) {
       if (mistoValPixNum <= 0 && mistoValCartaoNum <= 0) {
         toast.error('Informe os valores de PIX e Cartão no pagamento misto');
         return;
       }
       if (Math.abs(mistoTotalInformado - valNum) > 0.05) {
         toast.error(`A soma das partes (${formatMoney(mistoTotalInformado)}) difere do total (${formatMoney(valNum)})`);
+        return;
+      }
+      const valMisto = validarSelecaoPagamentoMisto({
+        valorPix: mistoValPixNum,
+        contaPixId: mistoPixContaId,
+        valorCartao: mistoValCartaoNum,
+        contaCartaoId: mistoCartaoContaId,
+        operadoraCartaoId: mistoOperadoraCartaoId,
+      });
+      if (!valMisto.valido) {
+        toast.error(valMisto.erro || 'Selecione a conta bancária ou cartão.');
+        return;
+      }
+    } else {
+      const valConta = validarSelecaoContaPagamento({
+        contaId,
+        metodo,
+        tipo: isDespesa ? 'despesa' : 'receita',
+        operadoraCartaoId: selectedOperadoraId,
+      });
+      if (!valConta.valido) {
+        toast.error(valConta.erro || 'Selecione de qual conta bancária ou cartão foi o pagamento.');
         return;
       }
     }
@@ -523,6 +538,8 @@ export const ModalReceberPagamento = ({
               descricao: `Taxa da Máquina (${mistoCalculoCartao.operadora?.nome || 'Cartão'}) - ${descricao.trim() || 'Recebimento'}`,
               categoria: configMaquinas?.categoriaDespesaPadrao || 'Taxas de Cartão',
               orcamentoId: orcIdFinal,
+              contaBancaria: mistoCartaoContaId,
+              contaBancariaNome: getContaById(mistoCartaoContaId)?.nome,
             });
           }
         }
@@ -587,7 +604,7 @@ export const ModalReceberPagamento = ({
         if (orcIdFinal) {
           updates.orcamentoId = orcIdFinal;
         }
-        if (metodo === 'cartao' && calculoCartao) {
+        if (!isDespesa && metodo === 'cartao' && calculoCartao) {
           updates.operadoraCartao = selectedOperadoraId;
           updates.taxaCartaoPercentual = calculoCartao.taxaPerc;
           updates.taxaCartaoValor = calculoCartao.taxaValor;
@@ -609,12 +626,18 @@ export const ModalReceberPagamento = ({
               descricao: `Taxa da Máquina (${calculoCartao.operadora?.nome || 'Cartão'}) - ${descricao.trim() || 'Recebimento'}`,
               categoria: configMaquinas?.categoriaDespesaPadrao || 'Taxas de Cartão',
               orcamentoId: orcIdFinal,
+              contaBancaria: contaId,
+              contaBancariaNome: getContaById(contaId)?.nome,
             });
           }
         }
         await updateTransacao(transacaoPendente.id, updates);
         transacaoFinal = { ...transacaoPendente, ...updates };
-        toast.success(`Recebimento de ${formatMoney(valNum)} confirmado no Caixa!`);
+        toast.success(
+          isDespesa
+            ? `Pagamento de despesa (${formatMoney(valNum)}) confirmado!`
+            : `Recebimento de ${formatMoney(valNum)} confirmado no Caixa!`
+        );
       } else {
         const novaData: any = {
           pacienteId: pId,
@@ -628,6 +651,8 @@ export const ModalReceberPagamento = ({
             descricao.trim() ||
             (orcIdFinal ? `Recebimento - ${orcamentoSelecionado?.titulo || 'Orçamento'}` : 'Recebimento de Tratamento'),
           orcamentoId: orcIdFinal,
+          contaBancaria: contaId,
+          contaBancariaNome: getContaById(contaId)?.nome,
         };
         if (metodo === 'cartao' && calculoCartao) {
           novaData.operadoraCartao = selectedOperadoraId;
@@ -638,6 +663,24 @@ export const ModalReceberPagamento = ({
           novaData.valorParcela = calculoCartao.valorParcela;
         }
         transacaoFinal = await addTransacao(novaData);
+        if (metodo === 'cartao' && calculoCartao && configMaquinas?.lancarTaxaComoDespesa !== false && calculoCartao.taxaValor > 0) {
+          await addTransacao({
+            pacienteId: pId,
+            pacienteNome: pacienteObj?.nome,
+            valor: calculoCartao.taxaValor,
+            tipo: 'despesa' as const,
+            status: 'pago' as const,
+            metodoPagamento: 'cartao',
+            operadoraCartao: selectedOperadoraId,
+            data: dataObj,
+            vencimento: dataObj,
+            descricao: `Taxa da Máquina (${calculoCartao.operadora?.nome || 'Cartão'}) - ${descricao.trim() || 'Recebimento'}`,
+            categoria: configMaquinas?.categoriaDespesaPadrao || 'Taxas de Cartão',
+            orcamentoId: orcIdFinal,
+            contaBancaria: contaId,
+            contaBancariaNome: getContaById(contaId)?.nome,
+          });
+        }
         toast.success(
           orcIdFinal
             ? `Recebimento de ${formatMoney(valNum)} abatido do orçamento!`
@@ -682,7 +725,13 @@ export const ModalReceberPagamento = ({
       <Dialog open={isOpen} onOpenChange={onClose}>
       <DialogContent className="max-w-xl p-0 overflow-hidden border shadow-2xl flex flex-col max-h-[92vh]">
         {/* Header Compacto */}
-        <div className="bg-gradient-to-r from-emerald-600 to-teal-700 text-white px-4 py-2.5 flex items-center justify-between shrink-0">
+        <div
+          className={`${
+            isDespesa
+              ? 'bg-gradient-to-r from-rose-600 to-red-700'
+              : 'bg-gradient-to-r from-emerald-600 to-teal-700'
+          } text-white px-4 py-2.5 flex items-center justify-between shrink-0`}
+        >
           <div className="flex items-center gap-2">
             <div className="p-1.5 bg-white/20 rounded-md">
               {metodo === 'cartao' ? (
@@ -699,9 +748,15 @@ export const ModalReceberPagamento = ({
             </div>
             <div>
               <DialogTitle className="text-sm font-bold text-white flex items-center gap-2 leading-none">
-                {transacaoPendente ? 'Confirmar Recebimento / Dar Baixa' : 'Recebimento no Caixa'}
+                {isDespesa
+                  ? 'Confirmar Pagamento / Dar Baixa em Despesa'
+                  : transacaoPendente
+                  ? 'Confirmar Recebimento / Dar Baixa'
+                  : 'Recebimento no Caixa'}
                 <Badge className="bg-white/20 text-white text-[9px] uppercase px-1.5 py-0 border-0 font-semibold">
-                  {metodo === 'misto'
+                  {isDespesa
+                    ? 'Despesa'
+                    : metodo === 'misto'
                     ? 'Misto (PIX + Cartão)'
                     : metodo === 'cartao'
                     ? 'Cartão'
@@ -715,8 +770,11 @@ export const ModalReceberPagamento = ({
                 </Badge>
               </DialogTitle>
               {transacaoPendente && (
-                <p className="text-[11px] text-emerald-100 opacity-90 mt-0.5 truncate max-w-sm">
-                  {transacaoPendente.pacienteNome || 'Paciente'} • {formatMoney(transacaoPendente.valor || 0)}
+                <p className="text-[11px] text-white/90 opacity-90 mt-0.5 truncate max-w-sm">
+                  {isDespesa
+                    ? transacaoPendente.descricao || 'Despesa'
+                    : transacaoPendente.pacienteNome || 'Paciente'}{' '}
+                  • {formatMoney(transacaoPendente.valor || 0)}
                 </p>
               )}
             </div>
@@ -726,7 +784,7 @@ export const ModalReceberPagamento = ({
         {/* Corpo com visualização direta e compacta */}
         <div className="p-3.5 space-y-2.5 overflow-y-auto flex-1">
           {/* Box de Cobrança PIX Otimizado */}
-          {(metodo === 'pix' || (metodo === 'misto' && mistoValPixNum > 0)) && chavePix && (
+          {!isDespesa && (metodo === 'pix' || (metodo === 'misto' && mistoValPixNum > 0)) && chavePix && (
             <div className="rounded-lg border border-emerald-500/30 bg-emerald-50/50 dark:bg-emerald-950/20 p-2.5 flex items-center gap-3">
               <div
                 onClick={() => setQrTelaCheiaOpen(true)}
@@ -802,7 +860,8 @@ export const ModalReceberPagamento = ({
             </div>
           )}
 
-          {/* Linha 1: Paciente e Orçamento */}
+          {/* Linha 1: Paciente e Orçamento (somente para receitas) */}
+          {!isDespesa && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <div className="space-y-0.5">
               <Label className="text-[11px] font-semibold flex items-center gap-1 text-foreground">
@@ -877,9 +936,10 @@ export const ModalReceberPagamento = ({
               </Select>
             </div>
           </div>
+          )}
 
           {/* Faixa compacta de status do orçamento ou aviso de avulso */}
-          {orcamentoSelecionado ? (
+          {!isDespesa && (orcamentoSelecionado ? (
             <div className="rounded-md border border-emerald-500/30 bg-emerald-50/50 dark:bg-emerald-950/20 px-2.5 py-1 flex items-center justify-between text-xs">
               <div className="flex items-center gap-1.5 truncate text-[11px]">
                 <FileText className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
@@ -938,12 +998,14 @@ export const ModalReceberPagamento = ({
                 </div>
               </div>
             )
-          )}
+          ))}
 
-          {/* Linha 2: Valor Recebido, Data e Forma de Pagamento */}
+          {/* Linha 2: Valor, Data e Forma de Pagamento */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <div className="space-y-0.5">
-              <Label className="text-[11px] font-semibold text-foreground">Valor Recebido (R$) *</Label>
+              <Label className="text-[11px] font-semibold text-foreground">
+                {isDespesa ? 'Valor Pago (R$) *' : 'Valor Recebido (R$) *'}
+              </Label>
               <Input
                 type="number"
                 step="0.01"
@@ -951,12 +1013,18 @@ export const ModalReceberPagamento = ({
                 placeholder="0,00"
                 value={valor}
                 onChange={(e) => setValor(e.target.value)}
-                className="h-8 text-xs font-bold text-emerald-600 dark:text-emerald-400"
+                className={`h-8 text-xs font-bold ${
+                  isDespesa
+                    ? 'text-rose-600 dark:text-rose-400'
+                    : 'text-emerald-600 dark:text-emerald-400'
+                }`}
               />
             </div>
 
             <div className="space-y-0.5">
-              <Label className="text-[11px] font-semibold text-foreground">Data Recebimento *</Label>
+              <Label className="text-[11px] font-semibold text-foreground">
+                {isDespesa ? 'Data do Pagamento *' : 'Data Recebimento *'}
+              </Label>
               <Input
                 type="date"
                 value={dataRecebimento}
@@ -974,9 +1042,11 @@ export const ModalReceberPagamento = ({
                 <SelectContent>
                   <SelectItem value="pix">💎 PIX</SelectItem>
                   <SelectItem value="cartao">💳 Cartão Déb./Créd.</SelectItem>
-                  <SelectItem value="misto" className="font-semibold text-emerald-600 dark:text-emerald-400">
-                    🔀 Misto (PIX + Cartão)
-                  </SelectItem>
+                  {!isDespesa && (
+                    <SelectItem value="misto" className="font-semibold text-emerald-600 dark:text-emerald-400">
+                      🔀 Misto (PIX + Cartão)
+                    </SelectItem>
+                  )}
                   <SelectItem value="dinheiro">💵 Dinheiro</SelectItem>
                   <SelectItem value="transferencia">🏦 Transferência</SelectItem>
                   <SelectItem value="boleto">📄 Boleto</SelectItem>
@@ -985,8 +1055,75 @@ export const ModalReceberPagamento = ({
             </div>
           </div>
 
+          {/* Seleção OBRIGATÓRIA de Conta Bancária ou Cartão (sem pré-seleção) */}
+          {(metodo !== 'misto' || isDespesa) && (
+            <div
+              className={`rounded-lg border p-2.5 space-y-1 transition-colors ${
+                tentouConfirmar && !contaId
+                  ? 'border-destructive bg-destructive/5 ring-1 ring-destructive/30'
+                  : !contaId
+                  ? 'border-amber-500/50 bg-amber-50/40 dark:bg-amber-950/20'
+                  : 'border-emerald-500/30 bg-muted/20'
+              }`}
+            >
+              <div className="flex items-center justify-between">
+                <Label className="text-[11px] font-bold flex items-center gap-1.5 text-foreground">
+                  <Building2 className="h-3.5 w-3.5 text-primary" />
+                  <span>
+                    {isDespesa
+                      ? 'De qual Conta Bancária ou Cartão saiu o pagamento? *'
+                      : 'De qual Conta Bancária ou Cartão foi o pagamento? *'}
+                  </span>
+                </Label>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setModalContasOpen(true)}
+                  className="h-5 text-[10px] text-primary hover:underline px-1.5 py-0 font-semibold"
+                >
+                  + Gerenciar Contas / Cartões
+                </Button>
+              </div>
+              <Select value={contaId} onValueChange={setContaId}>
+                <SelectTrigger
+                  className={`h-8 text-xs font-medium ${
+                    tentouConfirmar && !contaId ? 'border-destructive' : ''
+                  }`}
+                >
+                  <SelectValue placeholder="Selecione a conta bancária ou cartão (obrigatório)..." />
+                </SelectTrigger>
+                <SelectContent>
+                  {contasAtivas.map((c) => (
+                    <SelectItem key={c.id} value={c.id} className="text-xs">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: c.cor }}
+                        />
+                        <span className="font-medium">{c.nome}</span>
+                        <span className="text-[10px] text-muted-foreground">
+                          ({c.tipo === 'cartao' ? 'Cartão' : c.banco})
+                        </span>
+                      </div>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {!contaId && (
+                <p
+                  className={`text-[10px] font-medium ${
+                    tentouConfirmar ? 'text-destructive' : 'text-amber-700 dark:text-amber-400'
+                  }`}
+                >
+                  Preenchimento obrigatório — escolha a conta bancária ou cartão para concluir a baixa.
+                </p>
+              )}
+            </div>
+          )}
+
           {/* Painel de Pagamento Misto (PIX + Cartão) */}
-          {metodo === 'misto' && (
+          {!isDespesa && metodo === 'misto' && (
             <div className="rounded-lg border border-emerald-500/40 bg-gradient-to-br from-emerald-950/20 via-background to-teal-950/20 p-2.5 space-y-2 animate-in fade-in-50">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold text-emerald-400 flex items-center gap-1.5">
@@ -1046,10 +1183,20 @@ export const ModalReceberPagamento = ({
                     />
                   </div>
                   <div className="space-y-0.5 pt-0.5">
-                    <Label className="text-[10px] text-muted-foreground">Banco / Conta do PIX</Label>
+                    <Label className="text-[10px] font-semibold text-foreground">
+                      Conta Bancária / Cartão do PIX *
+                    </Label>
                     <Select value={mistoPixContaId} onValueChange={setMistoPixContaId}>
-                      <SelectTrigger className="h-6 text-[10px] font-semibold px-1.5">
-                        <SelectValue />
+                      <SelectTrigger
+                        className={`h-6 text-[10px] font-semibold px-1.5 ${
+                          tentouConfirmar && mistoValPixNum > 0 && !mistoPixContaId
+                            ? 'border-destructive ring-1 ring-destructive/40'
+                            : !mistoPixContaId && mistoValPixNum > 0
+                            ? 'border-amber-500/60'
+                            : ''
+                        }`}
+                      >
+                        <SelectValue placeholder="Selecione (obrigatório)..." />
                       </SelectTrigger>
                       <SelectContent>
                         {contasAtivas.map((c) => (
@@ -1088,10 +1235,20 @@ export const ModalReceberPagamento = ({
                     />
                   </div>
                   <div className="space-y-0.5 pt-0.5">
-                    <Label className="text-[10px] text-muted-foreground">Conta / Adquirente do Cartão</Label>
+                    <Label className="text-[10px] font-semibold text-foreground">
+                      Conta Bancária / Cartão *
+                    </Label>
                     <Select value={mistoCartaoContaId} onValueChange={setMistoCartaoContaId}>
-                      <SelectTrigger className="h-6 text-[10px] font-semibold px-1.5">
-                        <SelectValue />
+                      <SelectTrigger
+                        className={`h-6 text-[10px] font-semibold px-1.5 ${
+                          tentouConfirmar && mistoValCartaoNum > 0 && !mistoCartaoContaId
+                            ? 'border-destructive ring-1 ring-destructive/40'
+                            : !mistoCartaoContaId && mistoValCartaoNum > 0
+                            ? 'border-amber-500/60'
+                            : ''
+                        }`}
+                      >
+                        <SelectValue placeholder="Selecione (obrigatório)..." />
                       </SelectTrigger>
                       <SelectContent>
                         {contasAtivas.map((c) => (
@@ -1108,10 +1265,18 @@ export const ModalReceberPagamento = ({
 
                   <div className="grid grid-cols-2 sm:grid-cols-5 gap-1 pt-0.5">
                     <div>
-                      <Label className="text-[9px] text-muted-foreground">Máquina</Label>
+                      <Label className="text-[9px] font-semibold text-foreground">Máquina *</Label>
                       <Select value={mistoOperadoraCartaoId} onValueChange={setMistoOperadoraCartaoId}>
-                        <SelectTrigger className="h-6 text-[10px] font-semibold px-1">
-                          <SelectValue />
+                        <SelectTrigger
+                          className={`h-6 text-[10px] font-semibold px-1 ${
+                            tentouConfirmar && mistoValCartaoNum > 0 && !mistoOperadoraCartaoId
+                              ? 'border-destructive ring-1 ring-destructive/40'
+                              : !mistoOperadoraCartaoId && mistoValCartaoNum > 0
+                              ? 'border-amber-500/60'
+                              : ''
+                          }`}
+                        >
+                          <SelectValue placeholder="Selecione..." />
                         </SelectTrigger>
                         <SelectContent>
                           {operadoras
@@ -1263,15 +1428,23 @@ export const ModalReceberPagamento = ({
             </div>
           </div>
 
-          {/* Painel de Cartão Compacto (aparece apenas quando Cartão selecionado) */}
-          {metodo === 'cartao' && (
+          {/* Painel de Cartão Compacto (aparece apenas quando Cartão selecionado em receita) */}
+          {!isDespesa && metodo === 'cartao' && (
             <div className="rounded-lg border border-blue-500/30 bg-blue-50/40 dark:bg-blue-950/20 p-2 space-y-1.5 animate-in fade-in-50">
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <div>
-                  <Label className="text-[10px] text-muted-foreground">Máquina</Label>
+                  <Label className="text-[10px] font-semibold text-foreground">Máquina / Cartão *</Label>
                   <Select value={selectedOperadoraId} onValueChange={setSelectedOperadoraId}>
-                    <SelectTrigger className="h-7 text-xs font-semibold">
-                      <SelectValue placeholder="Máquina" />
+                    <SelectTrigger
+                      className={`h-7 text-xs font-semibold ${
+                        tentouConfirmar && !selectedOperadoraId
+                          ? 'border-destructive ring-1 ring-destructive/40'
+                          : !selectedOperadoraId
+                          ? 'border-amber-500/60'
+                          : ''
+                      }`}
+                    >
+                      <SelectValue placeholder="Selecione..." />
                     </SelectTrigger>
                     <SelectContent>
                       {operadoras
@@ -1380,15 +1553,21 @@ export const ModalReceberPagamento = ({
               type="button"
               size="sm"
               onClick={handleConfirmarRecebimento}
-              disabled={loading || !valor || parseFloat(valor) <= 0 || !pacienteId}
-              className="h-8 text-xs bg-emerald-600 hover:bg-emerald-700 text-white gap-1.5 font-bold shadow-xs px-3"
+              disabled={loading || !valor || parseFloat(valor) <= 0 || (!isDespesa && !pacienteId)}
+              className={`h-8 text-xs text-white gap-1.5 font-bold shadow-xs px-3 ${
+                isDespesa
+                  ? 'bg-rose-600 hover:bg-rose-700'
+                  : 'bg-emerald-600 hover:bg-emerald-700'
+              }`}
             >
               <CheckCircle2 className="h-3.5 w-3.5" />
               {loading
                 ? 'Confirmando...'
+                : isDespesa
+                ? 'Confirmar Pagamento'
                 : orcamentoSelecionado
-                ? `Confirmar e Abater`
-                : `Confirmar no Caixa`}
+                ? 'Confirmar e Abater'
+                : 'Confirmar no Caixa'}
             </Button>
           </div>
         </div>
@@ -1459,6 +1638,17 @@ export const ModalReceberPagamento = ({
         </div>
       </DialogContent>
     </Dialog>
+
+    <ModalContasBancarias
+      isOpen={modalContasOpen}
+      onClose={() => setModalContasOpen(false)}
+      onSelecionarConta={(c) => {
+        if (metodo !== 'misto' || isDespesa) {
+          setContaId(c.id);
+        }
+        setModalContasOpen(false);
+      }}
+    />
     </>
   );
 };

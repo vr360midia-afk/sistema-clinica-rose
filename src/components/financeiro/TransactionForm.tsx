@@ -32,6 +32,10 @@ import { ModalContasBancarias } from './ModalContasBancarias';
 import { ModalScannerDespesa } from './ModalScannerDespesa';
 import { Building2 } from 'lucide-react';
 import { carregarPagadorSalvo, salvarPagadorSalvo } from '@/utils/notaFiscalExport';
+import {
+  validarFormasSplitPagamento,
+  validarSelecaoContaPagamento,
+} from '@/utils/validacaoContaPagamento';
 
 interface TransactionFormProps {
   isOpen: boolean;
@@ -51,10 +55,11 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
   const { parceiros } = useParceiros();
   const { orcamentos } = useOrcamentos();
   const { operadoras, operadoraPadrao, config: configMaquinas } = useMaquinasCartao();
-  const { contas, contasAtivas, obterContaSugeridaParaMetodo, getContaById } = useContasBancarias();
+  const { contas, contasAtivas, getContaById } = useContasBancarias();
   const [modalContasOpen, setModalContasOpen] = useState(false);
   const [scannerModalOpen, setScannerModalOpen] = useState(false);
-  const [selectedOperadoraId, setSelectedOperadoraId] = useState<string>('infinitepay');
+  const [selectedOperadoraId, setSelectedOperadoraId] = useState<string>('');
+  const [tentouSalvar, setTentouSalvar] = useState(false);
   const [isQuickPatientModalOpen, setIsQuickPatientModalOpen] = useState(false);
   const isEdit = !!transacao?.id;
   const anoAtual = new Date().getFullYear();
@@ -111,9 +116,9 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
       parcelas: '1',
       taxaCartaoPercentual: '',
       taxaCartaoValor: '',
-      operadoraCartaoId: 'infinitepay',
-      contaBancaria: 'inter',
-      contaBancariaNome: 'Banco Inter',
+      operadoraCartaoId: '',
+      contaBancaria: '',
+      contaBancariaNome: '',
       status: 'pago',
       data: new Date(),
       vencimento: null,
@@ -126,9 +131,9 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
       parcelas: '3',
       taxaCartaoPercentual: '',
       taxaCartaoValor: '',
-      operadoraCartaoId: 'infinitepay',
-      contaBancaria: 'infinitepay',
-      contaBancariaNome: 'Conta InfinitePay',
+      operadoraCartaoId: '',
+      contaBancaria: '',
+      contaBancariaNome: '',
       status: 'pendente',
       data: new Date(),
       vencimento: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
@@ -172,12 +177,20 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
 
     if (justOpened || transacaoIdMudou) {
       currentTransacaoIdRef.current = transacaoId;
+      setTentouSalvar(false);
 
       if (transacao) {
         const metodoIni = (transacao.metodoPagamento || 'pix') as MetodoPagamento;
         const tipoIni = (transacao.tipo || 'receita') as TipoTransacao;
-        // Para uma receita em pix ou dinheiro, ou se vier explicitamente pago, define como pago
         const statusIni = (transacao.status || (tipoIni === 'receita' && (metodoIni === 'pix' || metodoIni === 'dinheiro') ? 'pago' : 'pago')) as StatusTransacao;
+        // Só preserva conta/operadora já gravadas quando estiver editando transação já paga.
+        // Ao lançar novo pagamento (prefill sem id) ou dar baixa em pendente, NUNCA pré-seleciona nada!
+        const ehEdicaoTransacaoJaPaga = Boolean(transacao.id && transacao.status === 'pago');
+        const contaIni = ehEdicaoTransacaoJaPaga ? (transacao.contaBancaria || '') : '';
+        const contaNomeIni = ehEdicaoTransacaoJaPaga
+          ? (transacao.contaBancariaNome || (transacao.contaBancaria ? getContaById(transacao.contaBancaria)?.nome || '' : ''))
+          : '';
+        setSelectedOperadoraId(ehEdicaoTransacaoJaPaga ? (transacao.operadoraCartao || '') : '');
 
         const pidParaPagador = transacao.pacienteId || pacienteId || '';
         const pagadorSalvo = pidParaPagador ? carregarPagadorSalvo(pidParaPagador) : null;
@@ -198,8 +211,8 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
           tipo: tipoIni,
           status: statusIni,
           metodoPagamento: metodoIni,
-          contaBancaria: transacao.contaBancaria || '',
-          contaBancariaNome: transacao.contaBancariaNome || (transacao.contaBancaria ? getContaById(transacao.contaBancaria)?.nome : ''),
+          contaBancaria: contaIni,
+          contaBancariaNome: contaNomeIni,
           taxaCartaoPercentual: transacao.taxaCartaoPercentual ? String(transacao.taxaCartaoPercentual) : '',
           parcelas: String(transacao.parcelas || 1),
           data: transacao.data ? new Date(transacao.data) : new Date(),
@@ -225,16 +238,16 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
         }
       } else {
         const tipoDefinido = tipoInicial || 'receita';
-        const contaSug = obterContaSugeridaParaMetodo('pix', tipoDefinido);
         const pagadorSalvoNovo = pacienteId ? carregarPagadorSalvo(pacienteId) : null;
 
+        setSelectedOperadoraId('');
         setFormData({
           ...emptyForm,
           tipo: tipoDefinido,
           status: 'pago',
           metodoPagamento: 'pix',
-          contaBancaria: contaSug?.id || '',
-          contaBancariaNome: contaSug?.nome || '',
+          contaBancaria: '',
+          contaBancariaNome: '',
           pacienteId: pacienteId || '',
           pagadorDiferente: Boolean(pagadorSalvoNovo?.diferenteDoPaciente),
           pagadorTipo: pagadorSalvoNovo?.tipo || 'cnpj',
@@ -252,6 +265,10 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
             valor: '',
             parcelas: '1',
             taxaCartaoPercentual: '',
+            taxaCartaoValor: '',
+            operadoraCartaoId: '',
+            contaBancaria: '',
+            contaBancariaNome: '',
             status: 'pago',
             data: new Date(),
             vencimento: null,
@@ -263,6 +280,10 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
             valor: '',
             parcelas: '3',
             taxaCartaoPercentual: '',
+            taxaCartaoValor: '',
+            operadoraCartaoId: '',
+            contaBancaria: '',
+            contaBancariaNome: '',
             status: 'pendente',
             data: new Date(),
             vencimento: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
@@ -378,6 +399,7 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setTentouSalvar(true);
 
     const pid = formData.pacienteId || pacienteId;
     if (formData.tipo === 'receita' && !pid) {
@@ -396,11 +418,12 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
     // CASO 1: MÚLTIPLAS FORMAS DE PAGAMENTO (SPLIT DE PAGAMENTO)
     // ========================================================================
     if (modoMultiplasFormas && !isEdit) {
-      const formasValidas = formasSplit.filter((f) => parseFloat(f.valor) > 0);
-      if (formasValidas.length === 0) {
-        toast.error('Informe o valor de pelo menos uma forma de pagamento');
+      const valSplit = validarFormasSplitPagamento(formasSplit, formData.tipo);
+      if (!valSplit.valido) {
+        toast.error(valSplit.erro || 'Selecione a conta bancária ou cartão em todas as formas de pagamento');
         return;
       }
+      const formasValidas = formasSplit.filter((f) => parseFloat(f.valor) > 0);
 
       try {
         let totalLancamentos = 0;
@@ -437,6 +460,7 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
                 valorLiquido: fValorParcela - (fTaxaValor / fParcelas),
                 status: i === 0 && forma.status === 'pago' ? 'pago' : 'pendente',
                 metodoPagamento: forma.metodo,
+                operadoraCartao: forma.metodo === 'cartao' ? forma.operadoraCartaoId || undefined : undefined,
                 data: forma.data,
                 vencimento: dataVenc,
                 descricao: `${descBase} — ${forma.rotulo} (${i + 1}/${fParcelas})`,
@@ -466,6 +490,7 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
               valorLiquido: fValorLiquido,
               status: forma.status,
               metodoPagamento: forma.metodo,
+              operadoraCartao: forma.metodo === 'cartao' ? forma.operadoraCartaoId || undefined : undefined,
               data: forma.data,
               vencimento: forma.vencimento || undefined,
               descricao: `${descBase} — ${forma.rotulo}`,
@@ -553,6 +578,17 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
       return;
     }
 
+    const valContaUnica = validarSelecaoContaPagamento({
+      contaId: formData.contaBancaria,
+      metodo: formData.metodoPagamento,
+      tipo: formData.tipo,
+      operadoraCartaoId: selectedOperadoraId,
+    });
+    if (!valContaUnica.valido) {
+      toast.error(valContaUnica.erro || 'Selecione de qual conta bancária ou cartão foi o pagamento.');
+      return;
+    }
+
     try {
       const { taxaCartaoPercentual, parcelas: _p, valorParceiro: _vp, orcamentoId: _oid, ...rest } = formData;
 
@@ -562,6 +598,7 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
         pacienteNome: pacienteNome || (rest as any).pacienteNome,
         valor: valorBruto,
         categoria: formData.tipo === 'despesa' && parceiro ? 'parceria' : (rest as any).categoria,
+        operadoraCartao: isCartao && selectedOperadoraId ? selectedOperadoraId : undefined,
         taxaCartaoPercentual: taxaPerc,
         taxaCartaoValor: taxaValor,
         parcelas,
@@ -1185,6 +1222,10 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
                         valor: ent > 0 ? String(ent) : '',
                         parcelas: '1',
                         taxaCartaoPercentual: '',
+                        taxaCartaoValor: '',
+                        operadoraCartaoId: '',
+                        contaBancaria: '',
+                        contaBancariaNome: '',
                         status: 'pago',
                         data: new Date(),
                         vencimento: null,
@@ -1196,6 +1237,10 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
                         valor: rest > 0 ? String(rest) : '',
                         parcelas: '3',
                         taxaCartaoPercentual: '',
+                        taxaCartaoValor: '',
+                        operadoraCartaoId: '',
+                        contaBancaria: '',
+                        contaBancariaNome: '',
                         status: 'pendente',
                         data: new Date(),
                         vencimento: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
@@ -1345,6 +1390,55 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
                       </div>
                     </div>
 
+                    {/* Conta Bancária ou Cartão obrigatória por forma (sem pré-seleção) */}
+                    <div className="space-y-1 pt-1 border-t border-border/40">
+                      <Label className="text-[11px] font-semibold flex items-center gap-1 text-foreground">
+                        <Building2 className="h-3 w-3 text-primary" />
+                        <span>Conta Bancária ou Cartão *</span>
+                      </Label>
+                      <Select
+                        value={forma.contaBancaria || ''}
+                        onValueChange={(val) => {
+                          const c = getContaById(val);
+                          setFormasSplit((prev) =>
+                            prev.map((f, i) =>
+                              i === idx
+                                ? { ...f, contaBancaria: val, contaBancariaNome: c?.nome || val }
+                                : f
+                            )
+                          );
+                        }}
+                      >
+                        <SelectTrigger
+                          className={`h-8 text-xs ${
+                            tentouSalvar && parseFloat(forma.valor) > 0 && !forma.contaBancaria
+                              ? 'border-destructive ring-1 ring-destructive/40'
+                              : !forma.contaBancaria
+                              ? 'border-amber-500/50'
+                              : ''
+                          }`}
+                        >
+                          <SelectValue placeholder="Selecione a conta bancária ou cartão (obrigatório)..." />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {contasAtivas.map((c) => (
+                            <SelectItem key={c.id} value={c.id}>
+                              <div className="flex items-center gap-2">
+                                <span
+                                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                                  style={{ backgroundColor: c.cor }}
+                                />
+                                <span className="font-medium">{c.nome}</span>
+                                <span className="text-[10px] text-muted-foreground">
+                                  ({c.tipo === 'cartao' ? 'Cartão' : c.banco})
+                                </span>
+                              </div>
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+
                     {(forma.metodo === 'cartao' || forma.metodo === 'pix_parcelado' || forma.metodo === 'boleto') && (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-border/40">
                         <div className="space-y-1">
@@ -1371,9 +1465,9 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
                         {forma.metodo === 'cartao' && (
                           <div className="col-span-full grid grid-cols-1 sm:grid-cols-4 gap-2 pt-1 border-t border-border/50">
                             <div className="space-y-1">
-                              <Label className="text-[10px] text-muted-foreground font-semibold">Máquina</Label>
+                              <Label className="text-[10px] text-foreground font-semibold">Máquina / Cartão *</Label>
                               <Select
-                                value={forma.operadoraCartaoId || 'infinitepay'}
+                                value={forma.operadoraCartaoId || ''}
                                 onValueChange={(opId) => {
                                   const op = operadoras.find((o) => o.id === opId) || operadoraPadrao;
                                   const p = parseInt(forma.parcelas) || 1;
@@ -1393,8 +1487,16 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
                                   );
                                 }}
                               >
-                                <SelectTrigger className="h-8 text-xs font-semibold">
-                                  <SelectValue placeholder="Máquina" />
+                                <SelectTrigger
+                                  className={`h-8 text-xs font-semibold ${
+                                    tentouSalvar && parseFloat(forma.valor) > 0 && !forma.operadoraCartaoId
+                                      ? 'border-destructive ring-1 ring-destructive/40'
+                                      : !forma.operadoraCartaoId
+                                      ? 'border-amber-500/50'
+                                      : ''
+                                  }`}
+                                >
+                                  <SelectValue placeholder="Selecione..." />
                                 </SelectTrigger>
                                 <SelectContent>
                                   {operadoras
@@ -1499,6 +1601,10 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
                         valor: saldoFaltante > 0 ? String(saldoFaltante.toFixed(2)) : '',
                         parcelas: '1',
                         taxaCartaoPercentual: '',
+                        taxaCartaoValor: '',
+                        operadoraCartaoId: '',
+                        contaBancaria: '',
+                        contaBancariaNome: '',
                         status: 'pendente',
                         data: new Date(),
                         vencimento: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
@@ -1571,13 +1677,10 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
                       setFormData((prev) => {
                         const ehAVista = value === 'pix' || value === 'dinheiro';
                         const novoStatus = ehAVista && prev.status === 'pendente' && !prev.vencimento ? 'pago' : prev.status;
-                        const contaSug = obterContaSugeridaParaMetodo(value, prev.tipo);
                         return {
                           ...prev,
                           metodoPagamento: value,
                           status: novoStatus,
-                          contaBancaria: contaSug?.id || prev.contaBancaria,
-                          contaBancariaNome: contaSug?.nome || prev.contaBancariaNome,
                         };
                       });
                     }}
@@ -1600,7 +1703,9 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
                   <div className="flex items-center justify-between">
                     <Label htmlFor="contaBancaria" className="text-xs font-semibold flex items-center gap-1">
                       <Building2 className="h-3.5 w-3.5 text-primary" />
-                      {formData.tipo === 'receita' ? 'Conta de Destino (Banco)' : 'Conta de Origem (Banco)'}
+                      {formData.tipo === 'receita'
+                        ? 'Conta Bancária ou Cartão *'
+                        : 'De qual Conta ou Cartão foi pago? *'}
                     </Label>
                     <Button
                       type="button"
@@ -1623,8 +1728,17 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
                       }));
                     }}
                   >
-                    <SelectTrigger id="contaBancaria" className="h-10 text-xs">
-                      <SelectValue placeholder="Selecione o banco / conta..." />
+                    <SelectTrigger
+                      id="contaBancaria"
+                      className={`h-10 text-xs ${
+                        tentouSalvar && !formData.contaBancaria
+                          ? 'border-destructive ring-1 ring-destructive/40'
+                          : !formData.contaBancaria
+                          ? 'border-amber-500/60'
+                          : ''
+                      }`}
+                    >
+                      <SelectValue placeholder="Selecione a conta bancária ou cartão (obrigatório)..." />
                     </SelectTrigger>
                     <SelectContent>
                       {contasAtivas.map((c) => (
@@ -1632,12 +1746,23 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
                           <div className="flex items-center gap-2">
                             <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: c.cor }} />
                             <span className="font-medium">{c.nome}</span>
-                            <span className="text-[10px] text-muted-foreground">({c.banco})</span>
+                            <span className="text-[10px] text-muted-foreground">
+                              ({c.tipo === 'cartao' ? 'Cartão' : c.banco})
+                            </span>
                           </div>
                         </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
+                  {!formData.contaBancaria && (
+                    <p
+                      className={`text-[10px] font-medium ${
+                        tentouSalvar ? 'text-destructive' : 'text-amber-700 dark:text-amber-400'
+                      }`}
+                    >
+                      Obrigatório informar de qual conta bancária ou cartão foi o pagamento.
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -1688,9 +1813,9 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
           {permiteParcelamento && (
             <div className="space-y-3 rounded-lg border p-3 bg-muted/20">
               <div className={`grid ${isCartao ? "grid-cols-1 sm:grid-cols-4" : "grid-cols-1 sm:grid-cols-2"} gap-3`}>
-                {isCartao && (
+                {isCartao && formData.tipo === 'receita' && (
                   <div>
-                    <Label htmlFor="operadora" className="text-xs font-semibold">Máquina</Label>
+                    <Label htmlFor="operadora" className="text-xs font-semibold">Máquina / Cartão *</Label>
                     <Select
                       value={selectedOperadoraId}
                       onValueChange={(opId) => {
@@ -1706,8 +1831,17 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
                         }
                       }}
                     >
-                      <SelectTrigger id="operadora" className="h-9 text-xs font-semibold">
-                        <SelectValue placeholder="Máquina" />
+                      <SelectTrigger
+                        id="operadora"
+                        className={`h-9 text-xs font-semibold ${
+                          tentouSalvar && !selectedOperadoraId
+                            ? 'border-destructive ring-1 ring-destructive/40'
+                            : !selectedOperadoraId
+                            ? 'border-amber-500/60'
+                            : ''
+                        }`}
+                      >
+                        <SelectValue placeholder="Selecione a máquina..." />
                       </SelectTrigger>
                       <SelectContent>
                         {operadoras.filter(o => o.ativa !== false).map(op => (

@@ -1,4 +1,4 @@
-export type TipoContaBancaria = 'corrente' | 'poupanca' | 'pagamento' | 'caixa';
+export type TipoContaBancaria = 'corrente' | 'poupanca' | 'pagamento' | 'caixa' | 'cartao';
 
 export interface ContaBancaria {
   id: string; // Ex: 'inter', 'nubank', 'infinitepay', 'pagbank', 'caixa_fisico'
