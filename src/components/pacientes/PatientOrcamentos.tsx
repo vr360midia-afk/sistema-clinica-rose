@@ -59,10 +59,12 @@ import {
 } from '@/utils/orcamentoCondicoes';
 import CardSimulacaoTaxasCartao, { BadgeLiquidoInternoCartao } from '@/components/orcamentos/CardSimulacaoTaxasCartao';
 import { EditorPropostasComerciais } from '@/components/orcamentos/EditorPropostasComerciais';
+import { CampoMoedaBRL } from '@/components/orcamentos/CampoMoedaBRL';
 import {
   type PropostaComercialCanonica,
   type NegociacaoCanonicaV3,
   reaisParaCentavos,
+  centavosParaReais,
   extrairNegociacaoV3Direta,
   converterCondicaoLegadaParaPropostaV3,
   converterPropostaV3ParaCondicaoCompativel,
@@ -70,6 +72,9 @@ import {
   aplicarModeloRapido,
   validarPropostaComercial,
   validarItensOrcamento,
+  validarOrcamentoCompletoV3,
+  calcularHierarquiaOrcamento,
+  sincronizarPropostaComValorOrcamento,
   formatarCentavos,
   recalcularPropostaComercial,
   gerarResumoFinanceiroContratual,
@@ -360,58 +365,60 @@ const PatientOrcamentos = ({ patient }: Props) => {
   const [novoParceiro, setNovoParceiro] = useState(false);
   const [novoNome, setNovoNome] = useState('');
 
-  const subtotal = itens.reduce((s, i) => s + i.valor * i.quantidade, 0);
-  const total = Math.max(0, subtotal - desconto);
+  const hierarquiaOrcamento = useMemo(
+    () =>
+      calcularHierarquiaOrcamento({
+        itens,
+        descontoGeralCentavos: reaisParaCentavos(desconto),
+        modoProcedimentos: ocultarValorTotal ? 'alternativas' : 'cumulativo',
+      }),
+    [itens, desconto, ocultarValorTotal]
+  );
+  const subtotalCentavos = hierarquiaOrcamento.subtotalProcedimentosCentavos;
+  const descontoCentavos = hierarquiaOrcamento.descontoGeralCentavos;
+  const totalCentavos = hierarquiaOrcamento.valorFinalOrcamentoCentavos;
+  const subtotal = hierarquiaOrcamento.subtotalProcedimentos;
+  const total = hierarquiaOrcamento.valorFinalOrcamento;
 
-  // Ajuste do Valor Final com cálculo automático de desconto
+  // Ajuste do Valor Final com cálculo automático de desconto (em centavos exatos)
   const [modoCalculoValor, setModoCalculoValor] = useState<'desconto' | 'valor_final'>('desconto');
   const [inputValorFinal, setInputValorFinal] = useState<string>('');
 
-  const handleDescontoChange = (valStr: string) => {
-    const num = parseFloat(valStr.replace(',', '.'));
-    if (isNaN(num) || num < 0) {
-      setDesconto(0);
-      setInputValorFinal(String(subtotal));
-      return;
-    }
-    const d = Math.min(subtotal, Number(num.toFixed(2)));
-    setDesconto(d);
-    setInputValorFinal(String(Math.max(0, Number((subtotal - d).toFixed(2)))));
+  const handleDescontoCentavosChange = (novoDescCentavos: number) => {
+    const clamped = Math.max(0, Math.min(subtotalCentavos, Math.round(novoDescCentavos || 0)));
+    setDesconto(centavosParaReais(clamped));
+    setInputValorFinal(String(centavosParaReais(Math.max(0, subtotalCentavos - clamped))));
   };
 
-  const handleValorFinalChange = (valStr: string) => {
-    setInputValorFinal(valStr);
-    const num = parseFloat(valStr.replace(',', '.'));
-    if (isNaN(num) || num < 0) {
-      setDesconto(0);
-      return;
-    }
-    const finalVal = Number(num.toFixed(2));
-    if (finalVal > subtotal) {
+  const handleValorFinalCentavosChange = (novoFinalCentavos: number) => {
+    const alvo = Math.max(0, Math.round(novoFinalCentavos || 0));
+    setInputValorFinal(String(centavosParaReais(alvo)));
+    if (alvo >= subtotalCentavos) {
       setDesconto(0);
     } else {
-      const novoDesconto = Math.max(0, Number((subtotal - finalVal).toFixed(2)));
-      setDesconto(novoDesconto);
+      const novoDescCent = Math.max(0, subtotalCentavos - alvo);
+      setDesconto(centavosParaReais(novoDescCent));
     }
   };
 
   const aplicarDescontoPercentual = (percentual: number) => {
-    if (subtotal <= 0) return;
-    const desc = Number(((subtotal * percentual) / 100).toFixed(2));
-    const finalVal = Number((subtotal - desc).toFixed(2));
-    setDesconto(desc);
-    setInputValorFinal(String(finalVal));
-    toast.success(`Desconto de ${percentual}% aplicado (-${formatMoney(desc)})! Valor final: ${formatMoney(finalVal)}`);
+    if (subtotalCentavos <= 0) return;
+    const descCent = Math.round((subtotalCentavos * percentual) / 100);
+    const finalCent = Math.max(0, subtotalCentavos - descCent);
+    setDesconto(centavosParaReais(descCent));
+    setInputValorFinal(String(centavosParaReais(finalCent)));
+    toast.success(`Desconto de ${percentual}% aplicado (-${formatarCentavos(descCent)})! Valor final: ${formatarCentavos(finalCent)}`);
   };
 
   const arredondarValorFinalPara = (divisor: number) => {
     if (subtotal <= 0) return;
     const arredondado = Math.floor(subtotal / divisor) * divisor;
     if (arredondado <= 0 || arredondado >= subtotal) return;
-    const desc = Number((subtotal - arredondado).toFixed(2));
-    setDesconto(desc);
+    const arredCent = reaisParaCentavos(arredondado);
+    const descCent = Math.max(0, subtotalCentavos - arredCent);
+    setDesconto(centavosParaReais(descCent));
     setInputValorFinal(String(arredondado));
-    toast.success(`Valor final arredondado para ${formatMoney(arredondado)}! Desconto calculado: ${formatMoney(desc)}`);
+    toast.success(`Valor final arredondado para ${formatarCentavos(arredCent)}! Desconto calculado: ${formatarCentavos(descCent)}`);
   };
 
   const montarTextoMultiplasFormas = (lista: typeof formasMultiplas) => {
@@ -1905,50 +1912,39 @@ const PatientOrcamentos = ({ patient }: Props) => {
     } catch (_) { }
   }, [orcamentos]);
 
-  // Auto-sincroniza propostas iniciais zeradas quando o usuário adiciona procedimentos no novo orçamento
+  // FONTE ÚNICA DE VERDADE (BUG-004): sincroniza SEMPRE todas as propostas não aprovadas
+  // com o valor final oficial do orçamento (subtotal - desconto geral).
+  // NUNCA modifica orçamentos já aprovados nem propostas já aprovadas.
   useEffect(() => {
-    if (!open || ocultarValorTotal) return;
-    const totalCent = reaisParaCentavos(total);
-    if (totalCent <= 0) return;
+    if (!open || ocultarValorTotal || statusEdicao === 'aprovado') return;
     setPropostasV3((prev) => {
       if (prev.length === 0) {
-        const p = aplicarModeloRapido('pix_a_vista', totalCent);
+        if (totalCentavos <= 0) return prev;
+        const p = aplicarModeloRapido('pix_a_vista', totalCentavos);
         p.titulo = 'Opção 1: PIX à vista';
         p.padrao = true;
         setPropostaPadraoIdV3(p.id);
         return [p];
       }
-      const todasZeradas = prev.every((p) => p.valorFinalCentavos === 0);
-      if (todasZeradas) {
-        return prev.map((p) => {
-          const modelo = p.modeloRapidoOrigem || 'pix_a_vista';
-          const atualizada = aplicarModeloRapido(modelo, totalCent);
-          return {
-            ...atualizada,
-            id: p.id,
-            titulo: p.titulo,
-            padrao: p.padrao,
-            recomendada: p.recomendada,
-          };
-        });
-      }
-      return prev;
+
+      let mudou = false;
+      const atualizadas = prev.map((p) => {
+        if (p.aprovada || p.id === propostaAprovadaIdV3) return p;
+        if (
+          p.valorBaseCentavos !== totalCentavos ||
+          (p.formas.length === 1 && p.formas[0].valorCentavos !== p.valorFinalCentavos)
+        ) {
+          mudou = true;
+          return sincronizarPropostaComValorOrcamento(p, totalCentavos);
+        }
+        return p;
+      });
+      return mudou ? atualizadas : prev;
     });
-  }, [total, open, ocultarValorTotal]);
+  }, [totalCentavos, open, ocultarValorTotal, statusEdicao, propostaAprovadaIdV3]);
 
   const handleSave = async () => {
-    // 1. Validação rigorosa dos procedimentos (linhas vazias, quantidades e valores inválidos)
-    const valItens = validarItensOrcamento(itens);
-    if (!valItens.valido) {
-      toast.error('Revise os procedimentos antes de salvar', {
-        description: valItens.erros[0],
-      });
-      return;
-    }
-
-    const totalCentavos = reaisParaCentavos(total);
-
-    // 2. Validação rigorosa das propostas comerciais (bloqueia divergências financeiras)
+    // 1. Prepara propostas sincronizadas e valida a hierarquia financeira completa (BUG-004)
     let propostasFinais = propostasV3.map((p) => recalcularPropostaComercial(p));
     if (propostasFinais.length === 0 && !ocultarValorTotal) {
       const padrao = aplicarModeloRapido('pix_a_vista', totalCentavos);
@@ -1957,16 +1953,19 @@ const PatientOrcamentos = ({ patient }: Props) => {
       propostasFinais = [padrao];
     }
 
-    if (!ocultarValorTotal) {
-      for (const prop of propostasFinais) {
-        const valProp = validarPropostaComercial(prop);
-        if (!valProp.valido) {
-          toast.error(`Proposta "${prop.titulo}" possui divergência financeira`, {
-            description: valProp.erros[0],
-          });
-          return;
-        }
-      }
+    const validacaoCompleta = validarOrcamentoCompletoV3({
+      itens,
+      descontoGeralCentavos: descontoCentavos,
+      ocultarValorTotal,
+      propostas: propostasFinais,
+      exigirConfirmacaoDescontoElevado: true,
+    });
+
+    if (!validacaoCompleta.valido) {
+      toast.error('Inconsistência financeira detectada — não foi possível salvar', {
+        description: validacaoCompleta.erros[0],
+      });
+      return;
     }
 
     const negV3: NegociacaoCanonicaV3 = {
@@ -1982,11 +1981,11 @@ const PatientOrcamentos = ({ patient }: Props) => {
     const formasParaSalvar =
       propostasFinais.length > 0 ? serializarNegociacaoV3(negV3) : formasPagamento;
 
-    await saveOrcamento({
+    const savedId = await saveOrcamento({
       id: editingId || undefined,
       titulo,
       itens,
-      desconto,
+      desconto: centavosParaReais(descontoCentavos),
       ocultarValorTotal,
       observacoes,
       formasPagamento: formasParaSalvar,
@@ -1998,6 +1997,7 @@ const PatientOrcamentos = ({ patient }: Props) => {
       parceiroTipoRepasse: parceriaAtiva ? tipoRepasse : null,
       parceiroValorRepasse: parceriaAtiva ? valorRepasse || 0 : 0,
     });
+    if (!savedId) return;
     if (statusEdicao === 'aprovado' && updatePaciente && patient?.id) {
       try {
         await updatePaciente(patient.id, { status: 'Em Tratamento' });
@@ -2354,21 +2354,38 @@ const PatientOrcamentos = ({ patient }: Props) => {
 
   const handleSalvarComoNovaProposta = async () => {
     if (!editingId) return;
-    if (itens.length === 0) {
-      toast.error('Adicione ao menos um procedimento');
+    const propostasFinais = propostasV3.map((p) => recalcularPropostaComercial(p));
+    const validacaoCompleta = validarOrcamentoCompletoV3({
+      itens,
+      descontoGeralCentavos: descontoCentavos,
+      ocultarValorTotal,
+      propostas: propostasFinais,
+      exigirConfirmacaoDescontoElevado: true,
+    });
+    if (!validacaoCompleta.valido) {
+      toast.error('Revise as inconsistências financeiras antes de enviar nova proposta', {
+        description: validacaoCompleta.erros[0],
+      });
       return;
     }
     try {
       setSalvandoNovaProposta(true);
+      const negV3: NegociacaoCanonicaV3 = {
+        schemaVersion: 3,
+        modoProcedimentos: ocultarValorTotal ? 'alternativas' : 'cumulativo',
+        valorProcedimentosCentavos: totalCentavos,
+        propostaPadraoId: propostaPadraoIdV3 || propostasFinais[0]?.id || null,
+        propostaAprovadaId: null,
+        propostas: propostasFinais,
+        historicoPropostas: historicoPropostasV3,
+      };
       const formasParaSalvar =
-        modoFormaPagamento === 'propostas' && condicoesNegociacao.length > 0
-          ? serializarCondicoesPagamento(condicoesNegociacao, condicaoAtivaId)
-          : formasPagamento;
+        propostasFinais.length > 0 ? serializarNegociacaoV3(negV3) : formasPagamento;
 
       const res = await enviarNovaPropostaOrcamento({
         orcamentoId: editingId,
         novosItens: itens,
-        novoDesconto: desconto,
+        novoDesconto: centavosParaReais(descontoCentavos),
         novasFormasPagamento: formasParaSalvar,
         usuarioNome: configuracoes?.dentistaResponsavel || 'Clínica',
         motivoAjuste: 'Nova versão revisada pela clínica',
@@ -3494,17 +3511,16 @@ const PatientOrcamentos = ({ patient }: Props) => {
                     }
                     className="w-16"
                   />
-                  <Input
-                    type="number"
-                    min={0}
-                    step="0.01"
-                    value={i.valor}
-                    onChange={(e) =>
+                  <CampoMoedaBRL
+                    valueCentavos={reaisParaCentavos(i.valor)}
+                    onChangeCentavos={(centavos) =>
                       setItens((prev) =>
-                        prev.map((x, k) => (k === idx ? { ...x, valor: Number(e.target.value) || 0 } : x))
+                        prev.map((x, k) => (k === idx ? { ...x, valor: centavosParaReais(centavos) } : x))
                       )
                     }
-                    className="w-28"
+                    vazioQuandoZero={true}
+                    wrapperClassName="w-36 shrink-0"
+                    className="h-9 text-sm font-semibold"
                   />
                   <Button variant="ghost" size="icon" onClick={() => setItens((prev) => prev.filter((_, k) => k !== idx))}>
                     <Trash2 className="h-4 w-4 text-destructive" />
@@ -3584,14 +3600,10 @@ const PatientOrcamentos = ({ patient }: Props) => {
                     )}
                   </div>
                   {modoCalculoValor === 'desconto' ? (
-                    <Input
-                      type="number"
-                      min={0}
-                      max={subtotal}
-                      step="0.01"
-                      value={desconto || ''}
-                      placeholder="0,00"
-                      onChange={(e) => handleDescontoChange(e.target.value)}
+                    <CampoMoedaBRL
+                      valueCentavos={descontoCentavos}
+                      maxCentavos={subtotalCentavos}
+                      onChangeCentavos={handleDescontoCentavosChange}
                       className="h-10 text-sm font-medium focus-visible:ring-primary"
                     />
                   ) : (
@@ -3622,18 +3634,6 @@ const PatientOrcamentos = ({ patient }: Props) => {
                       )}
                     </Label>
                     <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setOcultarValorTotal(!ocultarValorTotal)}
-                        className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border transition-all ${
-                          ocultarValorTotal
-                            ? 'bg-primary text-primary-foreground border-primary shadow-xs'
-                            : 'bg-muted/50 text-muted-foreground border-border hover:border-primary/50'
-                        }`}
-                        title="Ocultar total para propostas com opções alternativas"
-                      >
-                        {ocultarValorTotal ? '✓ Total Oculto' : 'Ocultar Total?'}
-                      </button>
                       {modoCalculoValor === 'desconto' && (
                         <button
                           type="button"
@@ -3643,7 +3643,7 @@ const PatientOrcamentos = ({ patient }: Props) => {
                           }}
                           className="text-[11px] text-primary hover:underline font-medium flex items-center gap-0.5"
                         >
-                          <Pencil className="h-3 w-3" /> Ajustar final
+                          <Pencil className="h-3 w-3" /> Ajustar valor
                         </button>
                       )}
                     </div>
@@ -3651,23 +3651,15 @@ const PatientOrcamentos = ({ patient }: Props) => {
 
                   {modoCalculoValor === 'valor_final' ? (
                     <div className="space-y-1">
-                      <div className="relative">
-                        <Input
-                          type="number"
-                          min={0}
-                          step="0.01"
-                          placeholder={subtotal > 0 ? String(subtotal) : '0,00'}
-                          value={inputValorFinal}
-                          onChange={(e) => handleValorFinalChange(e.target.value)}
-                          autoFocus
-                          className="h-10 text-sm font-bold text-foreground border-primary/50 focus-visible:ring-primary pr-24"
-                        />
-                        <span className="absolute right-2.5 top-2.5 text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold">
-                          = {formatMoney(Number(inputValorFinal) || total)}
-                        </span>
-                      </div>
+                      <CampoMoedaBRL
+                        valueCentavos={totalCentavos}
+                        maxCentavos={subtotalCentavos}
+                        onChangeCentavos={handleValorFinalCentavosChange}
+                        autoFocus
+                        className="h-10 text-sm font-bold text-foreground border-primary/50 focus-visible:ring-primary"
+                      />
                       <p className="text-[10px] text-muted-foreground">
-                        💡 Digite o valor final negociado. O desconto é calculado automaticamente.
+                        💡 Digite o valor final desejado. O desconto geral é calculado automaticamente.
                       </p>
                     </div>
                   ) : (
@@ -3826,10 +3818,11 @@ const PatientOrcamentos = ({ patient }: Props) => {
                 </div>
               ) : (
                 <EditorPropostasComerciais
-                  valorBaseCentavos={reaisParaCentavos(total)}
+                  valorBaseCentavos={totalCentavos}
                   propostas={propostasV3}
                   propostaPadraoId={propostaPadraoIdV3}
                   propostaAprovadaId={propostaAprovadaIdV3}
+                  somenteLeitura={statusEdicao === 'aprovado'}
                   onChange={({ propostas, propostaPadraoId }) => {
                     setPropostasV3(propostas);
                     setPropostaPadraoIdV3(propostaPadraoId);
@@ -3841,7 +3834,7 @@ const PatientOrcamentos = ({ patient }: Props) => {
                   onGerarTrioSugerido={() => {
                     const trio = gerarTrioPropostasSugeridas(total);
                     const v3 = trio.map(
-                      (c) => c.propostaV3 || converterCondicaoLegadaParaPropostaV3(c, reaisParaCentavos(total))
+                      (c) => c.propostaV3 || converterCondicaoLegadaParaPropostaV3(c, totalCentavos)
                     );
                     setPropostasV3(v3);
                     setPropostaPadraoIdV3(v3.find((p) => p.padrao)?.id || v3[0]?.id || null);
@@ -3854,20 +3847,23 @@ const PatientOrcamentos = ({ patient }: Props) => {
 
             {/* ÁREA 3: RESUMO E VALIDAÇÃO FINAL */}
             {(() => {
-              const valItensResumo = validarItensOrcamento(itens);
-              const propostasInvalidas = ocultarValorTotal
-                ? []
-                : propostasV3.filter((p) => !validarPropostaComercial(p).valido);
+              const validacaoResumo = validarOrcamentoCompletoV3({
+                itens,
+                descontoGeralCentavos: descontoCentavos,
+                ocultarValorTotal,
+                propostas: propostasV3,
+                exigirConfirmacaoDescontoElevado: true,
+              });
               const propDestaque =
                 propostasV3.find((p) => p.id === (propostaAprovadaIdV3 || propostaPadraoIdV3)) || propostasV3[0];
               const resumoDestaque = propDestaque ? gerarResumoFinanceiroContratual(propDestaque) : null;
-              const tudoValido = valItensResumo.valido && propostasInvalidas.length === 0;
+              const tudoValido = validacaoResumo.valido;
               return (
                 <div
                   className={`rounded-xl border p-3.5 space-y-2.5 ${
                     tudoValido
                       ? 'border-emerald-500/35 bg-emerald-500/5'
-                      : 'border-amber-500/45 bg-amber-500/5'
+                      : 'border-rose-500/50 bg-rose-500/5'
                   }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3875,7 +3871,7 @@ const PatientOrcamentos = ({ patient }: Props) => {
                       {tudoValido ? (
                         <CheckCircle2 className="h-4 w-4 text-emerald-600" />
                       ) : (
-                        <AlertCircle className="h-4 w-4 text-amber-600" />
+                        <AlertCircle className="h-4 w-4 text-rose-600" />
                       )}
                       3. Resumo e Validação
                     </span>
@@ -3883,7 +3879,7 @@ const PatientOrcamentos = ({ patient }: Props) => {
                       variant={tudoValido ? 'default' : 'destructive'}
                       className={tudoValido ? 'bg-emerald-600 text-white text-[10px]' : 'text-[10px]'}
                     >
-                      {tudoValido ? 'Pronto para salvar' : 'Revise pendências antes de salvar'}
+                      {tudoValido ? 'Pronto para salvar' : 'Bloqueado: corrija as divergências'}
                     </Badge>
                   </div>
                   {!ocultarValorTotal && (
@@ -3893,8 +3889,8 @@ const PatientOrcamentos = ({ patient }: Props) => {
                         <strong className="text-foreground">{itens.length} item(ns)</strong>
                       </div>
                       <div className="p-2 rounded-lg bg-background/80 border border-border/70">
-                        <span className="text-[10px] text-muted-foreground block">Valor do tratamento</span>
-                        <strong className="text-primary">{formatMoney(total)}</strong>
+                        <span className="text-[10px] text-muted-foreground block">Valor do orçamento</span>
+                        <strong className="text-primary">{formatarCentavos(totalCentavos)}</strong>
                       </div>
                       <div className="p-2 rounded-lg bg-background/80 border border-border/70">
                         <span className="text-[10px] text-muted-foreground block">Propostas comerciais</span>
@@ -3903,20 +3899,15 @@ const PatientOrcamentos = ({ patient }: Props) => {
                       <div className="p-2 rounded-lg bg-background/80 border border-border/70">
                         <span className="text-[10px] text-muted-foreground block">Saldo direto à clínica (padrão)</span>
                         <strong className="text-foreground">
-                          {resumoDestaque ? formatarCentavos(resumoDestaque.saldoDiretoClinicaCentavos) : formatMoney(total)}
+                          {resumoDestaque ? formatarCentavos(resumoDestaque.saldoDiretoClinicaCentavos) : formatarCentavos(totalCentavos)}
                         </strong>
                       </div>
                     </div>
                   )}
-                  {(!valItensResumo.valido || propostasInvalidas.length > 0) && (
-                    <div className="text-[11px] text-rose-700 dark:text-rose-300 space-y-0.5">
-                      {valItensResumo.erros.map((e, i) => (
-                        <div key={'vi' + i}>• {e}</div>
-                      ))}
-                      {propostasInvalidas.map((p) => (
-                        <div key={p.id}>
-                          • Proposta "{p.titulo}": {validarPropostaComercial(p).erros[0]}
-                        </div>
+                  {!tudoValido && (
+                    <div className="text-[11px] text-rose-700 dark:text-rose-300 space-y-0.5 font-medium">
+                      {validacaoResumo.erros.map((e, i) => (
+                        <div key={'ve' + i}>• {e}</div>
                       ))}
                     </div>
                   )}

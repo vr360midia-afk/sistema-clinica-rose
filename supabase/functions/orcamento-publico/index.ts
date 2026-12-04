@@ -1153,20 +1153,140 @@ Deno.serve(async (req) => {
         }, 409);
       }
 
-      const descontoFinal = Number(condicaoEscolhida.descontoValor ?? condicaoEscolhida.valorDesconto ?? row.desconto ?? 0);
-      const somaItensCalc = (row.itens || []).reduce((acc: number, it: any) => {
-        const q = Number(it.quantidade) || 1;
-        const v = Number(it.valorTotal) || (Number(it.valorUnitario) || Number(it.valor) || 0) * q;
-        return acc + v;
+      // =========================================================================
+      // VALIDAÇÃO FINANCEIRA ESTRITA NO BACKEND (BUG-004 — FONTE ÚNICA DE VERDADE)
+      // Hierarquia:
+      // 1. Subtotal dos procedimentos
+      // 2. Desconto geral do orçamento
+      // 3. Valor final do orçamento = max(0, subtotal - descontoGeral)
+      // 4. Valor final da proposta = valorFinalOrcamento - descontoProposta + acrescimoProposta
+      // 5. Soma das formas de pagamento === valor final da proposta (em centavos exatos)
+      // =========================================================================
+      const ocultarValorTotalOrc = Boolean(row.ocultar_valor_total ?? snap.ocultarValorTotal ?? false);
+      const subtotalCentavosOrc = (row.itens || []).reduce((acc: number, it: any) => {
+        const q = Math.max(1, Number(it?.quantidade) || 1);
+        const unitCent = Math.round((Number(it?.valorUnitario ?? it?.valor ?? 0)) * 100);
+        const totItem = typeof it?.valorTotal === "number" && it.valorTotal > 0 && unitCent === 0
+          ? Math.round(it.valorTotal * 100)
+          : unitCent * q;
+        return acc + Math.max(0, totItem);
       }, 0);
+      const descontoGeralCentavosOrc = Math.round((Number(row.desconto) || 0) * 100);
+      if (descontoGeralCentavosOrc < 0 || (!ocultarValorTotalOrc && subtotalCentavosOrc > 0 && descontoGeralCentavosOrc > subtotalCentavosOrc)) {
+        return json({
+          ok: false,
+          error: "Inconsistência financeira: desconto geral do orçamento inválido.",
+          code: "FINANCIAL_INCONSISTENCY",
+        }, 400);
+      }
+      const valorFinalOrcamentoCentavos = ocultarValorTotalOrc
+        ? Math.round((Number(row.total) || 0) * 100)
+        : Math.max(0, subtotalCentavosOrc > 0 ? subtotalCentavosOrc - descontoGeralCentavosOrc : Math.round((Number(row.total) || 0) * 100));
+
+      const propV3Aprov = condicaoEscolhida?.propostaV3;
+      if (propV3Aprov && typeof propV3Aprov === "object") {
+        const pBase = Math.round(Number(propV3Aprov.valorBaseCentavos));
+        const pDesc = Math.round(Number(propV3Aprov.descontoCentavos ?? 0));
+        const pAcr = Math.round(Number(propV3Aprov.acrescimoCentavos ?? 0));
+        const pFinal = Math.round(Number(propV3Aprov.valorFinalCentavos));
+
+        if (!Number.isFinite(pBase) || pBase < 0 || !Number.isFinite(pDesc) || pDesc < 0 || !Number.isFinite(pAcr) || pAcr < 0 || !Number.isFinite(pFinal) || pFinal <= 0) {
+          return json({
+            ok: false,
+            error: "Inconsistência financeira: valores negativos ou zerados na proposta comercial.",
+            code: "FINANCIAL_INCONSISTENCY",
+          }, 400);
+        }
+        if (!ocultarValorTotalOrc && valorFinalOrcamentoCentavos > 0 && pBase !== valorFinalOrcamentoCentavos) {
+          return json({
+            ok: false,
+            error: `Divergência financeira bloqueada: valor base da proposta (R$ ${(pBase / 100).toFixed(2)}) difere do valor final do orçamento (R$ ${(valorFinalOrcamentoCentavos / 100).toFixed(2)}).`,
+            code: "FINANCIAL_INCONSISTENCY",
+          }, 400);
+        }
+        if (pDesc > pBase) {
+          return json({
+            ok: false,
+            error: "Inconsistência financeira: desconto da proposta excede o valor do orçamento.",
+            code: "FINANCIAL_INCONSISTENCY",
+          }, 400);
+        }
+        const pEsperado = Math.max(0, pBase - pDesc + pAcr);
+        if (pFinal !== pEsperado) {
+          return json({
+            ok: false,
+            error: `Divergência financeira bloqueada: valor final da proposta (R$ ${(pFinal / 100).toFixed(2)}) não corresponde à fórmula (base - desconto + acréscimo = R$ ${(pEsperado / 100).toFixed(2)}).`,
+            code: "FINANCIAL_INCONSISTENCY",
+          }, 400);
+        }
+        // Desconto elevado (>= 30%) exige confirmação explícita registrada na proposta
+        if (pBase > 0 && pDesc * 100 >= pBase * 30 && !propV3Aprov.descontoElevadoConfirmado) {
+          return json({
+            ok: false,
+            error: `Desconto elevado de ${((pDesc / pBase) * 100).toFixed(1)}% exige confirmação explícita da clínica antes da aprovação.`,
+            code: "HIGH_DISCOUNT_UNCONFIRMED",
+          }, 400);
+        }
+        const formasV3 = Array.isArray(propV3Aprov.formas) ? propV3Aprov.formas : [];
+        if (formasV3.length === 0) {
+          return json({
+            ok: false,
+            error: "Inconsistência financeira: proposta sem formas de pagamento válidas.",
+            code: "FINANCIAL_INCONSISTENCY",
+          }, 400);
+        }
+        let somaFormasCent = 0;
+        for (const f of formasV3) {
+          const fc = Math.round(Number(f?.valorCentavos));
+          if (!Number.isFinite(fc) || fc <= 0) {
+            return json({
+              ok: false,
+              error: "Inconsistência financeira: forma de pagamento com valor inválido ou zerado.",
+              code: "FINANCIAL_INCONSISTENCY",
+            }, 400);
+          }
+          somaFormasCent += fc;
+          if ((f.meio === "pix_parcelado" || f.meio === "boleto_parcelado") && Array.isArray(f.parcelas) && f.parcelas.length > 0) {
+            const somaP = f.parcelas.reduce((acc: number, p: any) => acc + Math.round(Number(p?.valorCentavos ?? 0)), 0);
+            if (somaP !== fc) {
+              return json({
+                ok: false,
+                error: "Inconsistência financeira: soma das parcelas diverge do valor da forma de pagamento.",
+                code: "FINANCIAL_INCONSISTENCY",
+              }, 400);
+            }
+          }
+        }
+        if (somaFormasCent !== pFinal) {
+          return json({
+            ok: false,
+            error: `Divergência financeira bloqueada: soma dos meios de pagamento (R$ ${(somaFormasCent / 100).toFixed(2)}) diverge do valor final da proposta (R$ ${(pFinal / 100).toFixed(2)}).`,
+            code: "FINANCIAL_INCONSISTENCY",
+          }, 400);
+        }
+      }
+
+      const descontoFinal = propV3Aprov
+        ? Number(((descontoGeralCentavosOrc + Math.round(Number(propV3Aprov.descontoCentavos || 0))) / 100).toFixed(2))
+        : Number(condicaoEscolhida.descontoValor ?? condicaoEscolhida.valorDesconto ?? row.desconto ?? 0);
+      const somaItensCalc = subtotalCentavosOrc / 100;
       const subtotalFinal = somaItensCalc > 0 ? somaItensCalc : Number(row.subtotal || 0);
 
-      let totalFinal = Number(condicaoEscolhida.valorTotal || row.total || 0);
-      if (descontoFinal > 0 && subtotalFinal > 0) {
+      let totalFinal = propV3Aprov
+        ? Number((Math.round(Number(propV3Aprov.valorFinalCentavos)) / 100).toFixed(2))
+        : Number(condicaoEscolhida.valorTotal || row.total || 0);
+      if (!propV3Aprov && descontoFinal > 0 && subtotalFinal > 0) {
         const totalEsperado = Math.max(0, subtotalFinal - descontoFinal);
         if (Math.abs(totalFinal - totalEsperado) > 0.05) {
           totalFinal = totalEsperado;
         }
+      }
+      if (!Number.isFinite(totalFinal) || totalFinal <= 0) {
+        return json({
+          ok: false,
+          error: "Inconsistência financeira: valor final para aprovação deve ser maior que R$ 0,00.",
+          code: "FINANCIAL_INCONSISTENCY",
+        }, 400);
       }
 
       // 2. Busca dados complementares do paciente e clínica

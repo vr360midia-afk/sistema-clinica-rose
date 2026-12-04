@@ -4,6 +4,13 @@ import { useAuth } from '@/context/AuthContext';
 import { toast } from 'sonner';
 import { registrarAuditoria } from './useAuditLog';
 import { gerarTokenAcessoOrcamento } from '@/utils/orcamentoEngine';
+import {
+  extrairNegociacaoV3Direta,
+  reaisParaCentavos,
+  centavosParaReais,
+  validarOrcamentoCompletoV3,
+  calcularHierarquiaOrcamento,
+} from '@/utils/composicaoFinanceira';
 
 export type StatusOrcamento =
   | 'rascunho'
@@ -129,15 +136,46 @@ export const useOrcamentos = (pacienteId?: string) => {
 
   const saveOrcamento = async (o: Partial<Orcamento> & { itens: OrcamentoItem[] }) => {
     if (!user) return;
-    const subtotal = o.itens.reduce((s, i) => s + (i.valor || 0) * (i.quantidade || 1), 0);
-    const total = Math.max(0, subtotal - (o.desconto || 0));
+    const descontoCent = reaisParaCentavos(o.desconto || 0);
+    const hierarquia = calcularHierarquiaOrcamento({
+      itens: o.itens || [],
+      descontoGeralCentavos: Math.max(0, descontoCent),
+      modoProcedimentos: o.ocultarValorTotal ? 'alternativas' : 'cumulativo',
+    });
+
+    // Defesa em profundidade (BUG-004): impede persistir orçamento V3 com inconsistência financeira
+    // (preserva orçamentos já aprovados e fluxos legados sem schemaVersion 3)
+    const negV3 = extrairNegociacaoV3Direta(o.formasPagamento);
+    if (negV3 && negV3.modoProcedimentos === 'cumulativo' && o.status !== 'aprovado') {
+      const valCompleta = validarOrcamentoCompletoV3({
+        itens: o.itens || [],
+        descontoGeralCentavos: descontoCent,
+        ocultarValorTotal: Boolean(o.ocultarValorTotal),
+        propostas: negV3.propostas || [],
+        exigirConfirmacaoDescontoElevado: true,
+      });
+      if (!valCompleta.valido) {
+        toast.error('Orçamento bloqueado por inconsistência financeira', {
+          description: valCompleta.erros[0],
+        });
+        return;
+      }
+    }
+
+    const total = o.ocultarValorTotal
+      ? Number(
+          (o.itens || [])
+            .reduce((s, i) => s + (Number(i.valor) || 0) * (Number(i.quantidade) || 1), 0)
+            .toFixed(2)
+        )
+      : hierarquia.valorFinalOrcamento;
     const payload: Record<string, any> = {
       user_id: clinicaId,
       paciente_id: o.pacienteId ?? pacienteId ?? null,
       paciente_nome: o.pacienteNome ?? null,
       titulo: o.titulo || 'Plano de tratamento',
       itens: o.itens as never,
-      desconto: o.desconto || 0,
+      desconto: centavosParaReais(Math.max(0, descontoCent)),
       total,
       status: o.status || 'rascunho',
       validade: o.validade || null,

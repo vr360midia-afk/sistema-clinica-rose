@@ -10,7 +10,12 @@ import {
   serializarCondicoesPagamento,
   sanitizarTextoPublicoCondicao,
 } from './orcamentoCondicoes';
-import { sanitizarObjetoParaPublico } from './composicaoFinanceira';
+import {
+  sanitizarObjetoParaPublico,
+  extrairNegociacaoV3Direta,
+  reaisParaCentavos,
+  validarOrcamentoCompletoV3,
+} from './composicaoFinanceira';
 import {
   mapearDadosContrato,
   emitirContratoPersistido,
@@ -216,11 +221,38 @@ export async function garantirOrcamentoPersistidoComToken(
     }
 
     const dataExpiracao = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+    const descontoCent = reaisParaCentavos(orcamento.desconto || 0);
+    const negV3Publicar = extrairNegociacaoV3Direta(orcamento.formasPagamento);
+    if (
+      negV3Publicar &&
+      negV3Publicar.modoProcedimentos === 'cumulativo' &&
+      orcamento.status !== 'aprovado' &&
+      !orcamento.ocultarValorTotal
+    ) {
+      const valPub = validarOrcamentoCompletoV3({
+        itens: orcamento.itens || [],
+        descontoGeralCentavos: descontoCent,
+        ocultarValorTotal: Boolean(orcamento.ocultarValorTotal),
+        propostas: negV3Publicar.propostas || [],
+        exigirConfirmacaoDescontoElevado: true,
+      });
+      if (!valPub.valido) {
+        return {
+          ok: false,
+          link: '',
+          identificador,
+          token,
+          orcamentoId: orcamento.id || '',
+          error: `Publicação bloqueada por inconsistência financeira: ${valPub.erros[0]}`,
+        };
+      }
+    }
+
     const subtotal = (orcamento.itens || []).reduce(
       (acc, i) => acc + (Number(i.valor || 0) * Number(i.quantidade || 1)),
       0
     );
-    const total = Math.max(0, subtotal - Number(orcamento.desconto || 0));
+    const total = Math.max(0, Number((subtotal - Number(orcamento.desconto || 0)).toFixed(2)));
 
     const versao = Number((orcamento as any).versao || 1);
     const solicitacoesAjuste = (orcamento as any).solicitacoesAjuste || (orcamento as any).solicitacoes_ajuste || [];
@@ -1069,6 +1101,27 @@ export async function enviarNovaPropostaOrcamento(params: {
 
   if (!orcamentoId) {
     return { ok: false, novaVersao: 1, link: '', identificador: '', error: 'ID do orçamento é obrigatório.' };
+  }
+
+  // Validação obrigatória BUG-004 antes de publicar nova versão da proposta
+  const negV3Nova = extrairNegociacaoV3Direta(novasFormasPagamento);
+  if (negV3Nova && negV3Nova.modoProcedimentos === 'cumulativo') {
+    const valNova = validarOrcamentoCompletoV3({
+      itens: novosItens || [],
+      descontoGeralCentavos: reaisParaCentavos(novoDesconto || 0),
+      ocultarValorTotal: false,
+      propostas: negV3Nova.propostas || [],
+      exigirConfirmacaoDescontoElevado: true,
+    });
+    if (!valNova.valido) {
+      return {
+        ok: false,
+        novaVersao: 1,
+        link: '',
+        identificador: '',
+        error: `Nova proposta bloqueada por inconsistência financeira: ${valNova.erros[0]}`,
+      };
+    }
   }
 
   try {

@@ -1928,6 +1928,42 @@ Deno.serve(async (req) => {
             identificador
           }, 409);
         }
+      }
+
+      // VALIDAÇÃO FINANCEIRA ESTRITA NO BACKEND (BUG-004):
+      // Impede salvar/gerar contrato pendente com valores negativos ou divergência entre total e formas/parcelas.
+      // Contratos já assinados nunca chegam aqui (retornam 409 acima).
+      const propV3Contrato = snap?.propostaV3 || snap?.condicaoEscolhida?.propostaV3;
+      if (propV3Contrato && typeof propV3Contrato === "object") {
+        const pBase = Math.round(Number(propV3Contrato.valorBaseCentavos ?? 0));
+        const pDesc = Math.round(Number(propV3Contrato.descontoCentavos ?? 0));
+        const pAcr = Math.round(Number(propV3Contrato.acrescimoCentavos ?? 0));
+        const pFinal = Math.round(Number(propV3Contrato.valorFinalCentavos ?? 0));
+        const pEsperado = Math.max(0, pBase - pDesc + pAcr);
+        const formasV3 = Array.isArray(propV3Contrato.formas) ? propV3Contrato.formas : [];
+        const somaFormas = formasV3.reduce((acc: number, f: any) => acc + Math.round(Number(f?.valorCentavos ?? 0)), 0);
+        if (pBase < 0 || pDesc < 0 || pAcr < 0 || pFinal <= 0 || pFinal !== pEsperado || somaFormas !== pFinal) {
+          return json({
+            ok: false,
+            code: "FINANCIAL_INCONSISTENCY",
+            error: `Contrato bloqueado por inconsistência financeira: valor final (R$ ${(pFinal / 100).toFixed(2)}), fórmula esperada (R$ ${(pEsperado / 100).toFixed(2)}) e soma dos meios (R$ ${(somaFormas / 100).toFixed(2)}) devem ser idênticos e positivos.`,
+          }, 400);
+        }
+      }
+      if (Array.isArray(snap?.parcelas) && snap.parcelas.length > 0 && typeof snap?.valorTotal === "number" && snap.valorTotal > 0) {
+        const totalContratoCent = Math.round(Number(snap.valorTotal) * 100);
+        const somaParcelasCent = snap.parcelas.reduce((acc: number, p: any) => acc + Math.round((Number(p?.valor) || 0) * 100), 0);
+        const algumaNegativa = snap.parcelas.some((p: any) => Number(p?.valor) < 0);
+        if (algumaNegativa || Math.abs(somaParcelasCent - totalContratoCent) > 1) {
+          return json({
+            ok: false,
+            code: "FINANCIAL_INCONSISTENCY",
+            error: `Contrato bloqueado por inconsistência financeira: soma das parcelas (R$ ${(somaParcelasCent / 100).toFixed(2)}) diverge do valor total contratado (R$ ${(totalContratoCent / 100).toFixed(2)}).`,
+          }, 400);
+        }
+      }
+
+      if (existingDoc) {
 
         const { error: updErr } = await supabase.from("documentos_clinicos").update({
           paciente_nome: pacienteNome,

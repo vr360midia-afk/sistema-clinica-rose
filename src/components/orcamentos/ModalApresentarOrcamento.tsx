@@ -85,6 +85,7 @@ import {
 import { somarMesesSeguro } from '@/utils/documentoFormat';
 import CardSimulacaoTaxasCartao, { BadgeLiquidoInternoCartao } from '@/components/orcamentos/CardSimulacaoTaxasCartao';
 import { ConstrutorPagamentoUniversal } from '@/components/orcamentos/ConstrutorPagamentoUniversal';
+import { CampoMoedaBRL } from '@/components/orcamentos/CampoMoedaBRL';
 import {
   type PropostaComercialCanonica,
   converterCondicaoLegadaParaPropostaV3,
@@ -92,6 +93,10 @@ import {
   reaisParaCentavos,
   validarPropostaComercial,
   gerarDescricaoEstruturadaProposta,
+  aplicarDescontoOuAcrescimoProposta,
+  ajustarValorFinalProposta,
+  avaliarDescontoElevado,
+  formatarCentavos,
 } from '@/utils/composicaoFinanceira';
 
 const formatIsoDate = (d: Date) => {
@@ -426,7 +431,11 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
         titulo: condicaoEmEdicao.titulo.trim(),
         recomendada: Boolean(condicaoEmEdicao.destaque ?? condicaoEmEdicao.propostaV3.recomendada),
       };
-      const val = validarPropostaComercial(propAtualizada);
+      const val = validarPropostaComercial(propAtualizada, {
+        valorFinalOrcamentoCentavos: reaisParaCentavos(total),
+        exigirConfirmacaoDescontoElevado: true,
+        ignorarDivergenciaBaseSeAprovada: true,
+      });
       if (!val.valido) {
         toast.error('Divergência na composição de pagamento', { description: val.erros[0] });
         return;
@@ -1876,53 +1885,40 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
                   </div>
                   <div className="sm:col-span-3 space-y-1">
                     <Label className="text-xs">Desconto (R$)</Label>
-                    <Input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      value={propV3Atual.desconto || ''}
-                      onChange={(e) => {
-                        const descCent = reaisParaCentavos(e.target.value);
-                        const finalCent = Math.max(0, propV3Atual.valorBaseCentavos - descCent + propV3Atual.acrescimoCentavos);
+                    <CampoMoedaBRL
+                      valueCentavos={propV3Atual.descontoCentavos}
+                      maxCentavos={reaisParaCentavos(total)}
+                      onChangeCentavos={(descCent) => {
+                        const atualizada = aplicarDescontoOuAcrescimoProposta(
+                          propV3Atual,
+                          { descontoCentavos: descCent },
+                          reaisParaCentavos(total)
+                        );
                         setCondicaoEmEdicao((prev) => ({
                           ...prev,
-                          descontoValor: descCent / 100,
-                          valorTotal: finalCent / 100,
-                          propostaV3: {
-                            ...propV3Atual,
-                            descontoCentavos: descCent,
-                            desconto: descCent / 100,
-                            valorFinalCentavos: finalCent,
-                            valorFinal: finalCent / 100,
-                          },
+                          descontoValor: atualizada.desconto,
+                          valorTotal: atualizada.valorFinal,
+                          propostaV3: atualizada,
                         }));
                       }}
                       className="h-8 text-xs"
                     />
                   </div>
                   <div className="sm:col-span-3 space-y-1">
-                    <Label className="text-xs font-bold text-primary">Valor Final (R$)</Label>
-                    <Input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      value={propV3Atual.valorFinal || ''}
-                      onChange={(e) => {
-                        const finalCent = reaisParaCentavos(e.target.value);
-                        const diff = propV3Atual.valorBaseCentavos - finalCent;
+                    <Label className="text-xs font-bold text-primary">Ajustar Valor Final</Label>
+                    <CampoMoedaBRL
+                      valueCentavos={propV3Atual.valorFinalCentavos}
+                      onChangeCentavos={(finalCent) => {
+                        const atualizada = ajustarValorFinalProposta(
+                          propV3Atual,
+                          finalCent,
+                          reaisParaCentavos(total)
+                        );
                         setCondicaoEmEdicao((prev) => ({
                           ...prev,
-                          valorTotal: finalCent / 100,
-                          descontoValor: diff > 0 ? diff / 100 : 0,
-                          propostaV3: {
-                            ...propV3Atual,
-                            descontoCentavos: diff > 0 ? diff : 0,
-                            desconto: diff > 0 ? diff / 100 : 0,
-                            acrescimoCentavos: diff < 0 ? Math.abs(diff) : 0,
-                            acrescimo: diff < 0 ? Math.abs(diff) / 100 : 0,
-                            valorFinalCentavos: finalCent,
-                            valorFinal: finalCent / 100,
-                          },
+                          valorTotal: atualizada.valorFinal,
+                          descontoValor: atualizada.desconto,
+                          propostaV3: atualizada,
                         }));
                       }}
                       className="h-8 text-xs font-black text-primary"
@@ -1930,8 +1926,42 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
                   </div>
                 </div>
 
+                {(() => {
+                  const avalDescModal = avaliarDescontoElevado(
+                    reaisParaCentavos(total),
+                    propV3Atual.descontoCentavos
+                  );
+                  if (!avalDescModal.exigeConfirmacao || propV3Atual.aprovada) return null;
+                  return (
+                    <div className="rounded-lg border border-rose-500/50 bg-rose-500/10 p-2.5 text-xs space-y-1.5 text-rose-900 dark:text-rose-200">
+                      <p className="font-bold">
+                        Desconto elevado: -{formatarCentavos(avalDescModal.descontoCentavos)} ({avalDescModal.percentualDesconto.toFixed(1)}%)
+                      </p>
+                      <label className="flex items-center gap-2 cursor-pointer font-semibold">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(propV3Atual.descontoElevadoConfirmado)}
+                          onChange={(e) =>
+                            setCondicaoEmEdicao((prev) => ({
+                              ...prev,
+                              propostaV3: {
+                                ...propV3Atual,
+                                descontoElevadoConfirmado: e.target.checked,
+                                descontoElevadoConfirmadoEm: e.target.checked ? new Date().toISOString() : null,
+                              },
+                            }))
+                          }
+                          className="h-4 w-4 rounded accent-primary"
+                        />
+                        <span>Confirmo este desconto elevado nesta proposta.</span>
+                      </label>
+                    </div>
+                  );
+                })()}
+
                 <ConstrutorPagamentoUniversal
                   proposta={propV3Atual}
+                  valorBaseOrcamentoCentavos={reaisParaCentavos(total)}
                   onChange={(novaProp) =>
                     setCondicaoEmEdicao((prev) => ({
                       ...prev,

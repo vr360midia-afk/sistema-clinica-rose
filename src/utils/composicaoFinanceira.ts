@@ -187,6 +187,9 @@ export interface PropostaComercialCanonica {
   padrao?: boolean;
   aprovada?: boolean;
   aprovadaEm?: string | null;
+  descontoElevadoConfirmado?: boolean;
+  descontoElevadoConfirmadoEm?: string | null;
+  motivoDescontoElevado?: string | null;
   observacoesAdicionais?: string | null;
   modeloRapidoOrigem?: ModeloRapidoId | null;
 }
@@ -202,6 +205,35 @@ export interface NegociacaoCanonicaV3 {
   eventosFinanceiros?: EventoFinanceiroNegociacao[];
 }
 
+export interface OpcoesValidacaoProposta {
+  /** Valor final oficial do orçamento (subtotal - desconto geral + acréscimo geral) em centavos */
+  valorFinalOrcamentoCentavos?: number;
+  /** Exige confirmação explícita quando o desconto da proposta for >= LIMITE_DESCONTO_ELEVADO_PERCENTUAL */
+  exigirConfirmacaoDescontoElevado?: boolean;
+  /** Propostas já aprovadas anteriormente são preservadas sem revalidar base contra edições futuras */
+  ignorarDivergenciaBaseSeAprovada?: boolean;
+}
+
+export interface AvaliacaoDescontoElevado {
+  descontoElevado: boolean;
+  exigeConfirmacao: boolean;
+  descontoCentavos: number;
+  valorBaseCentavos: number;
+  percentualDesconto: number;
+  limitePercentual: number;
+}
+
+export interface HierarquiaOrcamentoCentavos {
+  subtotalProcedimentosCentavos: number;
+  descontoGeralCentavos: number;
+  acrescimoGeralCentavos: number;
+  valorFinalOrcamentoCentavos: number;
+  subtotalProcedimentos: number;
+  descontoGeral: number;
+  acrescimoGeral: number;
+  valorFinalOrcamento: number;
+}
+
 export interface ValidacaoFinanceiraResultado {
   valido: boolean;
   erros: string[];
@@ -209,6 +241,11 @@ export interface ValidacaoFinanceiraResultado {
   somaFormasCentavos: number;
   valorFinalCentavos: number;
   diferencaCentavos: number;
+  valorBaseOrcamentoCentavos?: number;
+  valorEsperadoPropostaCentavos?: number;
+  descontoElevado?: boolean;
+  percentualDescontoProposta?: number;
+  exigeConfirmacaoDescontoElevado?: boolean;
 }
 
 export interface LinhaCronogramaContratual {
@@ -307,26 +344,70 @@ export interface SimulacaoFinanceiraInterna {
 // 2. ARITMÉTICA MONETÁRIA EXATA EM CENTAVOS
 // ============================================================================
 
+export const LIMITE_DESCONTO_ELEVADO_PERCENTUAL = 30;
+const MAX_CENTAVOS_SEGURO = 99999999999; // R$ 999.999.999,99
+
+/**
+ * Converte string monetária brasileira (ex: "1.500,00", "1500", "1500,5", "R$ 5,00", "1500.50")
+ * para centavos inteiros exatos SEM aritmética de ponto flutuante.
+ * Rejeita valores negativos ou inválidos retornando 0.
+ */
+export function parseMoedaBrlParaCentavos(valor: string | number | null | undefined): number {
+  if (valor === null || valor === undefined || valor === '') return 0;
+  if (typeof valor === 'number') {
+    if (!Number.isFinite(valor) || valor < 0) return 0;
+    return Math.min(MAX_CENTAVOS_SEGURO, Math.round(valor * 100));
+  }
+  const str = String(valor).trim();
+  if (!str || str.includes('-')) return 0;
+
+  const limpo = str.replace(/R\$/gi, '').replace(/\s+/g, '').replace(/[^\d.,]/g, '');
+  if (!limpo) return 0;
+
+  let centavos = 0;
+  if (limpo.includes(',')) {
+    const idx = limpo.indexOf(',');
+    const intPart = limpo.slice(0, idx).replace(/[^\d]/g, '') || '0';
+    const decRaw = limpo.slice(idx + 1).replace(/[^\d]/g, '');
+    const decPart = decRaw.slice(0, 2).padEnd(2, '0');
+    centavos = parseInt(intPart, 10) * 100 + parseInt(decPart, 10);
+  } else if (limpo.includes('.')) {
+    const partes = limpo.split('.');
+    if (partes.length === 2 && partes[1].length >= 1 && partes[1].length <= 2) {
+      const intPart = partes[0].replace(/[^\d]/g, '') || '0';
+      const decPart = partes[1].replace(/[^\d]/g, '').padEnd(2, '0');
+      centavos = parseInt(intPart, 10) * 100 + parseInt(decPart, 10);
+    } else {
+      const intPart = limpo.replace(/[^\d]/g, '') || '0';
+      centavos = parseInt(intPart, 10) * 100;
+    }
+  } else {
+    const intPart = limpo.replace(/[^\d]/g, '') || '0';
+    centavos = parseInt(intPart, 10) * 100;
+  }
+
+  if (!Number.isFinite(centavos) || centavos < 0) return 0;
+  return Math.min(MAX_CENTAVOS_SEGURO, Math.round(centavos));
+}
+
+/** Formata centavos inteiros no padrão brasileiro sem o prefixo "R$" (ex: 150000 -> "1.500,00") */
+export function formatarCentavosSemSimbolo(centavos: number): string {
+  const safe = Number.isFinite(centavos) ? Math.max(0, Math.round(centavos)) : 0;
+  const reais = Math.floor(safe / 100);
+  const cents = String(safe % 100).padStart(2, '0');
+  return `${reais.toLocaleString('pt-BR')},${cents}`;
+}
+
 export function reaisParaCentavos(valor: number | string | null | undefined): number {
   if (valor === null || valor === undefined || valor === '') return 0;
   if (typeof valor === 'number') {
     if (!Number.isFinite(valor)) return 0;
     return Math.round(valor * 100);
   }
-  const limpo = String(valor).trim().replace(/[^\d.,-]/g, '');
-  if (!limpo) return 0;
-  let num = 0;
-  if (limpo.includes(',')) {
-    num = Number(limpo.replace(/\./g, '').replace(',', '.')) || 0;
-  } else {
-    const partes = limpo.split('.');
-    if (partes.length > 2 || (partes.length === 2 && partes[1].length === 3)) {
-      num = Number(limpo.replace(/\./g, '')) || 0;
-    } else {
-      num = Number(limpo) || 0;
-    }
-  }
-  return Number.isFinite(num) ? Math.round(num * 100) : 0;
+  const str = String(valor).trim();
+  const negativo = str.startsWith('-');
+  const absCent = parseMoedaBrlParaCentavos(negativo ? str.slice(1) : str);
+  return negativo ? -absCent : absCent;
 }
 
 export function centavosParaReais(centavos: number): number {
@@ -829,6 +910,236 @@ export function recalcularPropostaComercial(proposta: PropostaComercialCanonica)
   };
 }
 
+/**
+ * HIERARQUIA FINANCEIRA OFICIAL DO ORÇAMENTO (NÍVEIS 1, 2 e 3):
+ * 1. Subtotal dos procedimentos
+ * 2. Desconto ou ajuste geral do orçamento
+ * 3. Valor final do orçamento = max(0, subtotal - descontoGeral + acrescimoGeral)
+ */
+export function calcularHierarquiaOrcamento(params: {
+  itens: Array<{ nome?: string; quantidade?: number; valor?: number; valorUnitario?: number; valorTotal?: number }>;
+  descontoGeralCentavos?: number;
+  acrescimoGeralCentavos?: number;
+  modoProcedimentos?: 'cumulativo' | 'alternativas';
+}): HierarquiaOrcamentoCentavos {
+  const modo = params.modoProcedimentos || 'cumulativo';
+  const subtotalProcedimentosCentavos = calcularSubtotalItensCentavos(params.itens, modo);
+  const descontoGeralCentavos = Math.max(
+    0,
+    Math.min(subtotalProcedimentosCentavos, Math.round(params.descontoGeralCentavos || 0))
+  );
+  const acrescimoGeralCentavos = Math.max(0, Math.round(params.acrescimoGeralCentavos || 0));
+  const valorFinalOrcamentoCentavos =
+    modo === 'alternativas'
+      ? 0
+      : Math.max(0, subtotalProcedimentosCentavos - descontoGeralCentavos + acrescimoGeralCentavos);
+
+  return {
+    subtotalProcedimentosCentavos,
+    descontoGeralCentavos,
+    acrescimoGeralCentavos,
+    valorFinalOrcamentoCentavos,
+    subtotalProcedimentos: centavosParaReais(subtotalProcedimentosCentavos),
+    descontoGeral: centavosParaReais(descontoGeralCentavos),
+    acrescimoGeral: centavosParaReais(acrescimoGeralCentavos),
+    valorFinalOrcamento: centavosParaReais(valorFinalOrcamentoCentavos),
+  };
+}
+
+/**
+ * Avalia se o desconto específico da proposta é elevado (>= 30% do valor do orçamento),
+ * exigindo confirmação explícita antes de salvar/publicar/aprovar.
+ */
+export function avaliarDescontoElevado(
+  valorBaseCentavos: number,
+  descontoCentavos: number,
+  limitePercentual = LIMITE_DESCONTO_ELEVADO_PERCENTUAL
+): AvaliacaoDescontoElevado {
+  const base = Math.max(0, Math.round(valorBaseCentavos || 0));
+  const desc = Math.max(0, Math.round(descontoCentavos || 0));
+  const percentualDesconto = base > 0 ? Number(((desc / base) * 100).toFixed(2)) : 0;
+  const descontoElevado = base > 0 && desc > 0 && percentualDesconto >= limitePercentual;
+  return {
+    descontoElevado,
+    exigeConfirmacao: descontoElevado,
+    descontoCentavos: desc,
+    valorBaseCentavos: base,
+    percentualDesconto,
+    limitePercentual,
+  };
+}
+
+/**
+ * Sincroniza uma proposta comercial com o valor final oficial do orçamento (FONTE ÚNICA DE VERDADE).
+ * - NUNCA modifica propostas já aprovadas.
+ * - Atualiza valorBaseCentavos = valorFinalOrcamentoCentavos.
+ * - Recalcula valorFinalCentavos = valorBase - desconto + acrescimo.
+ * - Quando há 1 forma de pagamento (ou todas estavam zeradas), assume automaticamente 100% do novo valor final.
+ */
+export function sincronizarPropostaComValorOrcamento(
+  proposta: PropostaComercialCanonica,
+  valorFinalOrcamentoCentavos: number
+): PropostaComercialCanonica {
+  if (proposta.aprovada) {
+    return proposta;
+  }
+
+  const novoBase = Math.max(0, Math.round(valorFinalOrcamentoCentavos || 0));
+  const descontoAtual = Math.max(0, Math.min(novoBase, Math.round(proposta.descontoCentavos || 0)));
+  const acrescimoAtual = Math.max(0, Math.round(proposta.acrescimoCentavos || 0));
+  const novoFinal = Math.max(0, novoBase - descontoAtual + acrescimoAtual);
+
+  const formasAtuais = proposta.formas || [];
+  const somaAtual = formasAtuais.reduce((acc, f) => acc + Math.round(f.valorCentavos || 0), 0);
+
+  let novasFormas: FormaPagamentoComposicao[];
+  if (formasAtuais.length === 0) {
+    novasFormas = [
+      criarFormaPagamento({
+        meio: 'pix',
+        valorCentavos: novoFinal,
+        dataPrevista: obterHojeIso(),
+      }),
+    ];
+  } else if (formasAtuais.length === 1) {
+    const unica = formasAtuais[0];
+    const atualizada: FormaPagamentoComposicao = {
+      ...unica,
+      valorCentavos: novoFinal,
+      valor: centavosParaReais(novoFinal),
+    };
+    atualizada.parcelas = gerarParcelasForma(atualizada);
+    novasFormas = [atualizada];
+  } else if (somaAtual === 0 && novoFinal > 0) {
+    // Se todas as formas estavam zeradas, a primeira assume o valor integral
+    novasFormas = formasAtuais.map((f, idx) => {
+      const vCent = idx === 0 ? novoFinal : 0;
+      const atualizada: FormaPagamentoComposicao = {
+        ...f,
+        valorCentavos: vCent,
+        valor: centavosParaReais(vCent),
+      };
+      atualizada.parcelas = gerarParcelasForma(atualizada);
+      return atualizada;
+    });
+  } else {
+    // Com múltiplas formas já preenchidas, mantém valores para evitar sobrescrita silenciosa;
+    // qualquer diferença será sinalizada explicitamente pela validação e pelo botão "Distribuir saldo restante".
+    novasFormas = formasAtuais;
+  }
+
+  const avalAnterior = avaliarDescontoElevado(proposta.valorBaseCentavos, proposta.descontoCentavos);
+  const avalNova = avaliarDescontoElevado(novoBase, descontoAtual);
+  const manteveMesmoDesconto =
+    proposta.descontoCentavos === descontoAtual &&
+    avalAnterior.descontoElevado === avalNova.descontoElevado &&
+    proposta.valorBaseCentavos === novoBase;
+
+  return recalcularPropostaComercial({
+    ...proposta,
+    valorBaseCentavos: novoBase,
+    descontoCentavos: descontoAtual,
+    acrescimoCentavos: acrescimoAtual,
+    valorFinalCentavos: novoFinal,
+    descontoElevadoConfirmado: avalNova.exigeConfirmacao
+      ? manteveMesmoDesconto
+        ? Boolean(proposta.descontoElevadoConfirmado)
+        : false
+      : false,
+    descontoElevadoConfirmadoEm: avalNova.exigeConfirmacao && manteveMesmoDesconto
+      ? proposta.descontoElevadoConfirmadoEm ?? null
+      : null,
+    formas: novasFormas,
+  });
+}
+
+/**
+ * Aplica ajuste explícito de desconto ou acréscimo específico da proposta,
+ * recalculando automaticamente o valor final e atualizando a 1ª forma quando única.
+ */
+export function aplicarDescontoOuAcrescimoProposta(
+  proposta: PropostaComercialCanonica,
+  ajuste: { descontoCentavos?: number; acrescimoCentavos?: number },
+  valorFinalOrcamentoCentavos?: number
+): PropostaComercialCanonica {
+  if (proposta.aprovada) return proposta;
+
+  const base =
+    valorFinalOrcamentoCentavos !== undefined
+      ? Math.max(0, Math.round(valorFinalOrcamentoCentavos))
+      : Math.max(0, Math.round(proposta.valorBaseCentavos || 0));
+
+  let desconto =
+    ajuste.descontoCentavos !== undefined
+      ? Math.max(0, Math.min(base, Math.round(ajuste.descontoCentavos)))
+      : Math.max(0, Math.min(base, Math.round(proposta.descontoCentavos || 0)));
+  let acrescimo =
+    ajuste.acrescimoCentavos !== undefined
+      ? Math.max(0, Math.round(ajuste.acrescimoCentavos))
+      : Math.max(0, Math.round(proposta.acrescimoCentavos || 0));
+
+  // Evita desconto e acréscimo simultâneos conflitantes quando usuário edita um deles
+  if (ajuste.descontoCentavos !== undefined && desconto > 0) {
+    acrescimo = 0;
+  } else if (ajuste.acrescimoCentavos !== undefined && acrescimo > 0) {
+    desconto = 0;
+  }
+
+  const novoFinal = Math.max(0, base - desconto + acrescimo);
+  const formas = (proposta.formas || []).length === 1
+    ? proposta.formas.map((f) => {
+        const atualizada: FormaPagamentoComposicao = {
+          ...f,
+          valorCentavos: novoFinal,
+          valor: centavosParaReais(novoFinal),
+        };
+        atualizada.parcelas = gerarParcelasForma(atualizada);
+        return atualizada;
+      })
+    : proposta.formas;
+
+  const mudouDesconto = desconto !== proposta.descontoCentavos || base !== proposta.valorBaseCentavos;
+
+  return recalcularPropostaComercial({
+    ...proposta,
+    valorBaseCentavos: base,
+    descontoCentavos: desconto,
+    acrescimoCentavos: acrescimo,
+    valorFinalCentavos: novoFinal,
+    descontoElevadoConfirmado: mudouDesconto ? false : Boolean(proposta.descontoElevadoConfirmado),
+    descontoElevadoConfirmadoEm: mudouDesconto ? null : proposta.descontoElevadoConfirmadoEm ?? null,
+    formas,
+  });
+}
+
+/**
+ * Botão "Ajustar valor": ajusta diretamente o valor final negociado da proposta
+ * e calcula automaticamente o desconto (se menor que o orçamento) ou acréscimo (se maior).
+ */
+export function ajustarValorFinalProposta(
+  proposta: PropostaComercialCanonica,
+  novoValorFinalCentavos: number,
+  valorFinalOrcamentoCentavos?: number
+): PropostaComercialCanonica {
+  if (proposta.aprovada) return proposta;
+
+  const base =
+    valorFinalOrcamentoCentavos !== undefined
+      ? Math.max(0, Math.round(valorFinalOrcamentoCentavos))
+      : Math.max(0, Math.round(proposta.valorBaseCentavos || 0));
+  const alvo = Math.max(0, Math.round(novoValorFinalCentavos || 0));
+
+  const diff = base - alvo;
+  const descontoCentavos = diff > 0 ? diff : 0;
+  const acrescimoCentavos = diff < 0 ? Math.abs(diff) : 0;
+
+  return aplicarDescontoOuAcrescimoProposta(
+    proposta,
+    { descontoCentavos, acrescimoCentavos },
+    base
+  );
+}
+
 // ============================================================================
 // 6. MODELOS RÁPIDOS (PREENCHEM AUTOMATICAMENTE O CONSTRUTOR UNIVERSAL)
 // ============================================================================
@@ -1123,7 +1434,10 @@ export function calcularSaldoNaoDistribuidoCentavos(proposta: PropostaComercialC
 // 7. VALIDAÇÃO FINANCEIRA ESTRITA (BLOQUEIA DIVERGÊNCIAS)
 // ============================================================================
 
-export function validarPropostaComercial(proposta: PropostaComercialCanonica): ValidacaoFinanceiraResultado {
+export function validarPropostaComercial(
+  proposta: PropostaComercialCanonica,
+  opcoes?: OpcoesValidacaoProposta
+): ValidacaoFinanceiraResultado {
   const erros: string[] = [];
   const avisos: string[] = [];
 
@@ -1131,9 +1445,85 @@ export function validarPropostaComercial(proposta: PropostaComercialCanonica): V
     erros.push('Informe um título para a proposta comercial.');
   }
 
-  const valorFinalCentavos = Math.round(proposta.valorFinalCentavos || 0);
+  const valorBaseRaw = Number(proposta.valorBaseCentavos);
+  const descontoRaw = Number(proposta.descontoCentavos ?? 0);
+  const acrescimoRaw = Number(proposta.acrescimoCentavos ?? 0);
+  const valorFinalRaw = Number(proposta.valorFinalCentavos);
+
+  if (!Number.isFinite(valorBaseRaw) || valorBaseRaw < 0) {
+    erros.push('O valor base da proposta é inválido ou negativo.');
+  }
+  if (!Number.isFinite(descontoRaw) || descontoRaw < 0) {
+    erros.push('O desconto da proposta não pode ser negativo ou inválido.');
+  }
+  if (!Number.isFinite(acrescimoRaw) || acrescimoRaw < 0) {
+    erros.push('O acréscimo da proposta não pode ser negativo ou inválido.');
+  }
+  if (!Number.isFinite(valorFinalRaw) || valorFinalRaw < 0) {
+    erros.push('O valor final da proposta é inválido ou negativo.');
+  }
+
+  const valorBaseCentavos = Number.isFinite(valorBaseRaw) ? Math.round(valorBaseRaw) : 0;
+  const descontoCentavos = Number.isFinite(descontoRaw) ? Math.round(descontoRaw) : 0;
+  const acrescimoCentavos = Number.isFinite(acrescimoRaw) ? Math.round(acrescimoRaw) : 0;
+  const valorFinalCentavos = Number.isFinite(valorFinalRaw) ? Math.round(valorFinalRaw) : 0;
+
+  // 1. Validação contra o valor final oficial do orçamento (Fonte Única de Verdade)
+  const valorBaseOrcamentoCentavos =
+    opcoes?.valorFinalOrcamentoCentavos !== undefined
+      ? Math.round(opcoes.valorFinalOrcamentoCentavos)
+      : undefined;
+
+  if (
+    valorBaseOrcamentoCentavos !== undefined &&
+    !(opcoes?.ignorarDivergenciaBaseSeAprovada && proposta.aprovada)
+  ) {
+    if (!Number.isFinite(valorBaseOrcamentoCentavos) || valorBaseOrcamentoCentavos < 0) {
+      erros.push('O valor final do orçamento é inválido ou negativo.');
+    } else if (valorBaseCentavos !== valorBaseOrcamentoCentavos) {
+      erros.push(
+        `Divergência entre orçamento e proposta: o valor base da proposta (${formatarCentavos(valorBaseCentavos)}) não corresponde ao valor final do orçamento (${formatarCentavos(valorBaseOrcamentoCentavos)}).`
+      );
+    }
+  }
+
+  // 2. Desconto não pode exceder o valor base
+  if (descontoCentavos > valorBaseCentavos && valorBaseCentavos > 0) {
+    erros.push(
+      `O desconto específico (${formatarCentavos(descontoCentavos)}) não pode ser maior que o valor do orçamento (${formatarCentavos(valorBaseCentavos)}).`
+    );
+  }
+
+  // 3. Fórmula obrigatória: Valor final = Valor do orçamento - Desconto + Acréscimo
+  const valorEsperadoPropostaCentavos = Math.max(0, valorBaseCentavos - descontoCentavos + acrescimoCentavos);
+  if (valorFinalCentavos !== valorEsperadoPropostaCentavos) {
+    erros.push(
+      `Valor final da proposta (${formatarCentavos(valorFinalCentavos)}) diverge da fórmula oficial (${formatarCentavos(valorBaseCentavos)} - ${formatarCentavos(descontoCentavos)} + ${formatarCentavos(acrescimoCentavos)} = ${formatarCentavos(valorEsperadoPropostaCentavos)}).`
+    );
+  }
+
   if (valorFinalCentavos <= 0) {
     erros.push('O valor final da proposta deve ser maior que R$ 0,00.');
+  }
+
+  // 4. Avaliação de desconto elevado (>= 30% exige confirmação explícita)
+  const avalDesconto = avaliarDescontoElevado(
+    valorBaseOrcamentoCentavos ?? valorBaseCentavos,
+    descontoCentavos
+  );
+  if (avalDesconto.exigeConfirmacao) {
+    avisos.push(
+      `Desconto elevado de ${formatarCentavos(descontoCentavos)} (${avalDesconto.percentualDesconto.toFixed(1)}% sobre ${formatarCentavos(avalDesconto.valorBaseCentavos)}).`
+    );
+    if (
+      opcoes?.exigirConfirmacaoDescontoElevado &&
+      !proposta.descontoElevadoConfirmado &&
+      !proposta.aprovada
+    ) {
+      erros.push(
+        `Desconto elevado de ${formatarCentavos(descontoCentavos)} (${avalDesconto.percentualDesconto.toFixed(1)}%) exige confirmação explícita antes de salvar ou publicar.`
+      );
+    }
   }
 
   const formas = proposta.formas || [];
@@ -1145,10 +1535,13 @@ export function validarPropostaComercial(proposta: PropostaComercialCanonica): V
 
   formas.forEach((f, idx) => {
     const label = `${obterLabelMeio(f.meio)} (#${idx + 1})`;
-    const vCent = Math.round(f.valorCentavos || 0);
-    somaFormasCentavos += vCent;
+    const vRaw = Number(f.valorCentavos);
+    const vCent = Number.isFinite(vRaw) ? Math.round(vRaw) : -1;
+    if (vCent > 0) {
+      somaFormasCentavos += vCent;
+    }
 
-    if (vCent <= 0) {
+    if (!Number.isFinite(vRaw) || vCent <= 0) {
       erros.push(`${label}: o valor deve ser maior que R$ 0,00.`);
     }
 
@@ -1168,13 +1561,13 @@ export function validarPropostaComercial(proposta: PropostaComercialCanonica): V
       const somaParcelas = (f.parcelas || []).reduce((acc, p) => acc + Math.round(p.valorCentavos || 0), 0);
       if (f.parcelas.length !== f.quantidadeParcelas) {
         erros.push(`${label}: o cronograma de parcelas não corresponde à quantidade definida (${f.quantidadeParcelas}).`);
-      } else if (somaParcelas !== vCent) {
+      } else if (vCent > 0 && somaParcelas !== vCent) {
         erros.push(
           `${label}: a soma das parcelas (${formatarCentavos(somaParcelas)}) diverge do valor desta forma (${formatarCentavos(vCent)}).`
         );
       }
       (f.parcelas || []).forEach((p) => {
-        if (p.valorCentavos <= 0) {
+        if (!Number.isFinite(p.valorCentavos) || p.valorCentavos <= 0) {
           erros.push(`${label} — Parcela ${p.numero}: valor inválido.`);
         }
         if (p.dataVencimento && !validarDataIso(p.dataVencimento)) {
@@ -1228,6 +1621,75 @@ export function validarPropostaComercial(proposta: PropostaComercialCanonica): V
     somaFormasCentavos,
     valorFinalCentavos,
     diferencaCentavos,
+    valorBaseOrcamentoCentavos,
+    valorEsperadoPropostaCentavos,
+    descontoElevado: avalDesconto.descontoElevado,
+    percentualDescontoProposta: avalDesconto.percentualDesconto,
+    exigeConfirmacaoDescontoElevado: avalDesconto.exigeConfirmacao && !proposta.descontoElevadoConfirmado && !proposta.aprovada,
+  };
+}
+
+/**
+ * Validação completa de orçamento (itens + desconto geral + propostas V3),
+ * garantindo hierarquia única antes de salvar, publicar, aprovar ou gerar contrato.
+ */
+export function validarOrcamentoCompletoV3(params: {
+  itens: Array<{ nome?: string; quantidade?: number; valor?: number }>;
+  descontoGeralCentavos: number;
+  ocultarValorTotal?: boolean;
+  propostas: PropostaComercialCanonica[];
+  exigirConfirmacaoDescontoElevado?: boolean;
+}): {
+  valido: boolean;
+  erros: string[];
+  hierarquia: HierarquiaOrcamentoCentavos;
+} {
+  const erros: string[] = [];
+  const valItens = validarItensOrcamento(params.itens);
+  if (!valItens.valido) {
+    erros.push(...valItens.erros);
+  }
+
+  const modo = params.ocultarValorTotal ? 'alternativas' : 'cumulativo';
+  const subtotalCent = calcularSubtotalItensCentavos(params.itens, modo);
+  if (!Number.isFinite(params.descontoGeralCentavos) || params.descontoGeralCentavos < 0) {
+    erros.push('O desconto geral do orçamento não pode ser negativo.');
+  } else if (modo === 'cumulativo' && Math.round(params.descontoGeralCentavos) > subtotalCent) {
+    erros.push(
+      `O desconto geral (${formatarCentavos(params.descontoGeralCentavos)}) não pode exceder o subtotal dos procedimentos (${formatarCentavos(subtotalCent)}).`
+    );
+  }
+
+  const hierarquia = calcularHierarquiaOrcamento({
+    itens: params.itens,
+    descontoGeralCentavos: Math.max(0, Math.round(params.descontoGeralCentavos || 0)),
+    modoProcedimentos: modo,
+  });
+
+  if (modo === 'cumulativo') {
+    if (hierarquia.valorFinalOrcamentoCentavos <= 0 && valItens.valido) {
+      erros.push('O valor final do orçamento deve ser maior que R$ 0,00.');
+    }
+    if (!Array.isArray(params.propostas) || params.propostas.length === 0) {
+      erros.push('Configure ao menos uma proposta comercial para o orçamento.');
+    } else {
+      for (const prop of params.propostas) {
+        const res = validarPropostaComercial(prop, {
+          valorFinalOrcamentoCentavos: hierarquia.valorFinalOrcamentoCentavos,
+          exigirConfirmacaoDescontoElevado: params.exigirConfirmacaoDescontoElevado ?? true,
+          ignorarDivergenciaBaseSeAprovada: true,
+        });
+        if (!res.valido) {
+          erros.push(`Proposta "${prop.titulo}": ${res.erros[0]}`);
+        }
+      }
+    }
+  }
+
+  return {
+    valido: erros.length === 0,
+    erros,
+    hierarquia,
   };
 }
 

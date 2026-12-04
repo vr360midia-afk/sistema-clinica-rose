@@ -51,14 +51,18 @@ import {
   obterHojeIso,
   somarDiasCorridosIso,
 } from '@/utils/composicaoFinanceira';
+import { CampoMoedaBRL } from './CampoMoedaBRL';
 import { SimulacaoFinanceiraInterna } from './SimulacaoFinanceiraInterna';
 
 interface ConstrutorPagamentoUniversalProps {
   proposta: PropostaComercialCanonica;
   onChange: (propostaAtualizada: PropostaComercialCanonica) => void;
+  /** Valor final oficial do orçamento (Fonte Única de Verdade) em centavos */
+  valorBaseOrcamentoCentavos?: number;
   mostrarModelosRapidos?: boolean;
   mostrarSimulacaoInterna?: boolean;
   compacto?: boolean;
+  somenteLeitura?: boolean;
 }
 
 const MEIOS_DISPONIVEIS: Array<{
@@ -80,17 +84,29 @@ const ATALHOS_PERCENTUAIS = [10, 20, 30, 50, 70, 100];
 export const ConstrutorPagamentoUniversal: React.FC<ConstrutorPagamentoUniversalProps> = ({
   proposta,
   onChange,
+  valorBaseOrcamentoCentavos,
   mostrarModelosRapidos = true,
   mostrarSimulacaoInterna = true,
   compacto = false,
+  somenteLeitura = false,
 }) => {
   const { operadorasAtivas, operadoraPadrao } = useMaquinasCartao();
   const [cronogramaAberto, setCronogramaAberto] = useState<Record<string, boolean>>({});
+  const bloqueado = somenteLeitura || Boolean(proposta.aprovada);
 
-  const validacao = useMemo(() => validarPropostaComercial(proposta), [proposta]);
+  const validacao = useMemo(
+    () =>
+      validarPropostaComercial(proposta, {
+        valorFinalOrcamentoCentavos: valorBaseOrcamentoCentavos,
+        exigirConfirmacaoDescontoElevado: true,
+        ignorarDivergenciaBaseSeAprovada: true,
+      }),
+    [proposta, valorBaseOrcamentoCentavos]
+  );
   const saldoNaoDistribuido = useMemo(() => calcularSaldoNaoDistribuidoCentavos(proposta), [proposta]);
 
   const atualizarFormas = (novasFormas: FormaPagamentoComposicao[]) => {
+    if (bloqueado) return;
     onChange(
       recalcularPropostaComercial({
         ...proposta,
@@ -100,13 +116,19 @@ export const ConstrutorPagamentoUniversal: React.FC<ConstrutorPagamentoUniversal
   };
 
   const handleAplicarModeloRapido = (modeloId: ModeloRapidoId) => {
-    const nova = aplicarModeloRapido(modeloId, proposta.valorBaseCentavos);
+    if (bloqueado) return;
+    const baseOficial =
+      valorBaseOrcamentoCentavos !== undefined ? valorBaseOrcamentoCentavos : proposta.valorBaseCentavos;
+    const nova = aplicarModeloRapido(modeloId, baseOficial);
     onChange(
       recalcularPropostaComercial({
         ...proposta,
+        valorBaseCentavos: nova.valorBaseCentavos,
         descontoCentavos: nova.descontoCentavos,
         acrescimoCentavos: nova.acrescimoCentavos,
         valorFinalCentavos: nova.valorFinalCentavos,
+        descontoElevadoConfirmado: false,
+        descontoElevadoConfirmadoEm: null,
         modeloRapidoOrigem: modeloId,
         formas: nova.formas,
       })
@@ -114,6 +136,7 @@ export const ConstrutorPagamentoUniversal: React.FC<ConstrutorPagamentoUniversal
   };
 
   const handleAdicionarForma = (meioInicial: MeioPagamentoCanonico = 'pix') => {
+    if (bloqueado) return;
     const valorSugerido = saldoNaoDistribuido > 0 ? saldoNaoDistribuido : 0;
     const nova = criarFormaPagamento({
       meio: meioInicial,
@@ -128,8 +151,34 @@ export const ConstrutorPagamentoUniversal: React.FC<ConstrutorPagamentoUniversal
   };
 
   const handleRemoverForma = (formaId: string) => {
-    if (proposta.formas.length <= 1) return;
-    atualizarFormas(proposta.formas.filter((f) => f.id !== formaId));
+    if (bloqueado || proposta.formas.length <= 1) return;
+    const restantes = proposta.formas.filter((f) => f.id !== formaId);
+    // Se restou apenas 1 forma, ela assume automaticamente 100% do valor final da proposta
+    if (restantes.length === 1) {
+      const unica = {
+        ...restantes[0],
+        valorCentavos: proposta.valorFinalCentavos,
+        valor: centavosParaReais(proposta.valorFinalCentavos),
+      };
+      unica.parcelas = gerarParcelasForma(unica);
+      atualizarFormas([unica]);
+      return;
+    }
+    atualizarFormas(restantes);
+  };
+
+  const handleDistribuirSaldoRestante = () => {
+    if (bloqueado || proposta.formas.length === 0) return;
+    if (proposta.formas.length === 1) {
+      handleAtualizarForma(proposta.formas[0].id, { valorCentavos: proposta.valorFinalCentavos }, true);
+      return;
+    }
+    const ultima = proposta.formas[proposta.formas.length - 1];
+    const somaAnteriores = proposta.formas
+      .slice(0, -1)
+      .reduce((acc, f) => acc + Math.round(f.valorCentavos || 0), 0);
+    const restante = Math.max(0, proposta.valorFinalCentavos - somaAnteriores);
+    handleAtualizarForma(ultima.id, { valorCentavos: restante }, true);
   };
 
   const handleAtualizarForma = (formaId: string, patch: Partial<FormaPagamentoComposicao>, regenerarParcelas = false) => {
@@ -242,7 +291,7 @@ export const ConstrutorPagamentoUniversal: React.FC<ConstrutorPagamentoUniversal
   return (
     <div className="space-y-3">
       {/* 1. Modelos Rápidos (apenas preenchem o construtor universal) */}
-      {mostrarModelosRapidos && (
+      {mostrarModelosRapidos && !bloqueado && (
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-semibold text-muted-foreground flex items-center gap-1">
@@ -273,13 +322,13 @@ export const ConstrutorPagamentoUniversal: React.FC<ConstrutorPagamentoUniversal
       {/* 2. Indicador de Balanço / Saldo não distribuído */}
       <div
         className={`rounded-xl border px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs ${
-          saldoNaoDistribuido === 0
+          validacao.valido && saldoNaoDistribuido === 0
             ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-800 dark:text-emerald-300'
             : 'bg-amber-500/10 border-amber-500/40 text-amber-900 dark:text-amber-300'
         }`}
       >
         <div className="flex items-center gap-2">
-          {saldoNaoDistribuido === 0 ? (
+          {validacao.valido && saldoNaoDistribuido === 0 ? (
             <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
           ) : (
             <AlertCircle className="h-4 w-4 text-amber-600 shrink-0" />
@@ -289,16 +338,42 @@ export const ConstrutorPagamentoUniversal: React.FC<ConstrutorPagamentoUniversal
             <strong>{formatarCentavos(validacao.somaFormasCentavos)}</strong>
           </span>
         </div>
-        <div className="font-bold">
-          {saldoNaoDistribuido === 0 ? (
+        <div className="flex flex-wrap items-center gap-2 font-bold">
+          {validacao.valido && saldoNaoDistribuido === 0 ? (
             <span className="text-emerald-700 dark:text-emerald-400">Composição fechada exata</span>
           ) : saldoNaoDistribuido > 0 ? (
-            <span className="text-amber-700 dark:text-amber-300">
-              Saldo não distribuído: {formatarCentavos(saldoNaoDistribuido)}
-            </span>
+            <>
+              <span className="text-amber-700 dark:text-amber-300">
+                Saldo não distribuído: {formatarCentavos(saldoNaoDistribuido)}
+              </span>
+              {!bloqueado && (
+                <button
+                  type="button"
+                  onClick={handleDistribuirSaldoRestante}
+                  className="text-[10px] font-bold px-2 py-0.5 rounded-md border border-primary/50 bg-primary/10 text-primary hover:bg-primary/20 transition-colors"
+                >
+                  Distribuir saldo restante
+                </button>
+              )}
+            </>
+          ) : saldoNaoDistribuido < 0 ? (
+            <>
+              <span className="text-rose-600 dark:text-rose-400">
+                Excedente: {formatarCentavos(Math.abs(saldoNaoDistribuido))}
+              </span>
+              {!bloqueado && (
+                <button
+                  type="button"
+                  onClick={handleDistribuirSaldoRestante}
+                  className="text-[10px] font-bold px-2 py-0.5 rounded-md border border-rose-500/50 bg-rose-500/10 text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 transition-colors"
+                >
+                  Ajustar saldo
+                </button>
+              )}
+            </>
           ) : (
             <span className="text-rose-600 dark:text-rose-400">
-              Excedente: {formatarCentavos(Math.abs(saldoNaoDistribuido))}
+              Pendência de validação financeira
             </span>
           )}
         </div>
@@ -391,18 +466,12 @@ export const ConstrutorPagamentoUniversal: React.FC<ConstrutorPagamentoUniversal
                           ? 'Valor financiado (R$)'
                           : 'Valor (R$)'}
                     </Label>
-                    <Input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      value={forma.valor || ''}
-                      onChange={(e) =>
-                        handleAtualizarForma(
-                          forma.id,
-                          { valorCentavos: reaisParaCentavos(e.target.value) },
-                          true
-                        )
+                    <CampoMoedaBRL
+                      valueCentavos={forma.valorCentavos}
+                      onChangeCentavos={(centavos) =>
+                        handleAtualizarForma(forma.id, { valorCentavos: centavos }, true)
                       }
+                      disabled={bloqueado}
                       className="h-8 text-xs font-bold"
                     />
                   </div>
@@ -743,16 +812,15 @@ export const ConstrutorPagamentoUniversal: React.FC<ConstrutorPagamentoUniversal
                               }
                               className="col-span-4 h-7 text-[11px] px-1.5"
                             />
-                            <Input
-                              type="number"
-                              step="0.01"
-                              min="0"
-                              value={parc.valor}
-                              onChange={(e) =>
+                            <CampoMoedaBRL
+                              valueCentavos={parc.valorCentavos}
+                              onChangeCentavos={(centavos) =>
                                 handleEditarParcela(forma.id, pIdx, {
-                                  valorCentavos: reaisParaCentavos(e.target.value),
+                                  valorCentavos: centavos,
                                 })
                               }
+                              mostrarPrefixo={false}
+                              disabled={bloqueado}
                               className="col-span-3 h-7 text-[11px] px-1.5 font-semibold"
                             />
                             <select
@@ -904,16 +972,14 @@ export const ConstrutorPagamentoUniversal: React.FC<ConstrutorPagamentoUniversal
                         <Label className="text-[11px] text-emerald-700 dark:text-emerald-400">
                           Repasse efetivamente recebido (R$)
                         </Label>
-                        <Input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          value={centavosParaReais(forma.repasseRecebidoCentavos ?? forma.valorCentavos)}
-                          onChange={(e) =>
+                        <CampoMoedaBRL
+                          valueCentavos={forma.repasseRecebidoCentavos ?? forma.valorCentavos}
+                          onChangeCentavos={(centavos) =>
                             handleAtualizarForma(forma.id, {
-                              repasseRecebidoCentavos: reaisParaCentavos(e.target.value),
+                              repasseRecebidoCentavos: centavos,
                             })
                           }
+                          disabled={bloqueado}
                           className="h-8 text-xs"
                         />
                       </div>
@@ -930,29 +996,31 @@ export const ConstrutorPagamentoUniversal: React.FC<ConstrutorPagamentoUniversal
       </div>
 
       {/* 4. Botão Adicionar Forma de Pagamento */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => handleAdicionarForma(saldoNaoDistribuido > 0 ? 'pix' : 'cartao_credito')}
-          className="text-xs font-semibold gap-1.5 border-dashed border-primary/50 text-primary hover:bg-primary/5"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          Adicionar Forma de Pagamento
-          {saldoNaoDistribuido > 0 && (
-            <span className="text-[10px] opacity-80">
-              (sugerido: {formatarCentavos(saldoNaoDistribuido)})
+      {!bloqueado && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => handleAdicionarForma(saldoNaoDistribuido > 0 ? 'pix' : 'cartao_credito')}
+            className="text-xs font-semibold gap-1.5 border-dashed border-primary/50 text-primary hover:bg-primary/5"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Adicionar Forma de Pagamento
+            {saldoNaoDistribuido > 0 && (
+              <span className="text-[10px] opacity-80">
+                (assume saldo: {formatarCentavos(saldoNaoDistribuido)})
+              </span>
+            )}
+          </Button>
+
+          {!compacto && (
+            <span className="text-[11px] text-muted-foreground">
+              {proposta.formas.length} {proposta.formas.length === 1 ? 'forma configurada' : 'formas configuradas'}
             </span>
           )}
-        </Button>
-
-        {!compacto && (
-          <span className="text-[11px] text-muted-foreground">
-            {proposta.formas.length} {proposta.formas.length === 1 ? 'forma configurada' : 'formas configuradas'}
-          </span>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* 5. Erros de validação em tempo real */}
       {!validacao.valido && (
