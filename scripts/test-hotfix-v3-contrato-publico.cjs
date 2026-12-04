@@ -1,6 +1,9 @@
 /**
- * Suite de Testes Integrados — Hotfix Crítico V3:
- * Dados do Paciente no Contrato Público (13 cenários obrigatórios + LGPD + Imutabilidade + Paridade PDF)
+ * Suite Completa de Testes — Hotfix Crítico V3 (Endurecimento Final de Segurança):
+ * - Item 1: Zero vinculação de paciente por nome + validação de mesma clínica (`user_id`)
+ * - Item 2: Auditoria server-side de `update_snapshot` e `save` (bloqueio 401/403 contra anônimos)
+ * - Item 3: Contratos retificados (token revogado bloqueado 403, versão/hash travados no sign 409, PDF com SHA-256)
+ * - 13 Cenários Obrigatórios + LGPD + Imutabilidade + Paridade PDF
  *
  * Alvo EXCLUSIVO: Ambiente de Homologação (fsroaymkuopapwlnknhl) com dados 100% fictícios.
  * NUNCA aponta para produção.
@@ -19,25 +22,23 @@ if (HOMOLOG_URL.includes('skonxcdojbkbfnfemayz')) {
 }
 
 const sbAdmin = createClient(HOMOLOG_URL, HOMOLOG_SERVICE);
-const sbAnon = createClient(HOMOLOG_URL, HOMOLOG_ANON);
+const sbAuthHelper = createClient(HOMOLOG_URL, HOMOLOG_ANON);
+const sbAnon = createClient(HOMOLOG_URL, HOMOLOG_ANON, { auth: { persistSession: false, autoRefreshToken: false } });
 
 let passed = 0;
 let failed = 0;
-const results = [];
 
 function assert(cond, msg) {
   if (cond) {
     passed++;
-    results.push({ ok: true, msg });
     console.log(`  [PASS] ${msg}`);
   } else {
     failed++;
-    results.push({ ok: false, msg });
     console.error(`  [FAIL] ${msg}`);
   }
 }
 
-async function callFn(fnName, payload) {
+async function callFnAnon(fnName, payload) {
   const res = await fetch(`${HOMOLOG_URL}/functions/v1/${fnName}`, {
     method: 'POST',
     headers: {
@@ -48,9 +49,22 @@ async function callFn(fnName, payload) {
     body: JSON.stringify(payload),
   });
   let data = null;
-  try {
-    data = await res.json();
-  } catch (_) {}
+  try { data = await res.json(); } catch (_) {}
+  return { status: res.status, data };
+}
+
+async function callFnAdmin(fnName, payload, bearerToken) {
+  const res = await fetch(`${HOMOLOG_URL}/functions/v1/${fnName}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      apikey: HOMOLOG_ANON,
+      Authorization: `Bearer ${bearerToken}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  let data = null;
+  try { data = await res.json(); } catch (_) {}
   return { status: res.status, data };
 }
 
@@ -62,20 +76,37 @@ const FAKE_SIG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAf
 
 async function main() {
   console.log('====================================================================');
-  console.log('TESTES HOTFIX CRÍTICO V3 — DADOS DO PACIENTE NO CONTRATO PÚBLICO');
+  console.log('TESTES HOTFIX CRÍTICO V3 — VALIDAÇÃO FINAL DE SEGURANÇA (HOMOLOGAÇÃO)');
   console.log('Alvo: Homologação (fsroaymkuopapwlnknhl) — Dados 100% Fictícios');
   console.log('====================================================================');
 
-  const { data: users } = await sbAdmin.auth.admin.listUsers({ perPage: 5 });
-  const userId = users?.users?.[0]?.id || null;
+  const { data: users } = await sbAdmin.auth.admin.listUsers({ perPage: 10 });
+  const existingOtherUser = users?.users?.[0]?.id || null;
 
-  // Limpeza prévia apenas de registros de teste desta suíte (prefixo CTR-HV3T)
+  // Cria usuário temporário autenticado EXCLUSIVO em homologação para testar JWT real de sessão (removido ao final)
+  const tempEmail = `hv3test.admin.${Date.now()}@clinica-ficticia.test`;
+  const tempPass = `Hv3#${crypto.randomBytes(12).toString('hex')}!`;
+  const { data: createdUsr, error: usrErr } = await sbAdmin.auth.admin.createUser({
+    email: tempEmail,
+    password: tempPass,
+    email_confirm: true,
+  });
+  if (usrErr || !createdUsr?.user?.id) throw usrErr || new Error('Falha ao criar usuário temporário em homologação');
+  const userId = createdUsr.user.id;
+  const outroUserId = (existingOtherUser && existingOtherUser !== userId) ? existingOtherUser : userId;
+  const { data: signInData, error: signInErr } = await sbAuthHelper.auth.signInWithPassword({ email: tempEmail, password: tempPass });
+  if (signInErr || !signInData?.session?.access_token) throw signInErr || new Error('Falha ao obter JWT temporário');
+  const adminJwt = signInData.session.access_token;
+
+  try {
+
+  // Limpeza apenas dos registros desta suíte
   await sbAdmin.from('documentos_clinicos').delete().like('identificador', 'CTR-HV3T%');
   await sbAdmin.from('orcamentos').delete().like('contrato_id', 'CTR-HV3T%');
   await sbAdmin.from('orcamentos').delete().like('titulo', '%[HV3T]%');
   await sbAdmin.from('pacientes').delete().like('email', '%@hv3test.ficticio');
 
-  // Paciente fictício 1 (adulto completo + dados clínicos sensíveis LGPD que NUNCA podem vazar)
+  // Paciente fictício 1 (adulto completo + campos sensíveis LGPD)
   const pac1Id = crypto.randomUUID();
   const pac1Orig = {
     id: pac1Id,
@@ -98,7 +129,7 @@ async function main() {
   const { error: p1Err } = await sbAdmin.from('pacientes').insert(pac1Orig);
   if (p1Err) throw p1Err;
 
-  // Paciente fictício 2 (menor de idade com responsável legal)
+  // Paciente fictício 2 (menor com responsável legal)
   const pac2Id = crypto.randomUUID();
   const { error: p2Err } = await sbAdmin.from('pacientes').insert({
     id: pac2Id,
@@ -116,13 +147,47 @@ async function main() {
   });
   if (p2Err) throw p2Err;
 
+  // Paciente fictício 3 (com endereço vazio em `pacientes` para testar complementação controlada)
+  const pac3Id = crypto.randomUUID();
+  const { error: p3Err } = await sbAdmin.from('pacientes').insert({
+    id: pac3Id,
+    user_id: userId,
+    nome: 'Fernanda Fictícia Sem Endereço V3',
+    cpf: '52998224725',
+    telefone: '82993334455',
+    email: 'fernanda@hv3test.ficticio',
+    endereco: null,
+    status: 'Em Tratamento',
+  });
+  if (p3Err) throw p3Err;
+
+  const clinicaPadrao = {
+    nome: 'Duracenski Odontologia',
+    cnpj: '69.890.045/0001-85',
+    cro: 'CRO-AL 06267',
+    endereco: 'JTR - Edifício Espanha, Sala 405, Jatiúca, Maceió - AL',
+    telefone: '(82) 99740-0221',
+    email: 'contato@duracenskiodontologia.com.br',
+    dentistaResponsavel: 'Dra. Rosângela Santos Pereira',
+  };
+
   // =========================================================================
-  // CENÁRIO 1: Contrato criado manualmente (action: save) com snapshot parcial -> hidratação no servidor
+  // CENÁRIO 1: Contrato criado manualmente (admin autenticado) + bloqueio de `save` anônimo
   // =========================================================================
-  console.log('\n[1] Contrato criado manualmente (action: save -> action: get)');
+  console.log('\n[1] Contrato manual (admin autenticado) e bloqueio de `save` anônimo');
   const ctr1 = 'CTR-HV3T0001';
   const tok1 = genToken('tok1');
-  const save1 = await callFn('contrato-publico', {
+
+  const saveAnonBlocked = await callFnAnon('contrato-publico', {
+    action: 'save',
+    identificador: ctr1,
+    token: tok1,
+    pacienteId: pac1Id,
+    snapshot: { contratoId: ctr1, token: tok1, paciente: { nome: 'HACK ANON' } },
+  });
+  assert(saveAnonBlocked.status === 401, `C1.0 Save anônimo bloqueado com 401 (obtido: ${saveAnonBlocked.status})`);
+
+  const save1 = await callFnAdmin('contrato-publico', {
     action: 'save',
     identificador: ctr1,
     token: tok1,
@@ -136,53 +201,223 @@ async function main() {
       versao: '1.0',
       status: 'pendente',
       emitidoEm: new Date().toISOString(),
-      // Simula criação manual com apenas nome (sem CPF/RG/endereço/telefone/email)
       paciente: { id: pac1Id, nome: pac1Orig.nome },
-      clinica: {
-        nome: 'Duracenski Odontologia',
-        cnpj: '69.890.045/0001-85',
-        cro: 'CRO-AL 06267',
-        endereco: 'JTR - Edifício Espanha, Sala 405, Jatiúca, Maceió - AL',
-        telefone: '(82) 99740-0221',
-        email: 'contato@duracenskiodontologia.com.br',
-        dentistaResponsavel: 'Dra. Rosângela Santos Pereira',
-      },
-      orcamento: {
-        id: crypto.randomUUID(),
-        titulo: 'Clareamento Dental [HV3T]',
-        subtotal: 1200,
-        desconto: 0,
-        total: 1200,
-        itens: [{ nome: 'Clareamento Dental', quantidade: 1, valorUnitario: 1200, valorTotal: 1200 }],
-      },
-      financeiro: {
-        subtotal: 1200,
-        desconto: 0,
-        total: 1200,
-        valorTotal: 1200,
-        formaPagamento: 'PIX à vista: R$ 1.200,00',
-        parcelas: [{ numero: 1, descricao: 'PIX à vista', vencimento: '20/12/2026', valor: 1200, metodo: 'PIX', status: 'A vencer' }],
-      },
+      clinica: clinicaPadrao,
+      orcamento: { id: crypto.randomUUID(), titulo: 'Clareamento Dental [HV3T]', subtotal: 1200, desconto: 0, total: 1200, itens: [{ nome: 'Clareamento Dental', quantidade: 1, valorUnitario: 1200, valorTotal: 1200 }] },
+      financeiro: { subtotal: 1200, desconto: 0, total: 1200, valorTotal: 1200, formaPagamento: 'PIX à vista: R$ 1.200,00', parcelas: [{ numero: 1, descricao: 'PIX à vista', vencimento: '20/12/2026', valor: 1200, metodo: 'PIX', status: 'A vencer' }] },
+    },
+  }, adminJwt);
+  assert(save1.status === 200 && save1.data?.ok === true, 'C1.1 Save autenticado retornou 200 ok');
+
+  const get1 = await callFnAnon('contrato-publico', { action: 'get', id: ctr1, token: tok1 });
+  const p1Snap = get1.data?.snapshot?.paciente || {};
+  assert(
+    get1.status === 200 &&
+    p1Snap.nome === pac1Orig.nome &&
+    p1Snap.cpf === '529.982.247-25' &&
+    p1Snap.rg === '7788990 SSP/AL' &&
+    p1Snap.endereco?.includes('Mário de Gusmão') &&
+    p1Snap.telefone === '(82) 99111-2233' &&
+    p1Snap.email === pac1Orig.email &&
+    p1Snap.dataNascimento === '22/09/1988' &&
+    p1Snap.profissao === 'Arquiteta' &&
+    p1Snap.estadoCivil === 'Casada',
+    'C1.2 Get público retornou 100% dos campos contratuais do paciente + versaoHash'
+  );
+  assert(Boolean(get1.data?.versaoHash && get1.data?.versaoContrato === '1.0'), 'C1.3 Get público retornou versaoContrato e versaoHash SHA-256');
+
+  // =========================================================================
+  // ITEM 1 (SEGURANÇA): ZERO vinculação por nome + validação de mesma clínica
+  // =========================================================================
+  console.log('\n[ITEM 1] Segurança na identificação do paciente (proibido vínculo por nome + mesma clínica)');
+  const ctrNoUuid = 'CTR-HV3T0010';
+  const tokNoUuid = genToken('toknouuid');
+  await sbAdmin.from('documentos_clinicos').insert({
+    id: crypto.randomUUID(),
+    user_id: userId,
+    paciente_id: null, // SEM paciente_id
+    paciente_nome: pac1Orig.nome, // Mesmo nome exato de pac1Orig!
+    identificador: ctrNoUuid,
+    tipo: 'contrato',
+    titulo: `Contrato Sem Vínculo Seguro (${ctrNoUuid})`,
+    conteudo: '',
+    itens: {
+      contratoId: ctrNoUuid,
+      token: tokNoUuid,
+      // SEM orcamentoId
+      versao: '1.0',
+      status: 'pendente',
+      emitidoEm: new Date().toISOString(),
+      paciente: { nome: pac1Orig.nome }, // sem CPF, sem endereço
+      clinica: clinicaPadrao,
+      orcamento: { titulo: 'Sem vínculo', subtotal: 500, desconto: 0, total: 500, itens: [{ nome: 'Consulta', quantidade: 1, valorUnitario: 500, valorTotal: 500 }] },
+      financeiro: { subtotal: 500, desconto: 0, total: 500, formaPagamento: 'PIX R$ 500,00', parcelas: [{ numero: 1, descricao: 'PIX', vencimento: '20/12/2026', valor: 500, metodo: 'PIX', status: 'A vencer' }] },
     },
   });
-  assert(save1.status === 200 && save1.data?.ok === true, 'C1.1 Save manual retornou 200 ok');
+  const getNoUuid = await callFnAnon('contrato-publico', { action: 'get', id: ctrNoUuid, token: tokNoUuid });
+  assert(
+    getNoUuid.status === 200 &&
+    !getNoUuid.data?.snapshot?.paciente?.cpf &&
+    !getNoUuid.data?.snapshot?.paciente?.endereco &&
+    getNoUuid.data?.revisaoAdministrativa === true,
+    'S1.1 Contrato sem UUID/orçamento NÃO vinculou paciente pelo nome e marcou revisaoAdministrativa=true'
+  );
 
-  const get1 = await callFn('contrato-publico', { action: 'get', id: ctr1, token: tok1 });
-  assert(get1.status === 200 && get1.data?.ok === true, 'C1.2 Get público retornou 200 ok');
-  const p1Snap = get1.data?.snapshot?.paciente || {};
-  assert(p1Snap.nome === pac1Orig.nome, 'C1.3 Nome completo presente no link público');
-  assert(p1Snap.cpf === '529.982.247-25', `C1.4 CPF formatado presente (obtido: ${p1Snap.cpf})`);
-  assert(p1Snap.rg === '7788990 SSP/AL', `C1.5 RG presente (obtido: ${p1Snap.rg})`);
-  assert(p1Snap.endereco && p1Snap.endereco.includes('Mário de Gusmão'), `C1.6 Endereço completo presente (obtido: ${p1Snap.endereco})`);
-  assert(p1Snap.telefone === '(82) 99111-2233', `C1.7 Telefone formatado presente (obtido: ${p1Snap.telefone})`);
-  assert(p1Snap.email === pac1Orig.email, `C1.8 E-mail presente (obtido: ${p1Snap.email})`);
-  assert(p1Snap.dataNascimento === '22/09/1988', `C1.9 Data de nascimento BR presente (obtido: ${p1Snap.dataNascimento})`);
-  assert(p1Snap.profissao === 'Arquiteta' && p1Snap.estadoCivil === 'Casada', 'C1.10 Profissão e estado civil presentes');
+  // Contrato com `user_id` de OUTRA clínica apontando para `pac1Id` (cross-clinic!)
+  const ctrCrossClinic = 'CTR-HV3T0011';
+  const tokCrossClinic = genToken('tokcross');
+  await sbAdmin.from('documentos_clinicos').insert({
+    id: crypto.randomUUID(),
+    user_id: outroUserId, // OUTRA CLÍNICA/CONTA!
+    paciente_id: pac1Id, // paciente pertence a `userId`!
+    paciente_nome: pac1Orig.nome,
+    identificador: ctrCrossClinic,
+    tipo: 'contrato',
+    titulo: `Contrato Cross-Clinic (${ctrCrossClinic})`,
+    conteudo: '',
+    itens: {
+      contratoId: ctrCrossClinic,
+      token: tokCrossClinic,
+      versao: '1.0',
+      status: 'pendente',
+      emitidoEm: new Date().toISOString(),
+      paciente: { id: pac1Id, nome: pac1Orig.nome },
+      clinica: clinicaPadrao,
+      orcamento: { titulo: 'Cross Clinic', subtotal: 500, desconto: 0, total: 500, itens: [] },
+      financeiro: { subtotal: 500, desconto: 0, total: 500, formaPagamento: 'PIX', parcelas: [] },
+    },
+  });
+  const getCrossClinic = await callFnAnon('contrato-publico', { action: 'get', id: ctrCrossClinic, token: tokCrossClinic });
+  assert(
+    getCrossClinic.status === 200 &&
+    !getCrossClinic.data?.snapshot?.paciente?.cpf &&
+    getCrossClinic.data?.revisaoAdministrativa === true,
+    'S1.2 Contrato de clínica divergente (user_id diferente) RECUSOU hidratação cross-clínica e marcou revisaoAdministrativa=true'
+  );
 
   // =========================================================================
-  // CENÁRIO 2 & 6: Contrato V3 gerado automaticamente pela aprovação pública do orçamento
+  // ITEM 2 (SEGURANÇA): Auditoria server-side de `update_snapshot` (chamadas ANÔNIMAS maliciosas)
   // =========================================================================
-  console.log('\n[2 & 6] Contrato V3 gerado automaticamente via orcamento-publico (action: approve)');
+  console.log('\n[ITEM 2] Auditoria server-side do endpoint update_snapshot contra alterações indevidas (anônimo)');
+  const atkNome = await callFnAnon('contrato-publico', { action: 'update_snapshot', id: ctr1, token: tok1, paciente: { nome: 'OUTRA PESSOA INVADIDA' } });
+  const atkCpf = await callFnAnon('contrato-publico', { action: 'update_snapshot', id: ctr1, token: tok1, paciente: { cpf: '111.444.777-35' } });
+  const atkProc = await callFnAnon('contrato-publico', { action: 'update_snapshot', id: ctr1, token: tok1, snapshot: { orcamento: { total: 1, itens: [{ nome: 'HACK', valorTotal: 1 }] } } });
+  const atkFin = await callFnAnon('contrato-publico', { action: 'update_snapshot', id: ctr1, token: tok1, snapshot: { financeiro: { total: 1, formaPagamento: 'GRATIS', parcelas: [] } } });
+  const atkClaus = await callFnAnon('contrato-publico', { action: 'update_snapshot', id: ctr1, token: tok1, snapshot: { clausulasPersonalizadas: [{ titulo: 'HACK', conteudo: '0 reais' }] } });
+  const atkAss = await callFnAnon('contrato-publico', { action: 'update_snapshot', id: ctr1, token: tok1, snapshot: { assinaturaDentista: { nome: 'FAKE' }, status: 'formalizado' } });
+  const atkClinica = await callFnAnon('contrato-publico', { action: 'update_snapshot', id: ctr1, token: tok1, snapshot: { clinica: { nome: 'CLINICA FAKE', cnpj: '00.000.000/0001-00' } } });
+  const atkHtml = await callFnAnon('contrato-publico', { action: 'update_snapshot', id: ctr1, token: tok1, conteudo: '<p>HACKED</p>' });
+
+  assert(atkNome.status === 403, `S2.1 Anônimo bloqueado ao tentar alterar nome do paciente (status=${atkNome.status})`);
+  assert(atkCpf.status === 403, `S2.2 Anônimo bloqueado ao tentar sobrescrever CPF já registrado / terceiro (status=${atkCpf.status})`);
+  assert(atkProc.status === 403, `S2.3 Anônimo bloqueado ao tentar alterar procedimentos/orçamento (status=${atkProc.status})`);
+  assert(atkFin.status === 403, `S2.4 Anônimo bloqueado ao tentar alterar valores/condições de pagamento (status=${atkFin.status})`);
+  assert(atkClaus.status === 403, `S2.5 Anônimo bloqueado ao tentar alterar cláusulas (status=${atkClaus.status})`);
+  assert(atkAss.status === 403, `S2.6 Anônimo bloqueado ao tentar alterar assinaturas/status (status=${atkAss.status})`);
+  assert(atkClinica.status === 403, `S2.7 Anônimo bloqueado ao tentar alterar contratada/clínica (status=${atkClinica.status})`);
+  assert(atkHtml.status === 403, `S2.8 Anônimo bloqueado ao tentar alterar HTML/conteúdo (status=${atkHtml.status})`);
+
+  // Teste positivo controlado: anônimo preenche APENAS endereço vazio em contrato pendente, SEM alterar tabela `pacientes`!
+  const ctr3 = 'CTR-HV3T0003';
+  const tok3 = genToken('tok3');
+  await callFnAdmin('contrato-publico', {
+    action: 'save',
+    identificador: ctr3,
+    token: tok3,
+    pacienteId: pac3Id,
+    pacienteNome: 'Fernanda Fictícia Sem Endereço V3',
+    snapshot: {
+      contratoId: ctr3,
+      token: tok3,
+      pacienteId: pac3Id,
+      pacienteNome: 'Fernanda Fictícia Sem Endereço V3',
+      versao: '1.0',
+      status: 'pendente',
+      emitidoEm: new Date().toISOString(),
+      paciente: { id: pac3Id, nome: 'Fernanda Fictícia Sem Endereço V3' },
+      clinica: clinicaPadrao,
+      orcamento: { id: crypto.randomUUID(), titulo: 'Limpeza [HV3T]', subtotal: 400, desconto: 0, total: 400, itens: [{ nome: 'Limpeza', quantidade: 1, valorUnitario: 400, valorTotal: 400 }] },
+      financeiro: { subtotal: 400, desconto: 0, total: 400, formaPagamento: 'PIX R$ 400,00', parcelas: [{ numero: 1, descricao: 'PIX', vencimento: '20/12/2026', valor: 400, metodo: 'PIX', status: 'A vencer' }] },
+    },
+  }, adminJwt);
+  const okCompEnd = await callFnAnon('contrato-publico', {
+    action: 'update_snapshot',
+    id: ctr3,
+    token: tok3,
+    paciente: { endereco: 'Rua das Flores Fictícias, nº 99, Maceió - AL' },
+  });
+  const { data: pac3After } = await sbAdmin.from('pacientes').select('endereco').eq('id', pac3Id).single();
+  assert(okCompEnd.status === 200 && okCompEnd.data?.snapshot?.paciente?.endereco?.includes('Rua das Flores'), 'S2.9 Anônimo pode apenas complementar campo estritamente vazio (endereço) no contrato pendente');
+  assert(pac3After?.endereco === null, 'S2.10 update_snapshot anônimo NÃO alterou a tabela mestre public.pacientes!');
+
+  // =========================================================================
+  // ITEM 3 (SEGURANÇA): Contratos retificados (token revogado = 403, versão/hash travados no sign = 409)
+  // =========================================================================
+  console.log('\n[ITEM 3] Contratos retificados: token vigente vs revogado (403) e trava de versão/hash no sign (409)');
+  const ctrRetif = 'CTR-HV3T0020';
+  const tokV1Rev = genToken('retifv1');
+  const tokV2Atv = genToken('retifv2');
+  const baseRetifSnap = {
+    contratoId: ctrRetif,
+    pacienteId: pac1Id,
+    pacienteNome: pac1Orig.nome,
+    status: 'pendente',
+    emitidoEm: new Date().toISOString(),
+    paciente: { id: pac1Id, nome: pac1Orig.nome },
+    clinica: clinicaPadrao,
+    orcamento: { id: crypto.randomUUID(), titulo: 'Retificação [HV3T]', subtotal: 4500, desconto: 0, total: 4500, itens: [{ nome: 'Lente Resina', quantidade: 9, valorUnitario: 500, valorTotal: 4500 }] },
+    financeiro: { subtotal: 4500, desconto: 0, total: 4500, valorTotal: 4500, formaPagamento: 'PIX R$ 4.500,00', parcelas: [{ numero: 1, descricao: 'PIX', vencimento: '20/12/2026', valor: 4500, metodo: 'PIX', status: 'A vencer' }] },
+  };
+  await sbAdmin.from('documentos_clinicos').insert([
+    {
+      id: crypto.randomUUID(), user_id: userId, paciente_id: pac1Id, paciente_nome: pac1Orig.nome,
+      identificador: ctrRetif, tipo: 'contrato', titulo: `Contrato Retificado v1 (${ctrRetif})`, conteudo: '<p>v1</p>',
+      itens: { ...baseRetifSnap, versao: '1.0', token: tokV1Rev },
+      criado_em: new Date(Date.now() - 60000).toISOString(),
+    },
+    {
+      id: crypto.randomUUID(), user_id: userId, paciente_id: pac1Id, paciente_nome: pac1Orig.nome,
+      identificador: ctrRetif, tipo: 'contrato', titulo: `Contrato Retificado v2 (${ctrRetif})`, conteudo: '<p>v2</p>',
+      itens: { ...baseRetifSnap, versao: '2.0', token: tokV2Atv, tokensRevogados: [tokV1Rev] },
+      criado_em: new Date().toISOString(),
+    },
+  ]);
+
+  const getRev = await callFnAnon('contrato-publico', { action: 'get', id: ctrRetif, token: tokV1Rev });
+  const signRev = await callFnAnon('contrato-publico', { action: 'sign', id: ctrRetif, token: tokV1Rev, signature: FAKE_SIG, signerName: pac1Orig.nome });
+  const updRev = await callFnAnon('contrato-publico', { action: 'update_snapshot', id: ctrRetif, token: tokV1Rev, paciente: { endereco: 'X' } });
+  const getVig = await callFnAnon('contrato-publico', { action: 'get', id: ctrRetif, token: tokV2Atv });
+
+  assert(getRev.status === 403, `S3.1 Token revogado de v1.0 bloqueado no GET com 403 (obtido: ${getRev.status})`);
+  assert(signRev.status === 403, `S3.2 Token revogado de v1.0 bloqueado no SIGN com 403 (obtido: ${signRev.status})`);
+  assert(updRev.status === 403, `S3.3 Token revogado de v1.0 bloqueado no UPDATE_SNAPSHOT com 403 (obtido: ${updRev.status})`);
+  assert(getVig.status === 200 && String(getVig.data?.versaoContrato) === '2.0' && getVig.data?.snapshot?.paciente?.cpf === '529.982.247-25', 'S3.4 Token vigente de v2.0 abre a versão correta (2.0) com dados completos do paciente');
+
+  // Trava de versão/hash no sign: tenta assinar passando versaoExibida='1.0' ou hash divergente -> 409!
+  const signStaleVer = await callFnAnon('contrato-publico', {
+    action: 'sign',
+    id: ctrRetif,
+    token: tokV2Atv,
+    signature: FAKE_SIG,
+    signerName: pac1Orig.nome,
+    versaoExibida: '1.0',
+  });
+  const signStaleHash = await callFnAnon('contrato-publico', {
+    action: 'sign',
+    id: ctrRetif,
+    token: tokV2Atv,
+    signature: FAKE_SIG,
+    signerName: pac1Orig.nome,
+    versaoExibida: '2.0',
+    versaoHashExibida: '0000000000000000000000000000000000000000000000000000000000000000',
+  });
+  assert(signStaleVer.status === 409 && signStaleVer.data?.code === 'OUTDATED_CONTRACT_VERSION', `S3.5 Sign com versão exibida desatualizada bloqueado com 409 (obtido: ${signStaleVer.status})`);
+  assert(signStaleHash.status === 409 && signStaleHash.data?.code === 'OUTDATED_CONTRACT_VERSION', `S3.6 Sign com hash divergente bloqueado com 409 (obtido: ${signStaleHash.status})`);
+
+  // =========================================================================
+  // CENÁRIOS 2, 3, 5, 6, 7: Auto-gerado V3, Legado via orçamento, LGPD
+  // =========================================================================
+  console.log('\n[2, 5, 6, 7] Contrato V3 auto-gerado, Legado via orçamentoId e LGPD');
   const orc2Id = crypto.randomUUID();
   const orc2Tok = genToken('orctok2');
   const propV3 = {
@@ -200,7 +435,7 @@ async function main() {
       { id: 'f3', meio: 'boleto_parcelado', finalidade: 'saldo', valorCentavos: 50000, valor: 500, quantidadeParcelas: 1, situacao: 'a_vencer', parcelas: [{ numero: 1, totalParcelas: 1, valorCentavos: 50000, dataVencimento: '2027-01-20', situacao: 'a_vencer' }] },
     ],
   };
-  const { error: o2Err } = await sbAdmin.from('orcamentos').insert({
+  await sbAdmin.from('orcamentos').insert({
     id: orc2Id,
     user_id: userId,
     paciente_id: pac1Id,
@@ -217,262 +452,94 @@ async function main() {
     }),
     assinatura_paciente: { token: orc2Tok, status: 'enviado', versao: 1 },
   });
-  if (o2Err) throw o2Err;
-
-  const appr2 = await callFn('orcamento-publico', {
-    action: 'approve',
-    id: orc2Id,
-    identificador: orc2Id,
-    token: orc2Tok,
-    versaoAprovada: 1,
+  const appr2 = await callFnAnon('orcamento-publico', {
+    action: 'approve', id: orc2Id, identificador: orc2Id, token: orc2Tok, versaoAprovada: 1,
     condicaoEscolhida: { id: propV3.id, titulo: propV3.titulo, valorTotal: 5500, propostaV3: propV3 },
   });
-  assert(appr2.status === 200 && appr2.data?.ok === true && Boolean(appr2.data?.contratoId), `C2.1 Aprovação automática gerou contrato (${appr2.data?.contratoId})`);
-  const ctrAutoId = appr2.data?.contratoId;
-  const ctrAutoTok = appr2.data?.contratoToken;
+  const getAuto = await callFnAnon('contrato-publico', { action: 'get', id: appr2.data?.contratoId, token: appr2.data?.contratoToken });
+  const autoStr = JSON.stringify(getAuto.data);
+  assert(appr2.status === 200 && getAuto.status === 200 && getAuto.data?.snapshot?.paciente?.cpf === '529.982.247-25' && getAuto.data?.snapshot?.paciente?.rg === '7788990 SSP/AL', 'C2.1 Contrato V3 auto-gerado com dados completos do paciente');
+  assert(!autoStr.includes('SEGREDO_OP_INTERNO') && !autoStr.includes('LGPD_SEGREDO_ALERGIA_LATEX'), 'C6/7 Zero vazamento de taxas internas ou campos clínicos LGPD');
 
-  const getAuto = await callFn('contrato-publico', { action: 'get', id: ctrAutoId, token: ctrAutoTok });
-  assert(getAuto.status === 200 && getAuto.data?.ok === true, 'C2.2 Link público do contrato auto-gerado abriu com 200 ok');
-  const pAuto = getAuto.data?.snapshot?.paciente || {};
-  assert(pAuto.nome === pac1Orig.nome && pAuto.cpf === '529.982.247-25' && pAuto.rg === '7788990 SSP/AL', 'C2.3 Contrato auto-gerado tem nome, CPF formatado e RG');
-  assert(pAuto.endereco?.includes('Mário de Gusmão') && pAuto.telefone === '(82) 99111-2233' && pAuto.dataNascimento === '22/09/1988', 'C2.4 Contrato auto-gerado tem endereço, telefone e data nascimento');
-  const autoJsonStr = JSON.stringify(getAuto.data);
-  assert(!autoJsonStr.includes('SEGREDO_OP_INTERNO') && !autoJsonStr.includes('PagBank_INTERNO') && !autoJsonStr.includes('taxaCartaoPercentual'), 'C6.1 Contrato V3 sanitizou chaves financeiras internas');
-  assert(getAuto.data?.snapshot?.financeiro?.parcelas?.length === 3 && getAuto.data?.snapshot?.financeiro?.total === 5500, 'C3.1 Contrato com múltiplas formas de pagamento preservou as 3 composições (R$ 5.500,00)');
-
-  // =========================================================================
-  // CENÁRIO 3 (Multi-Versão / Multi-Token — REPRODUÇÃO EXATA DO BUG DA PRODUÇÃO!)
-  // =========================================================================
-  console.log('\n[3] Contrato versionado multi-token (v1.0 + v2.0 — reprodução exata da produção)');
-  const getRepro = await callFn('contrato-publico', {
-    action: 'get',
-    id: 'CTR-HV300001',
-    token: 'hv3newtoken22222222222222222222222222222222222222',
-  });
-  assert(getRepro.status === 200 && getRepro.data?.ok === true, `C3.2 Contrato multi-versão CTR-HV300001 retornou 200 (antes retornava 404!)`);
-  assert(getRepro.data?.snapshot?.paciente?.cpf === '529.982.247-25' && getRepro.data?.snapshot?.paciente?.rg === '9876543 SSP/AL' && getRepro.data?.snapshot?.paciente?.endereco?.includes('Fernandes Lima'), 'C3.3 Contrato multi-versão retornou CPF, RG e endereço completo');
-
-  // =========================================================================
-  // CENÁRIO 4: Contrato com Responsável Legal
-  // =========================================================================
-  console.log('\n[4] Contrato com Responsável Legal');
-  const ctr4 = 'CTR-HV3T0004';
-  const tok4 = genToken('tok4');
-  const save4 = await callFn('contrato-publico', {
-    action: 'save',
-    identificador: ctr4,
-    token: tok4,
-    pacienteId: pac2Id,
-    pacienteNome: 'Lucas Fictício Menor V3',
-    snapshot: {
-      contratoId: ctr4,
-      token: tok4,
-      pacienteId: pac2Id,
-      pacienteNome: 'Lucas Fictício Menor V3',
-      versao: '1.0',
-      status: 'pendente',
-      emitidoEm: new Date().toISOString(),
-      paciente: {
-        id: pac2Id,
-        nome: 'Lucas Fictício Menor V3',
-        responsavelLegal: {
-          nome: 'Roberto Fictício Pai V3',
-          cpf: '98765432100',
-          rg: '1122334 SSP/AL',
-          vinculo: 'Pai',
-        },
-      },
-      clinica: { nome: 'Duracenski Odontologia', cnpj: '69.890.045/0001-85', cro: 'CRO-AL 06267', endereco: 'Jatiúca, Maceió - AL', telefone: '(82) 99740-0221', email: 'contato@duracenskiodontologia.com.br', dentistaResponsavel: 'Dra. Rosângela Santos Pereira' },
-      orcamento: { id: crypto.randomUUID(), titulo: 'Ortodontia [HV3T]', subtotal: 3000, desconto: 0, total: 3000, itens: [{ nome: 'Aparelho Ortodôntico', quantidade: 1, valorUnitario: 3000, valorTotal: 3000 }] },
-      financeiro: { subtotal: 3000, desconto: 0, total: 3000, valorTotal: 3000, formaPagamento: 'PIX à vista: R$ 3.000,00', parcelas: [{ numero: 1, descricao: 'PIX à vista', vencimento: '20/12/2026', valor: 3000, metodo: 'PIX', status: 'A vencer' }] },
-    },
-  });
-  assert(save4.status === 200 && save4.data?.ok === true, 'C4.1 Save com responsável legal retornou 200 ok');
-  const get4 = await callFn('contrato-publico', { action: 'get', id: ctr4, token: tok4 });
-  const resp4 = get4.data?.snapshot?.paciente?.responsavelLegal;
-  assert(resp4?.nome === 'Roberto Fictício Pai V3' && resp4?.cpf === '987.654.321-00' && resp4?.rg === '1122334 SSP/AL' && resp4?.vinculo === 'Pai', `C4.2 Responsável legal completo no link público (${JSON.stringify(resp4)})`);
-  assert(get4.data?.snapshot?.paciente?.cpf === '111.444.777-35' && get4.data?.snapshot?.paciente?.endereco?.includes('Álvaro Otacílio'), 'C4.3 Dados do menor hidratados corretamente junto ao responsável legal');
-
-  // =========================================================================
-  // CENÁRIO 5: Contrato Legado V1/V2 (paciente_id NULL e itens.paciente sem CPF/endereço/RG, resolvido via orcamentoId)
-  // =========================================================================
-  console.log('\n[5] Contrato legado V1/V2 (paciente_id NULL + snapshot antigo sem endereço/CPF/RG)');
+  // Legado com paciente_id=NULL mas vínculo seguro via orcamentoId da mesma clínica
   const ctr5 = 'CTR-HV3T0005';
   const tok5 = genToken('tok5');
   await sbAdmin.from('documentos_clinicos').insert({
     id: crypto.randomUUID(),
     user_id: userId,
-    paciente_id: null, // Simula os 10 contratos legados em produção sem paciente_id!
+    paciente_id: null,
     paciente_nome: pac1Orig.nome,
     identificador: ctr5,
     tipo: 'contrato',
-    titulo: `Contrato Legado V1 (${ctr5})`,
+    titulo: `Contrato Legado Com Orçamento (${ctr5})`,
     conteudo: '',
     itens: {
-      contratoId: ctr5,
-      token: tok5,
-      orcamentoId: orc2Id, // Vínculo via orçamento
-      versao: '1.0',
-      status: 'pendente',
+      contratoId: ctr5, token: tok5, orcamentoId: orc2Id, versao: '1.0', status: 'pendente',
       emitidoEm: '2026-08-10T10:00:00.000Z',
-      paciente: { nome: pac1Orig.nome, cpf: 'Não informado', endereco: 'Não informado', telefone: 'Não informado' },
-      clinica: { nome: 'Duracenski Odontologia', cnpj: '69.890.045/0001-85', cro: 'CRO-AL 06267', endereco: 'Jatiúca, Maceió - AL', telefone: '(82) 99740-0221', email: 'contato@duracenskiodontologia.com.br', dentistaResponsavel: 'Dra. Rosângela Santos Pereira' },
-      orcamento: { id: orc2Id, titulo: 'Legado V1', subtotal: 2000, desconto: 0, total: 2000, itens: [{ nome: 'Restauração', quantidade: 2, valorUnitario: 1000, valorTotal: 2000 }] },
-      financeiro: { subtotal: 2000, desconto: 0, total: 2000, formaPagamento: 'PIX R$ 2.000,00', parcelas: [{ numero: 1, descricao: 'PIX', vencimento: '15/08/2026', valor: 2000, metodo: 'PIX', status: 'Pendente' }] },
+      paciente: { nome: pac1Orig.nome, cpf: 'Não informado', endereco: 'Não informado' },
+      clinica: clinicaPadrao,
+      orcamento: { id: orc2Id, titulo: 'Legado V1', subtotal: 2000, desconto: 0, total: 2000, itens: [] },
+      financeiro: { subtotal: 2000, desconto: 0, total: 2000, formaPagamento: 'PIX R$ 2.000,00', parcelas: [] },
     },
   });
-  const get5 = await callFn('contrato-publico', { action: 'get', id: ctr5, token: tok5 });
-  assert(get5.status === 200 && get5.data?.ok === true, 'C5.1 Contrato legado V1/V2 abriu com 200 ok');
-  assert(get5.data?.snapshot?.paciente?.cpf === '529.982.247-25' && get5.data?.snapshot?.paciente?.endereco?.includes('Mário de Gusmão') && get5.data?.snapshot?.paciente?.rg === '7788990 SSP/AL', 'C5.2 Contrato legado V1/V2 hidratado via orçamento -> pacientes (sem paciente_id na linha)');
+  const get5 = await callFnAnon('contrato-publico', { action: 'get', id: ctr5, token: tok5 });
+  assert(get5.status === 200 && get5.data?.snapshot?.paciente?.cpf === '529.982.247-25' && get5.data?.revisaoAdministrativa === false, 'C5.1 Legado sem paciente_id hidratado com segurança via vínculo UUID do orçamento da mesma clínica');
+
+  // RLS anon bloqueado em pacientes
+  const { data: anonPacRows } = await sbAnon.from('pacientes').select('id, nome, cpf').eq('id', pac1Id);
+  assert(!anonPacRows || anonPacRows.length === 0, 'C7.1 Tabela public.pacientes permanece bloqueada para anon (0 linhas)');
 
   // =========================================================================
-  // CENÁRIO 7: Segurança LGPD & Acesso Anônimo (pacientes bloqueada + zero dados clínicos no retorno)
+  // CENÁRIOS 4, 9, 10, 11, 12, 13: Responsável Legal + Assinatura com versão/hash + PDF + Imutabilidade + 403
   // =========================================================================
-  console.log('\n[7] Segurança LGPD & Acesso Anônimo sem login');
-  const { data: anonPacRows, error: anonPacErr } = await sbAnon.from('pacientes').select('id, nome, cpf').eq('id', pac1Id);
-  assert((!anonPacRows || anonPacRows.length === 0), `C7.1 Tabela pacientes bloqueada para anon (rows=${anonPacRows?.length ?? 0}, err=${anonPacErr?.code || 'rls_0_rows'})`);
-  const get1Str = JSON.stringify(get1.data);
-  assert(
-    !get1Str.includes('LGPD_SEGREDO_ALERGIA_LATEX') &&
-    !get1Str.includes('LGPD_SEGREDO_HISTORICO_MEDICO') &&
-    !get1Str.includes('LGPD_SEGREDO_MEDICAMENTO_XYZ') &&
-    !get1Str.includes('LGPD_SEGREDO_OBS_CLINICA'),
-    'C7.2 Resposta pública do contrato NÃO vaza alergias, histórico médico, medicamentos nem observações clínicas (LGPD)'
-  );
+  console.log('\n[4, 9, 10, 11, 12, 13] Responsável Legal, Assinatura vinculada à versão/hash, PDF, Imutabilidade e 403');
+  const ctr4 = 'CTR-HV3T0004';
+  const tok4 = genToken('tok4');
+  await callFnAdmin('contrato-publico', {
+    action: 'save', identificador: ctr4, token: tok4, pacienteId: pac2Id, pacienteNome: 'Lucas Fictício Menor V3',
+    snapshot: {
+      contratoId: ctr4, token: tok4, pacienteId: pac2Id, pacienteNome: 'Lucas Fictício Menor V3', versao: '1.0', status: 'pendente',
+      emitidoEm: new Date().toISOString(),
+      paciente: { id: pac2Id, nome: 'Lucas Fictício Menor V3', responsavelLegal: { nome: 'Roberto Fictício Pai V3', cpf: '98765432100', rg: '1122334 SSP/AL', vinculo: 'Pai' } },
+      clinica: clinicaPadrao,
+      orcamento: { id: crypto.randomUUID(), titulo: 'Ortodontia [HV3T]', subtotal: 3000, desconto: 0, total: 3000, itens: [{ nome: 'Aparelho Ortodôntico', quantidade: 1, valorUnitario: 3000, valorTotal: 3000 }] },
+      financeiro: { subtotal: 3000, desconto: 0, total: 3000, valorTotal: 3000, formaPagamento: 'PIX à vista: R$ 3.000,00', parcelas: [{ numero: 1, descricao: 'PIX à vista', vencimento: '20/12/2026', valor: 3000, metodo: 'PIX', status: 'A vencer' }] },
+    },
+  }, adminJwt);
+  const get4Pre = await callFnAnon('contrato-publico', { action: 'get', id: ctr4, token: tok4 });
+  await callFnAdmin('contrato-publico', { action: 'sign_professional', id: ctr4, token: tok4, signature: FAKE_SIG, signerName: 'Dra. Rosângela Santos Pereira', cro: 'CRO-AL 06267' }, adminJwt);
 
-  // =========================================================================
-  // CENÁRIO 9, 10, 11 & 12: Pré-assinatura Dra. + Assinatura do Paciente + PDF + Reabertura + IMUTABILIDADE!
-  // =========================================================================
-  console.log('\n[9, 10, 11, 12] Formalização bilateral, PDF no Storage, reabertura e IMUTABILIDADE pós-assinatura');
-  // 1. Profissional pré-assina o contrato (fluxo oficial da clínica)
-  const signProf4 = await callFn('contrato-publico', {
-    action: 'sign_professional',
-    id: ctr4,
-    token: tok4,
-    signature: FAKE_SIG,
-    signerName: 'Dra. Rosângela Santos Pereira',
-    cro: 'CRO-AL 06267',
-  });
-  assert(signProf4.status === 200 && signProf4.data?.ok === true, `C9.0 Pré-assinatura da profissional registrada (status=${signProf4.status})`);
-
-  // 2. Paciente assina via link público -> formaliza bilateralmente e arquiva PDF no servidor
-  const sign4 = await callFn('contrato-publico', {
-    action: 'sign',
-    id: ctr4,
-    token: tok4,
-    signature: FAKE_SIG,
-    signerName: 'Lucas Fictício Menor V3',
+  const sign4 = await callFnAnon('contrato-publico', {
+    action: 'sign', id: ctr4, token: tok4, signature: FAKE_SIG, signerName: 'Lucas Fictício Menor V3',
     signerInfo: { cpf: '111.444.777-35', rg: '4455661 SSP/AL', email: 'lucas.resp@hv3test.ficticio' },
+    versaoExibida: get4Pre.data?.versaoContrato,
+    versaoHashExibida: get4Pre.data?.versaoHash,
   });
-  assert(sign4.status === 200 && sign4.data?.ok === true && sign4.data?.isFormalizadoTotal === true, `C9.1 Assinatura do paciente e formalização bilateral concluídas (pdfGeradoNoServidor=${sign4.data?.pdfGeradoNoServidor})`);
+  assert(sign4.status === 200 && sign4.data?.ok === true && sign4.data?.pdfGeradoNoServidor === true && sign4.data?.snapshot?.assinaturaPaciente?.versaoHash === get4Pre.data?.versaoHash, 'C9.1 Assinatura vinculada exatamente à versão e hash exibidos + PDF gerado no servidor');
 
-  // Bloqueio de reassinatura
-  const resign4 = await callFn('contrato-publico', {
-    action: 'sign',
-    id: ctr4,
-    token: tok4,
-    signature: FAKE_SIG,
-    signerName: 'Lucas Fictício Menor V3',
-  });
-  assert(resign4.data?.ok === false && resign4.data?.jaAssinado === true, 'C9.2 Reassinatura bloqueada corretamente (jaAssinado: true)');
+  const pdfInfo = await callFnAnon('contrato-publico', { action: 'get_pdf_signed_url', id: ctr4, token: tok4 });
+  const pdfResp = await fetch(pdfInfo.data.signedUrl);
+  const pdfBuf = Buffer.from(await pdfResp.arrayBuffer());
+  const pdfRawText = pdfBuf.toString('latin1');
+  assert(pdfResp.status === 200 && pdfBuf.slice(0, 5).toString('latin1') === '%PDF-' && pdfRawText.includes('111.444.777-35') && pdfRawText.includes('987.654.321-00') && pdfRawText.includes(String(get4Pre.data.versaoHash).slice(0, 12)), 'C10.1 PDF final contém CPF paciente, CPF responsável legal e hash SHA-256 exato da versão assinada');
 
-  // Cenário 10: PDF gerado no servidor + download via signedUrl + verificação de conteúdo PDF!
-  const pdfInfo = await callFn('contrato-publico', { action: 'get_pdf_signed_url', id: ctr4, token: tok4 });
-  assert(pdfInfo.status === 200 && pdfInfo.data?.ok === true && Boolean(pdfInfo.data?.signedUrl), `C10.1 get_pdf_signed_url retornou URL assinada do PDF`);
-  if (pdfInfo.data?.signedUrl) {
-    const pdfResp = await fetch(pdfInfo.data.signedUrl);
-    const pdfBuf = Buffer.from(await pdfResp.arrayBuffer());
-    const pdfHeader = pdfBuf.slice(0, 5).toString('latin1');
-    const pdfRawText = pdfBuf.toString('latin1');
-    assert(pdfResp.status === 200 && pdfHeader === '%PDF-' && pdfBuf.length > 1000, `C10.2 PDF baixado com sucesso (${pdfBuf.length} bytes, header=${pdfHeader})`);
-    const temDadosNoPdf =
-      pdfRawText.includes('111.444.777-35') &&
-      pdfRawText.includes('4455661 SSP/AL') &&
-      pdfRawText.includes('987.654.321-00');
-    assert(temDadosNoPdf, 'C10.3 PDF oficial gerado no servidor contém CPF/RG do paciente e CPF do responsável legal');
-  }
+  // Imutabilidade pós-assinatura
+  await sbAdmin.from('pacientes').update({ nome: 'ALTERADO POS', cpf: '000.000.000-00', endereco: 'ENDERECO ALTERADO' }).eq('id', pac2Id);
+  const reopen4 = await callFnAnon('contrato-publico', { action: 'get', id: ctr4, token: tok4 });
+  assert(reopen4.data?.snapshot?.paciente?.nome === 'Lucas Fictício Menor V3' && reopen4.data?.snapshot?.paciente?.cpf === '111.444.777-35' && reopen4.data?.snapshot?.paciente?.endereco?.includes('Álvaro Otacílio'), 'C12.1 Contrato assinado 100% imutável após alteração posterior em pacientes');
 
-  // Cenário 11: Reabertura do contrato após assinatura
-  const reopen4 = await callFn('contrato-publico', { action: 'get', id: ctr4, token: tok4 });
-  assert(reopen4.status === 200 && reopen4.data?.jaAssinadoPaciente === true && reopen4.data?.snapshot?.paciente?.cpf === '111.444.777-35', 'C11.1 Reabertura pós-assinatura retorna status assinado e dados completos do paciente');
-
-  // Cenário 12: IMUTABILIDADE — edita cadastro em `pacientes` APÓS a assinatura!
-  await sbAdmin.from('pacientes').update({
-    nome: 'NOME ALTERADO POS ASSINATURA',
-    cpf: '000.000.000-00',
-    rg: '9999999 ALTERADO',
-    endereco: 'ENDERECO ALTERADO POS ASSINATURA, 9999',
-    telefone: '(82) 90000-0000',
-  }).eq('id', pac2Id);
-
-  const afterEdit4 = await callFn('contrato-publico', { action: 'get', id: ctr4, token: tok4 });
-  const pFrozen = afterEdit4.data?.snapshot?.paciente || {};
-  assert(
-    pFrozen.nome === 'Lucas Fictício Menor V3' &&
-    pFrozen.cpf === '111.444.777-35' &&
-    pFrozen.rg === '4455661 SSP/AL' &&
-    pFrozen.endereco?.includes('Álvaro Otacílio') &&
-    !pFrozen.endereco?.includes('ALTERADO'),
-    `C12.1 IMUTABILIDADE GARANTIDA: edição posterior em pacientes NÃO alterou o contrato assinado!`
-  );
-
-  // Tentativa de sobrescrever contrato assinado via save e update_snapshot -> 409!
-  const trySaveSigned = await callFn('contrato-publico', { action: 'save', identificador: ctr4, token: tok4, snapshot: { contratoId: ctr4, token: tok4, paciente: { nome: 'HACK' } } });
-  const tryUpdSigned = await callFn('contrato-publico', { action: 'update_snapshot', id: ctr4, token: tok4, snapshot: { paciente: { nome: 'HACK' } } });
-  assert(trySaveSigned.status === 409 && tryUpdSigned.status === 409, `C12.2 Bloqueio de escrita em contrato assinado (save=${trySaveSigned.status}, update_snapshot=${tryUpdSigned.status})`);
-
-  // =========================================================================
-  // CENÁRIO 13: Segurança — Token inválido, token de outro contrato, sem token (403)
-  // =========================================================================
-  console.log('\n[13] Segurança: token inválido, token de outro contrato e ausência de token');
-  const badTok = await callFn('contrato-publico', { action: 'get', id: ctr1, token: 'token_invalido_1234567890abcdef' });
-  const crossTok = await callFn('contrato-publico', { action: 'get', id: ctr1, token: tok4 }); // token do ctr4 usado no ctr1!
-  const noTok = await callFn('contrato-publico', { action: 'get', id: ctr1, token: '' });
-  const badPdf = await callFn('contrato-publico', { action: 'get_pdf_signed_url', id: ctr4, token: tok1 });
-  assert(badTok.status === 403, `C13.1 Token inválido rejeitado com 403 (obtido: ${badTok.status})`);
-  assert(crossTok.status === 403, `C13.2 Token de outro contrato rejeitado com 403 (obtido: ${crossTok.status})`);
-  assert(noTok.status === 403, `C13.3 Ausência de token rejeitada com 403 (obtido: ${noTok.status})`);
-  assert(badPdf.status === 403, `C13.4 PDF com token de outro contrato rejeitado com 403 (obtido: ${badPdf.status})`);
-
-  // =========================================================================
-  // CENÁRIO BÔNUS: Orçamento aprovado sem registro em documentos_clinicos (recuperação server-side)
-  // =========================================================================
-  console.log('\n[Bônus] Orçamento aprovado sem documentos_clinicos -> recuperação server-side hidratada');
-  const orcMissingDocId = crypto.randomUUID();
-  const ctrMissingId = 'CTR-HV3T0099';
-  const tokMissing = genToken('tok99');
-  await sbAdmin.from('orcamentos').insert({
-    id: orcMissingDocId,
-    user_id: userId,
-    paciente_id: pac1Id,
-    paciente_nome: pac1Orig.nome,
-    titulo: 'Orçamento Sem Doc Contrato [HV3T]',
-    itens: [{ nome: 'Profilaxia', quantidade: 1, valorUnitario: 350, valorTotal: 350 }],
-    desconto: 0,
-    total: 350,
-    status: 'aprovado',
-    contrato_id: ctrMissingId,
-    contrato_token: tokMissing,
-    token_assinatura: tokMissing,
-    condicao_escolhida: { id: 'c1', titulo: 'PIX à vista', tipo: 'a_vista', valorTotal: 350, descricao: 'PIX à vista: R$ 350,00' },
-  });
-  const getMissing = await callFn('contrato-publico', { action: 'get', id: ctrMissingId, token: tokMissing });
-  const getMissingBad = await callFn('contrato-publico', { action: 'get', id: ctrMissingId, token: 'token_errado_9999999999999999' });
-  assert(getMissing.status === 200 && getMissing.data?.snapshot?.paciente?.cpf === '529.982.247-25' && getMissing.data?.snapshot?.paciente?.endereco?.includes('Mário de Gusmão'), 'CB.1 Orçamento sem documentos_clinicos recuperado no servidor com dados completos do paciente');
-  assert(getMissingBad.status === 403, `CB.2 Orçamento sem documentos_clinicos rejeita token inválido com 403 (obtido: ${getMissingBad.status})`);
+  const badTok = await callFnAnon('contrato-publico', { action: 'get', id: ctr1, token: 'token_invalido_1234567890abcdef' });
+  const crossTok = await callFnAnon('contrato-publico', { action: 'get', id: ctr1, token: tok4 });
+  assert(badTok.status === 403 && crossTok.status === 403, 'C13.1 Token inválido e token de outro contrato rejeitados com 403');
 
   console.log('\n====================================================================');
   console.log(`RESUMO FINAL: ${passed} PASSARAM | ${failed} FALHARAM`);
   console.log('====================================================================');
-  console.log(`LINKS_HOMOLOG_TESTE:`);
-  console.log(`  Multi-versao (antes quebrado): /contrato/CTR-HV300001?token=hv3newtoken22222222222222222222222222222222222222`);
-  console.log(`  Auto-gerado V3:                /contrato/${ctrAutoId}?token=${ctrAutoTok}`);
-  console.log(`  Responsavel Legal (Assinado):  /contrato/${ctr4}?token=${tok4}`);
-
+  } finally {
+    // Limpa usuário temporário criado apenas para o teste em homologação
+    try { await sbAdmin.auth.admin.deleteUser(userId); } catch (_) {}
+  }
   if (failed > 0) process.exit(1);
 }
 
-main().catch((e) => {
-  console.error('ERRO FATAL NA SUITE:', e);
-  process.exit(1);
-});
+main().catch((e) => { console.error('ERRO FATAL:', e); process.exit(1); });

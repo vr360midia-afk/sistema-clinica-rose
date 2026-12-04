@@ -235,6 +235,7 @@ export default function AssinarContrato() {
   const [loading, setLoading] = useState(true);
   const [snapshot, setSnapshot] = useState<ContratoSnapshot | null>(null);
   const [docDbId, setDocDbId] = useState<string | null>(null);
+  const [versaoHashServidor, setVersaoHashServidor] = useState<string | null>(null);
   const [showSignatureModal, setShowSignatureModal] = useState(false);
   const [showProfessionalSignatureModal, setShowProfessionalSignatureModal] = useState(false);
   const [concordouTermos, setConcordouTermos] = useState(false);
@@ -465,6 +466,9 @@ export default function AssinarContrato() {
               if (!edgeErr && edgeData?.ok && edgeData?.snapshot) {
                 foundSnapshot = edgeData.snapshot as ContratoSnapshot;
                 foundDocId = edgeData.id || targetId;
+                if (edgeData.versaoHash) {
+                  setVersaoHashServidor(String(edgeData.versaoHash));
+                }
                 if (edgeData.signedPdfUrl) {
                   setSignedPdfUrl(edgeData.signedPdfUrl);
                 }
@@ -967,39 +971,53 @@ export default function AssinarContrato() {
       const targetPacId = snapshot.paciente?.id || (snapshot as any)?.pacienteId || (snapshot?.orcamento as any)?.pacienteId;
       const targetPacNome = snapshot.paciente?.nome;
 
-      const payloadAtualizacao = {
-        nome: nomeLimpo,
-        cpf: formatarDocumento(cpfLimpo),
-        endereco: enderecoLimpo,
-        telefone: formatarTelefone(telefoneLimpo),
-      };
+      // 1. Envia EXCLUSIVAMENTE campos contratuais ausentes para o endpoint endurecido `update_snapshot`
+      // (nunca tenta alterar nome, identificação já preenchida, valores, procedimentos ou cláusulas)
+      const camposAusentes: Record<string, string> = {};
+      if (!temValorValido(snapshot.paciente?.cpf) && temValorValido(cpfLimpo)) {
+        camposAusentes.cpf = formatarDocumento(cpfLimpo);
+      }
+      if (!temValorValido(snapshot.paciente?.endereco) && temValorValido(enderecoLimpo)) {
+        camposAusentes.endereco = enderecoLimpo;
+      }
+      if (!temValorValido(snapshot.paciente?.telefone) && temValorValido(telefoneLimpo)) {
+        camposAusentes.telefone = formatarTelefone(telefoneLimpo);
+      }
 
-      // 1. Monta snapshot atualizado em memória
       let updatedSnapshot: ContratoSnapshot = {
         ...snapshot,
         paciente: {
           ...snapshot.paciente,
-          nome: payloadAtualizacao.nome,
-          cpf: payloadAtualizacao.cpf,
-          endereco: payloadAtualizacao.endereco,
-          telefone: payloadAtualizacao.telefone,
+          ...camposAusentes,
         },
       };
 
-      // 2. Persiste com segurança exclusivamente via Edge Function 'contrato-publico' (valida token e bloqueia assinados; nunca expõe tabela pacientes ao cliente anônimo)
+      // 2. Persiste com segurança exclusivamente via Edge Function 'contrato-publico'
       const contractIdUpd = docDbId || targetId || snapshot.contratoId;
       const contractTokenUpd = token || snapshot.token || '';
-      if (contractIdUpd && contractTokenUpd) {
+      if (contractIdUpd && contractTokenUpd && Object.keys(camposAusentes).length > 0) {
         const { data: updRes, error: updErr } = await supabase.functions.invoke('contrato-publico', {
           body: {
             action: 'update_snapshot',
             id: contractIdUpd,
             token: contractTokenUpd,
-            snapshot: updatedSnapshot,
+            paciente: camposAusentes,
           },
         });
-        if (!updErr && updRes?.ok && updRes?.snapshot) {
+        if (updErr) {
+          let errMsg = 'Não foi possível salvar os dados complementares.';
+          try {
+            const ctx = (updErr as any)?.context;
+            if (ctx && typeof ctx.json === 'function') {
+              const j = await ctx.json();
+              if (j?.error) errMsg = j.error;
+            }
+          } catch (_) {}
+          throw new Error(errMsg);
+        }
+        if (updRes?.ok && updRes?.snapshot) {
           updatedSnapshot = sanitizarSnapshotContrato(updRes.snapshot as ContratoSnapshot);
+          if (updRes.versaoHash) setVersaoHashServidor(String(updRes.versaoHash));
         }
       }
 
@@ -1121,7 +1139,7 @@ export default function AssinarContrato() {
             pdfBase64Preliminar = await generateHtmlPdfBase64(htmlPrevia);
           } catch (_) {}
 
-          // 1. Formaliza a assinatura definitiva no backend (action: 'sign' bloqueia reassinatura e atualiza assinado_em)
+          // 1. Formaliza a assinatura definitiva no backend vinculada exatamente à versão e hash exibidos
           const { data: signRes, error: signErr } = await supabase.functions.invoke('contrato-publico', {
             body: {
               action: 'sign',
@@ -1132,6 +1150,8 @@ export default function AssinarContrato() {
               selfie: sigData.selfie,
               signerInfo: sigData.signerInfo,
               termoUsoImagem: updatedSnapshot.termoUsoImagem,
+              versaoExibida: String(snapshot.versao || '1.0'),
+              versaoHashExibida: versaoHashServidor || undefined,
               pdfBase64: pdfBase64Preliminar || undefined,
             },
           });

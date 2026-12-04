@@ -1443,19 +1443,16 @@ Deno.serve(async (req) => {
         }, 400);
       }
 
-      // 2. Busca dados contratuais complementares do paciente (somente colunas contratuais - LGPD) e clínica
+      // 2. Busca dados contratuais complementares do paciente EXCLUSIVAMENTE por UUID confiável com checagem de mesma clínica (LGPD)
+      // NUNCA vincula paciente por nome!
       let pacienteDados: any = { id: row.paciente_id, nome: row.paciente_nome || snap.pacienteNome || "Paciente" };
-      const COLUNAS_PACIENTE_CONTRATO = "id, nome, cpf, rg, telefone, email, endereco, data_nascimento, idade, profissao, estado_civil";
-      if (row.paciente_id) {
+      const COLUNAS_PACIENTE_CONTRATO = "id, user_id, nome, cpf, rg, telefone, email, endereco, data_nascimento, idade, profissao, estado_civil";
+      const isPacUuidOrc = Boolean(row.paciente_id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(row.paciente_id)));
+      if (isPacUuidOrc) {
         try {
           const { data: pRow } = await supabase.from("pacientes").select(COLUNAS_PACIENTE_CONTRATO).eq("id", row.paciente_id).maybeSingle();
-          if (pRow) pacienteDados = { ...pacienteDados, ...pRow };
-        } catch (_) { }
-      } else if (pacienteDados.nome && pacienteDados.nome !== "Paciente") {
-        try {
-          const { data: pRows } = await supabase.from("pacientes").select(COLUNAS_PACIENTE_CONTRATO).ilike("nome", pacienteDados.nome.trim()).limit(2);
-          if (Array.isArray(pRows) && pRows.length === 1) {
-            pacienteDados = { ...pacienteDados, ...pRows[0] };
+          if (pRow && (!row.user_id || !pRow.user_id || String(row.user_id) === String(pRow.user_id))) {
+            pacienteDados = { ...pacienteDados, ...pRow };
           }
         } catch (_) { }
       }

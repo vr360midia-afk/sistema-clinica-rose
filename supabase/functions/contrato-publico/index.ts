@@ -512,7 +512,84 @@ function formatarTelefone(v?: string | null): string {
   return String(v).trim();
 }
 
-const COLUNAS_CONTRATUAIS_PACIENTE = "id, nome, cpf, rg, telefone, email, endereco, data_nascimento, idade, profissao, estado_civil";
+const COLUNAS_CONTRATUAIS_PACIENTE = "id, user_id, nome, cpf, rg, telefone, email, endereco, data_nascimento, idade, profissao, estado_civil";
+
+function validarCpfMatematico(cpfRaw?: string | null): boolean {
+  if (!cpfRaw) return false;
+  const digits = String(cpfRaw).replace(/\D/g, "");
+  if (digits.length !== 11) return false;
+  if (/^(\d)\1{10}$/.test(digits)) return false;
+  let soma = 0;
+  for (let i = 0; i < 9; i++) soma += parseInt(digits[i], 10) * (10 - i);
+  let d1 = (soma * 10) % 11;
+  if (d1 === 10) d1 = 0;
+  if (d1 !== parseInt(digits[9], 10)) return false;
+  soma = 0;
+  for (let i = 0; i < 10; i++) soma += parseInt(digits[i], 10) * (11 - i);
+  let d2 = (soma * 10) % 11;
+  if (d2 === 10) d2 = 0;
+  return d2 === parseInt(digits[10], 10);
+}
+
+async function verificarUsuarioAutenticadoClinica(
+  supabase: any,
+  req: Request
+): Promise<{ authenticated: boolean; isServiceRole: boolean; userId: string | null }> {
+  try {
+    const authHeader = req.headers.get("authorization") || req.headers.get("Authorization") || "";
+    const match = authHeader.match(/^Bearer\s+(.+)$/i);
+    if (!match) return { authenticated: false, isServiceRole: false, userId: null };
+    const jwt = match[1].trim();
+    if (!jwt) return { authenticated: false, isServiceRole: false, userId: null };
+
+    const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+    if (serviceKey && jwt === serviceKey) {
+      return { authenticated: true, isServiceRole: true, userId: null };
+    }
+
+    // Verifica assinatura e validade real do JWT de sessão do usuário na Auth do Supabase
+    const { data, error } = await supabase.auth.getUser(jwt);
+    if (!error && data?.user?.id) {
+      return { authenticated: true, isServiceRole: false, userId: data.user.id };
+    }
+  } catch (_) {}
+  return { authenticated: false, isServiceRole: false, userId: null };
+}
+
+async function gerarHashVersaoContrato(doc: Record<string, any> | null, snap: Record<string, any>): Promise<string> {
+  const payloadCanonico = {
+    contratoId: String(doc?.identificador || snap?.contratoId || ""),
+    versao: String(snap?.versao || "1.0"),
+    paciente: {
+      nome: snap?.paciente?.nome || "",
+      cpf: snap?.paciente?.cpf || "",
+      rg: snap?.paciente?.rg || "",
+      endereco: snap?.paciente?.endereco || "",
+      telefone: snap?.paciente?.telefone || "",
+      responsavelLegal: normalizarResponsavelLegalServidor(
+        snap?.paciente?.responsavelLegal || snap?.responsavelLegal || snap?.termoUsoImagem?.responsavelLegal
+      ) || null,
+    },
+    clinica: {
+      nome: snap?.clinica?.nome || "",
+      cnpj: snap?.clinica?.cnpj || "",
+      cro: snap?.clinica?.cro || "",
+    },
+    orcamento: {
+      id: snap?.orcamento?.id || snap?.orcamentoId || "",
+      total: snap?.orcamento?.total ?? null,
+      itens: snap?.orcamento?.itens || [],
+    },
+    financeiro: {
+      total: snap?.financeiro?.total ?? snap?.financeiro?.valorTotal ?? null,
+      formaPagamento: snap?.financeiro?.formaPagamento || "",
+      parcelas: snap?.financeiro?.parcelas || [],
+    },
+    clausulasPersonalizadas: snap?.clausulasPersonalizadas || [],
+    observacoesCustomizadas: snap?.observacoesCustomizadas || "",
+  };
+  return await gerarHashConteudo(JSON.stringify(payloadCanonico));
+}
 
 function normalizarResponsavelLegalServidor(raw: any): { nome: string; cpf?: string; rg?: string; vinculo?: string } | undefined {
   if (!raw || typeof raw !== "object") return undefined;
@@ -529,16 +606,17 @@ function normalizarResponsavelLegalServidor(raw: any): { nome: string; cpf?: str
   };
 }
 
-// Hidratação segura e estritamente contratual dos dados do paciente (LGPD + Imutabilidade):
+// Hidratação segura e estritamente contratual dos dados do paciente (LGPD + Imutabilidade + Zero Vínculo por Nome):
 // - Contratos JÁ ASSINADOS pelo paciente: NUNCA consulta ou sobrescreve a partir de `pacientes` (snapshot congelado imutável).
-// - Contratos PENDENTES (não assinados): completa campos ausentes consultando apenas colunas contratuais da tabela `pacientes`
-//   via service_role (sem nunca expor `pacientes` ao cliente anônimo e sem inventar dados fictícios).
+// - Contratos PENDENTES (não assinados): consulta `pacientes` EXCLUSIVAMENTE por UUID confiável (`paciente_id` do contrato
+//   ou `paciente_id` do orçamento vinculado) com validação de pertencimento à mesma clínica (`user_id`).
+// - NUNCA vincula paciente apenas pelo nome. Sem vínculo seguro, preserva o snapshot atual e sinaliza revisão administrativa.
 async function hidratarPacienteContratoServidor(
   supabase: any,
   doc: Record<string, any> | null,
   snapInput: Record<string, any>,
   opts: { isAssinado: boolean }
-): Promise<Record<string, any>> {
+): Promise<{ snapshot: Record<string, any>; revisaoAdministrativa: boolean; motivoRevisao?: string }> {
   const snap = snapInput ? { ...snapInput } : {};
   const pacCurrent = (snap.paciente && typeof snap.paciente === "object") ? { ...snap.paciente } : {};
 
@@ -552,7 +630,7 @@ async function hidratarPacienteContratoServidor(
     if (respExistente && !pacCurrent.responsavelLegal) {
       snap.paciente = { ...pacCurrent, responsavelLegal: respExistente };
     }
-    return snap;
+    return { snapshot: snap, revisaoAdministrativa: false };
   }
 
   const faltaAlgumCampo =
@@ -566,51 +644,72 @@ async function hidratarPacienteContratoServidor(
     !temValorValido(pacCurrent.profissao) ||
     !temValorValido(pacCurrent.estadoCivil);
 
+  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   let targetPacId: string | null = doc?.paciente_id || snap.pacienteId || pacCurrent.id || null;
-  let targetPacNome: string = String(doc?.paciente_nome || snap.pacienteNome || pacCurrent.nome || "").trim();
+  let expectedOwnerUserId: string | null = doc?.user_id || null;
+  const targetPacNome: string = String(doc?.paciente_nome || snap.pacienteNome || pacCurrent.nome || "").trim();
 
-  // Fallback para contratos legados sem paciente_id: resolve via orçamento vinculado (service_role)
-  if (!targetPacId) {
+  // Resolução secundária SEGURA apenas via UUID do orçamento vinculado (com validação de mesma clínica/dono)
+  if (!targetPacId || !uuidRegex.test(String(targetPacId))) {
     const orcId = doc?.orcamento_id || snap.orcamentoId || snap.orcamento?.id || null;
-    const isOrcUuid = Boolean(orcId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(orcId)));
-    if (isOrcUuid) {
+    if (orcId && uuidRegex.test(String(orcId))) {
       try {
         const { data: orcRow } = await supabase
           .from("orcamentos")
-          .select("paciente_id, paciente_nome")
+          .select("id, user_id, paciente_id, paciente_nome")
           .eq("id", orcId)
           .maybeSingle();
-        if (orcRow?.paciente_id) targetPacId = orcRow.paciente_id;
-        if (!targetPacNome && orcRow?.paciente_nome) targetPacNome = String(orcRow.paciente_nome).trim();
+        if (orcRow?.paciente_id && uuidRegex.test(String(orcRow.paciente_id))) {
+          // Valida pertencimento à mesma clínica/conta quando ambos user_id existirem
+          if (expectedOwnerUserId && orcRow.user_id && String(expectedOwnerUserId) !== String(orcRow.user_id)) {
+            console.warn("[contrato-publico] Revisão administrativa: divergência de clínica entre contrato e orçamento vinculado.");
+            return { snapshot: snap, revisaoAdministrativa: true, motivoRevisao: "DIVERGENCIA_CLINICA_ORCAMENTO" };
+          }
+          targetPacId = orcRow.paciente_id;
+          if (!expectedOwnerUserId && orcRow.user_id) expectedOwnerUserId = orcRow.user_id;
+        }
       } catch (_) {}
     }
   }
 
-  if (faltaAlgumCampo && (targetPacId || targetPacNome)) {
+  const isPacUuid = Boolean(targetPacId && uuidRegex.test(String(targetPacId)));
+
+  // Sem UUID confiável de paciente nem vínculo seguro com orçamento: NUNCA vincular por nome!
+  if (!isPacUuid) {
+    snap.paciente = {
+      ...pacCurrent,
+      ...(temValorValido(pacCurrent.cpf) ? { cpf: formatarDocumento(pacCurrent.cpf) } : {}),
+      ...(temValorValido(pacCurrent.telefone) ? { telefone: formatarTelefone(pacCurrent.telefone) } : {}),
+      ...(temValorValido(pacCurrent.endereco) ? { endereco: formatarEnderecoCompleto(pacCurrent.endereco) || String(pacCurrent.endereco).trim() } : {}),
+      ...(temValorValido(pacCurrent.dataNascimento) ? { dataNascimento: formatarDataBrContrato(pacCurrent.dataNascimento) } : {}),
+      ...(respExistente ? { responsavelLegal: respExistente } : {}),
+    };
+    const faltaObrigatorio =
+      !temValorValido(snap.paciente?.cpf) ||
+      !temValorValido(snap.paciente?.endereco) ||
+      !temValorValido(snap.paciente?.telefone);
+    return {
+      snapshot: snap,
+      revisaoAdministrativa: faltaObrigatorio,
+      ...(faltaObrigatorio ? { motivoRevisao: "VINCULO_PACIENTE_SEGURO_AUSENTE" } : {}),
+    };
+  }
+
+  if (faltaAlgumCampo && isPacUuid) {
     try {
-      let pDb: any = null;
-      const isPacUuid = Boolean(targetPacId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(targetPacId)));
-      if (isPacUuid) {
-        const { data: pById } = await supabase
-          .from("pacientes")
-          .select(COLUNAS_CONTRATUAIS_PACIENTE)
-          .eq("id", targetPacId)
-          .maybeSingle();
-        pDb = pById;
-      }
-      // Fallback por nome apenas quando há correspondência ÚNICA exata (evita vazamento entre homônimos)
-      if (!pDb && targetPacNome && temValorValido(targetPacNome)) {
-        const { data: pByNome } = await supabase
-          .from("pacientes")
-          .select(COLUNAS_CONTRATUAIS_PACIENTE)
-          .ilike("nome", targetPacNome)
-          .limit(2);
-        if (Array.isArray(pByNome) && pByNome.length === 1) {
-          pDb = pByNome[0];
-        }
-      }
+      const { data: pDb } = await supabase
+        .from("pacientes")
+        .select(COLUNAS_CONTRATUAIS_PACIENTE)
+        .eq("id", targetPacId)
+        .maybeSingle();
 
       if (pDb) {
+        // Validação estrita de pertencimento à mesma clínica/conta (user_id)
+        if (expectedOwnerUserId && pDb.user_id && String(expectedOwnerUserId) !== String(pDb.user_id)) {
+          console.warn("[contrato-publico] Revisão administrativa: paciente pertence a clínica/conta diferente do contrato.");
+          return { snapshot: snap, revisaoAdministrativa: true, motivoRevisao: "DIVERGENCIA_CLINICA_PACIENTE" };
+        }
+
         const endDb = formatarEnderecoCompleto(pDb) || (temValorValido(pDb.endereco) ? String(pDb.endereco).trim() : "");
         const nascDb = pDb.data_nascimento ? formatarDataBrContrato(pDb.data_nascimento) : "";
         const idadeDb = pDb.idade ? `${pDb.idade} anos` : "";
@@ -637,14 +736,7 @@ async function hidratarPacienteContratoServidor(
         if (!snap.pacienteId && pDb.id) snap.pacienteId = pDb.id;
         if (!snap.pacienteNome && snap.paciente.nome) snap.pacienteNome = snap.paciente.nome;
       } else {
-        snap.paciente = {
-          ...pacCurrent,
-          ...(temValorValido(pacCurrent.cpf) ? { cpf: formatarDocumento(pacCurrent.cpf) } : {}),
-          ...(temValorValido(pacCurrent.telefone) ? { telefone: formatarTelefone(pacCurrent.telefone) } : {}),
-          ...(temValorValido(pacCurrent.endereco) ? { endereco: formatarEnderecoCompleto(pacCurrent.endereco) || String(pacCurrent.endereco).trim() } : {}),
-          ...(temValorValido(pacCurrent.dataNascimento) ? { dataNascimento: formatarDataBrContrato(pacCurrent.dataNascimento) } : {}),
-          ...(respExistente ? { responsavelLegal: respExistente } : {}),
-        };
+        return { snapshot: snap, revisaoAdministrativa: true, motivoRevisao: "PACIENTE_NAO_LOCALIZADO_POR_UUID" };
       }
     } catch (_) {}
   } else {
@@ -658,7 +750,7 @@ async function hidratarPacienteContratoServidor(
     };
   }
 
-  return snap;
+  return { snapshot: snap, revisaoAdministrativa: false };
 }
 
 function pacienteTemDadosMaisCompletos(novoPac: any, antigoPac: any): boolean {
@@ -779,29 +871,23 @@ async function extrairTokenArmazenadoValido(
 ): Promise<{ valido: boolean; tokenArmazenado: string | null; ambiguidade?: boolean; erroEspecifico?: string }> {
   if (!doc || !token) return { valido: false, tokenArmazenado: null };
 
-  // Checagem expressa de revogação de token (apenas para contratos formalizados/assinados que foram formalmente retificados)
-  const isAssinado = Boolean(doc.assinado_em || doc.itens?.assinaturaPaciente?.assinaturaData || doc.itens?.status === 'assinado' || doc.itens?.status === 'formalizado');
+  // Checagem expressa e INCONDICIONAL de revogação de token (tanto para contratos pendentes quanto assinados!):
+  // Tokens revogados ou de versões substituídas NUNCA permitem acessar ou assinar versões antigas.
   const tokensRevogados: string[] = Array.isArray(doc.itens?.tokensRevogados) ? doc.itens.tokensRevogados : [];
   const versoesAnteriores: any[] = Array.isArray(doc.itens?.versoesAnteriores) ? doc.itens.versoesAnteriores : [];
   const tokensHistoricosRevogados = versoesAnteriores.map((v: any) => v?.token).filter(Boolean);
+  const tokenDireto = (doc.itens?.token || doc.itens?.contratoToken || doc.itens?.tokenAssinatura || "").trim();
 
-  if (isAssinado && (tokensRevogados.includes(token) || tokensHistoricosRevogados.includes(token))) {
+  if ((tokensRevogados.includes(token) || tokensHistoricosRevogados.includes(token)) && token !== tokenDireto) {
     return {
       valido: false,
       tokenArmazenado: null,
-      erroEspecifico: "Token de acesso revogado. Este contrato foi retificado e um novo link seguro de assinatura foi emitido.",
+      erroEspecifico: "Token de acesso revogado. Este contrato foi retificado — utilize o link atualizado enviado pela clínica.",
     };
   }
 
-  const tokenDireto = (doc.itens?.token || doc.itens?.contratoToken || doc.itens?.tokenAssinatura || "").trim();
-
-  // 1. Coincidência direta e imediata no próprio documento
+  // 1. Coincidência direta e imediata no próprio documento vigente
   if (tokenDireto && tokenDireto === token) {
-    return { valido: true, tokenArmazenado: tokenDireto };
-  }
-
-  // 1.1 Se o contrato ainda NÃO está assinado pelo paciente, aceita token histórico revogado da mesma proposta pendente
-  if (!isAssinado && (tokensRevogados.includes(token) || tokensHistoricosRevogados.includes(token))) {
     return { valido: true, tokenArmazenado: tokenDireto };
   }
 
@@ -1030,28 +1116,49 @@ function selecionarCandidatoCanonico(
     elegiveis = comMesmaVersao;
   }
 
-  // 2. GARANTIA 1: VALIDAÇÃO DE TOKEN ANTES DE QUALQUER SELEÇÃO CANÔNICA
-  // A pontuação por assinatura/PDF NUNCA pode permitir acesso com token de outro documento.
-  // Contratos legitimamente versionados/retificados do MESMO paciente e MESMO contratoId
-  // possuem versões anteriores (ex.: v1.0) com tokens antigos e versão vigente (ex.: v2.0..v7.0) com token atual:
-  // o token válido da versão vigente DEVE resolver o registro correspondente sem falso positivo de ambiguidade.
+  // 2. GARANTIA 1: VALIDAÇÃO ESTRITA DE TOKEN E VERSÃO VIGENTE ANTES DE QUALQUER SELEÇÃO
+  // - Apenas o token ATIVO da versão VIGENTE pode abrir/assinar o contrato.
+  // - Tokens revogados ou pertencentes a versões substituídas (mesmo em contratos pendentes) são SEMPRE bloqueados (403).
+  // - A pontuação por assinatura/PDF NUNCA permite acesso com token inválido ou de outro documento.
   if (tokenInformado) {
     const cleanToken = tokenInformado.trim();
 
-    // Verifica colisão entre pacientes distintos (segurança anti-colisão cross-paciente)
-    const pacientesDistintos = new Set<string>();
-    for (const c of elegiveis) {
-      const pid = String(c.paciente_id || c.itens?.pacienteId || c.itens?.paciente?.id || "").trim();
-      if (pid) pacientesDistintos.add(pid);
-    }
+    // Determina a versão VIGENTE entre os candidatos elegíveis (assinado > maior versão > mais recente)
+    const ordenadosPorVigencia = [...elegiveis].sort((a, b) => {
+      const assA = Boolean(a.assinado_em || a.itens?.assinaturaPaciente?.assinaturaData);
+      const assB = Boolean(b.assinado_em || b.itens?.assinaturaPaciente?.assinaturaData);
+      if (assA !== assB) return assA ? -1 : 1;
 
-    // 2.1 Bloqueia token revogado caso exista versão assinada com outro token ativo
-    const algumAssinadoComOutroToken = elegiveis.some((c: any) => {
-      const isAss = Boolean(c.assinado_em || c.itens?.assinaturaPaciente?.assinaturaData);
-      if (!isAss) return false;
-      const t = String(c.itens?.token || c.itens?.contratoToken || c.itens?.tokenAssinatura || "").trim();
-      return Boolean(t && t !== cleanToken);
+      const verA = parseFloat(String(a.versao_numero || a.itens?.versao || 1)) || 1;
+      const verB = parseFloat(String(b.versao_numero || b.itens?.versao || 1)) || 1;
+      if (verA !== verB) return verB - verA;
+
+      const tA = new Date(a.atualizado_em || a.criado_em || 0).getTime();
+      const tB = new Date(b.atualizado_em || b.criado_em || 0).getTime();
+      return tB - tA;
     });
+    const versaoVigenteDoc = ordenadosPorVigencia[0];
+    const tokenVigente = String(
+      versaoVigenteDoc?.itens?.token ||
+      versaoVigenteDoc?.itens?.contratoToken ||
+      versaoVigenteDoc?.itens?.tokenAssinatura ||
+      ""
+    ).trim();
+
+    // 2.1 Bloqueio incondicional se o token informado constar como revogado/histórico em QUALQUER versão (pendente ou assinada)
+    const ehTokenRevogado = elegiveis.some((c: any) => {
+      const rev = Array.isArray(c.itens?.tokensRevogados) ? c.itens.tokensRevogados : [];
+      const versoes = Array.isArray(c.itens?.versoesAnteriores) ? c.itens.versoesAnteriores : [];
+      const hist = versoes.map((v: any) => v?.token).filter(Boolean);
+      return rev.includes(cleanToken) || hist.includes(cleanToken);
+    });
+    if (ehTokenRevogado && cleanToken !== tokenVigente) {
+      return {
+        doc: null,
+        ambiguidade: false,
+        erro: "Token de acesso revogado. Este contrato foi retificado — utilize o link atualizado enviado pela clínica.",
+      };
+    }
 
     const candidatosTokenExato = elegiveis.filter((c: any) => {
       const t = String(c.itens?.token || c.itens?.contratoToken || c.itens?.tokenAssinatura || "").trim();
@@ -1059,7 +1166,7 @@ function selecionarCandidatoCanonico(
     });
 
     if (candidatosTokenExato.length > 0) {
-      // Se o token bate exatamente, verifica se não existe colisão com OUTRO paciente usando o mesmo token
+      // Verifica colisão entre pacientes distintos usando o mesmo token
       const pacientesNoMatch = new Set<string>();
       for (const c of candidatosTokenExato) {
         const pid = String(c.paciente_id || c.itens?.pacienteId || c.itens?.paciente?.id || "").trim();
@@ -1074,59 +1181,31 @@ function selecionarCandidatoCanonico(
         };
       }
 
-      // Se existe contrato JÁ ASSINADO para este identificador com OUTRO token, rejeita token de versão antiga não assinada
-      const matchEhAssinado = candidatosTokenExato.some((c: any) =>
-        Boolean(c.assinado_em || c.itens?.assinaturaPaciente?.assinaturaData)
-      );
-      if (!matchEhAssinado && algumAssinadoComOutroToken) {
-        return {
-          doc: null,
-          ambiguidade: false,
-          erro: "Token de acesso revogado. Este contrato já foi formalizado em uma versão mais recente.",
-        };
+      // Se a versão vigente possui OUTRO token ativo diferente do informado, o token informado é de uma versão substituída -> 403!
+      if (tokenVigente && tokenVigente !== cleanToken) {
+        const mesmoPacienteVigente =
+          !versaoVigenteDoc?.paciente_id ||
+          candidatosTokenExato.some((c: any) => !c.paciente_id || c.paciente_id === versaoVigenteDoc.paciente_id);
+        if (mesmoPacienteVigente) {
+          return {
+            doc: null,
+            ambiguidade: false,
+            erro: "Token de acesso revogado. Este contrato foi retificado para uma versão mais recente — solicite o link atualizado à clínica.",
+          };
+        }
       }
 
       elegiveis = candidatosTokenExato;
     } else {
-      // Nenhum candidato possui o token como ativo: verifica se é token histórico de contrato PENDENTE (não assinado)
-      if (algumAssinadoComOutroToken) {
-        return {
-          doc: null,
-          ambiguidade: false,
-          erro: "Token de acesso inválido ou revogado",
-        };
-      }
-
-      if (pacientesDistintos.size > 1) {
-        return {
-          doc: null,
-          ambiguidade: true,
-          erro: "Ambiguidade detectada na validação do token do contrato. Acesso bloqueado por segurança.",
-        };
-      }
-
-      const candidatosHistoricoValido = elegiveis.filter((c: any) => {
-        const isAss = Boolean(c.assinado_em || c.itens?.assinaturaPaciente?.assinaturaData);
-        if (isAss) return false;
-        const rev = Array.isArray(c.itens?.tokensRevogados) ? c.itens.tokensRevogados : [];
-        const versoes = Array.isArray(c.itens?.versoesAnteriores) ? c.itens.versoesAnteriores : [];
-        const hist = versoes.map((v: any) => v?.token).filter(Boolean);
-        return rev.includes(cleanToken) || hist.includes(cleanToken);
+      // Nenhum candidato possui o token informado como ativo -> 403 se houver token cadastrado
+      const temAlgumComToken = elegiveis.some((c: any) => {
+        const t = String(c.itens?.token || c.itens?.contratoToken || c.itens?.tokenAssinatura || "").trim();
+        return t.length >= 16;
       });
-
-      if (candidatosHistoricoValido.length > 0) {
-        elegiveis = candidatosHistoricoValido;
-      } else {
-        // Verifica se existem candidatos com token cadastrado -> token informado é inválido (403)
-        const temAlgumComToken = elegiveis.some((c: any) => {
-          const t = String(c.itens?.token || c.itens?.contratoToken || c.itens?.tokenAssinatura || "").trim();
-          return t.length >= 16;
-        });
-        if (temAlgumComToken) {
-          return { doc: null, ambiguidade: false, erro: "Token de acesso inválido ou expirado" };
-        }
-        // Contratos legados V1/V2 sem token gravado no snapshot: ainda exige validação via orçamento em extrairTokenArmazenadoValido
+      if (temAlgumComToken) {
+        return { doc: null, ambiguidade: false, erro: "Token de acesso inválido ou expirado" };
       }
+      // Contratos legados V1/V2 sem token gravado no snapshot: ainda exigem validação via orçamento em extrairTokenArmazenadoValido
     }
   } else {
     // Acesso sem token: Se qualquer documento exigir token, bloqueia
@@ -1319,7 +1398,9 @@ function gerarPdfServidorContrato(snap: any, docClinico?: any): Uint8Array {
   pdf.setFontSize(8);
   pdf.setTextColor(100, 116, 139);
   const dataFormatada = snap.emitidoEm ? new Date(snap.emitidoEm).toLocaleDateString("pt-BR") : new Date().toLocaleDateString("pt-BR");
-  pdf.text(`Identificador Único: ${snap.contratoId || docClinico?.identificador || "CTR"}  |  Formalização: ${dataFormatada}  |  Versão Registrada: ${snap.versao || "1.0"}`, margin, y);
+  const hashCurtoPdf = snap.assinaturaPaciente?.versaoHash || snap.assinaturaPaciente?.documentHash || "";
+  const sufixoHash = hashCurtoPdf ? `  |  SHA-256: ${String(hashCurtoPdf).slice(0, 12)}` : "";
+  pdf.text(`Identificador Único: ${snap.contratoId || docClinico?.identificador || "CTR"}  |  Formalização: ${dataFormatada}  |  Versão Registrada: ${snap.versao || "1.0"}${sufixoHash}`, margin, y);
   y += 10;
 
   pdf.setDrawColor(37, 99, 235); // blue-600
@@ -2085,9 +2166,18 @@ Deno.serve(async (req) => {
     }
 
     // =========================================================================
-    // 1. AÇÃO: SAVE / UPSERT (Persistência garantida via backend)
+    // 1. AÇÃO: SAVE / UPSERT (Persistência garantida via backend — EXIGE AUTENTICAÇÃO DA CLÍNICA)
     // =========================================================================
     if (action === "save" || action === "upsert") {
+      const authSave = await verificarUsuarioAutenticadoClinica(supabase, req);
+      if (!authSave.authenticated) {
+        return json({
+          ok: false,
+          code: "AUTH_REQUIRED_FOR_SAVE",
+          error: "Acesso negado: autenticação da clínica obrigatória para emitir ou alterar contratos.",
+        }, 401);
+      }
+
       const snap = body.snapshot || {};
       const identificador = String(body.identificador || body.id || snap.contratoId || "").trim();
       const token = String(body.token || snap.token || "").trim();
@@ -2105,17 +2195,17 @@ Deno.serve(async (req) => {
       if (token) snap.token = token;
       if (!snap.status) snap.status = "pendente";
 
-      // Hidrata dados contratuais completos do paciente caso estejam ausentes no snapshot recebido (sempre pendente aqui)
-      const snapHidratadoSave = await hidratarPacienteContratoServidor(
+      // Hidrata dados contratuais completos do paciente via UUID confiável (nunca por nome!)
+      const hidSaveRes = await hidratarPacienteContratoServidor(
         supabase,
-        { paciente_id: pacienteId, paciente_nome: pacienteNome, orcamento_id: snap.orcamentoId || snap.orcamento?.id || null },
+        { user_id: authSave.userId || null, paciente_id: pacienteId, paciente_nome: pacienteNome, orcamento_id: snap.orcamentoId || snap.orcamento?.id || null },
         snap,
         { isAssinado: false }
       );
-      if (snapHidratadoSave.paciente) {
-        snap.paciente = snapHidratadoSave.paciente;
-        if (!snap.pacienteId && snapHidratadoSave.pacienteId) snap.pacienteId = snapHidratadoSave.pacienteId;
-        if (!snap.pacienteNome && snapHidratadoSave.pacienteNome) snap.pacienteNome = snapHidratadoSave.pacienteNome;
+      if (hidSaveRes.snapshot.paciente) {
+        snap.paciente = hidSaveRes.snapshot.paciente;
+        if (!snap.pacienteId && hidSaveRes.snapshot.pacienteId) snap.pacienteId = hidSaveRes.snapshot.pacienteId;
+        if (!snap.pacienteNome && hidSaveRes.snapshot.pacienteNome) snap.pacienteNome = hidSaveRes.snapshot.pacienteNome;
       }
 
       const targetDocId = String(body.id || "").trim();
@@ -2343,9 +2433,9 @@ Deno.serve(async (req) => {
                 }
               } catch (_) {}
 
-              const baseSnapFb = await hidratarPacienteContratoServidor(
+              const hidFbRes = await hidratarPacienteContratoServidor(
                 supabase,
-                { paciente_id: orcFallback.paciente_id, paciente_nome: orcFallback.paciente_nome, orcamento_id: orcFallback.id },
+                { user_id: orcFallback.user_id || null, paciente_id: orcFallback.paciente_id, paciente_nome: orcFallback.paciente_nome, orcamento_id: orcFallback.id },
                 {
                   contratoId: orcFallback.contrato_id || cidUpper,
                   token: tokOrcSalvo,
@@ -2379,6 +2469,8 @@ Deno.serve(async (req) => {
                 },
                 { isAssinado: false }
               );
+              const baseSnapFb = hidFbRes.snapshot;
+              const versaoHashFb = await gerarHashVersaoContrato(null, baseSnapFb);
 
               return json({
                 ok: true,
@@ -2397,6 +2489,9 @@ Deno.serve(async (req) => {
                 assinadoEm: null,
                 assinanteNome: null,
                 versao: 1,
+                versaoContrato: "1.0",
+                versaoHash: versaoHashFb,
+                revisaoAdministrativa: hidFbRes.revisaoAdministrativa,
                 contratoAnteriorId: null,
                 snapshot: sanitizarSnapshotPublicoContrato(baseSnapFb),
               });
@@ -2450,12 +2545,15 @@ Deno.serve(async (req) => {
         } catch (_) {}
       }
 
-      const snapshotRetorno = await hidratarPacienteContratoServidor(
+      const hidGetRes = await hidratarPacienteContratoServidor(
         supabase,
         doc,
         doc.itens ? { ...doc.itens } : {},
         { isAssinado: isAssinadoPaciente }
       );
+      const snapshotRetorno = hidGetRes.snapshot;
+      const versaoContratoAtual = String(snapshotRetorno.versao || doc.itens?.versao || "1.0");
+      const versaoHashAtual = await gerarHashVersaoContrato(doc, snapshotRetorno);
 
       return json({
         ok: true,
@@ -2474,18 +2572,25 @@ Deno.serve(async (req) => {
         assinadoEm: doc.assinado_em,
         assinanteNome: doc.assinante_nome,
         versao: Number(doc.itens?.versao) || 1,
+        versaoContrato: versaoContratoAtual,
+        versaoHash: versaoHashAtual,
+        revisaoAdministrativa: hidGetRes.revisaoAdministrativa,
         contratoAnteriorId: doc.itens?.contratoAnteriorId || null,
         snapshot: sanitizarSnapshotPublicoContrato(snapshotRetorno),
       });
     }
 
     // =========================================================================
-    // 2.5 AÇÃO: UPDATE_SNAPSHOT (Completa dados contratuais do paciente em contrato PENDENTE com validação de token)
+    // 2.5 AÇÃO: UPDATE_SNAPSHOT (ENDURECIDO NO SERVIDOR — ZERO ESCALAÇÃO DE PRIVILÉGIO)
+    // - Usuários ANÔNIMOS com token válido podem EXCLUSIVAMENTE preencher campos
+    //   estritamente VAZIOS de complementação cadastral (`endereco`, `telefone`, `cpf` válido)
+    //   em contrato PENDENTE, SEM alterar identificação já preenchida, SEM alterar `pacientes`,
+    //   e BLOQUEANDO com 403 qualquer tentativa de alterar procedimentos, valores, parcelas,
+    //   condições de pagamento, cláusulas, assinaturas, contratada, nome ou CPF de terceiros.
     // =========================================================================
     if (action === "update_snapshot") {
       const targetId = String(body.id || body.identificador || body.contratoId || "").trim();
       const token = String(body.token || body.t || "").trim();
-      const incomingPac = body.snapshot?.paciente || body.paciente || {};
 
       if (!targetId || !token) {
         return json({ ok: false, error: "Identificador e token são obrigatórios" }, 400);
@@ -2511,65 +2616,181 @@ Deno.serve(async (req) => {
       if (isJaAssinado) {
         return json({
           ok: false,
+          code: "CONTRATO_FORMALIZADO_IMUTAVEL",
           error: "CONTRATO_FORMALIZADO_IMUTAVEL: Contrato já assinado não pode ser alterado.",
           jaAssinado: true,
         }, 409);
       }
 
-      const curSnap = (doc.itens && typeof doc.itens === "object") ? { ...doc.itens } : {};
-      const curPac = (curSnap.paciente && typeof curSnap.paciente === "object") ? { ...curSnap.paciente } : {};
-
-      const mergedPac: Record<string, any> = {
-        ...curPac,
-        ...(temValorValido(incomingPac.nome) ? { nome: String(incomingPac.nome).trim() } : {}),
-        ...(temValorValido(incomingPac.cpf) ? { cpf: formatarDocumento(String(incomingPac.cpf)) } : {}),
-        ...(temValorValido(incomingPac.rg) ? { rg: String(incomingPac.rg).trim() } : {}),
-        ...(temValorValido(incomingPac.endereco) ? { endereco: formatarEnderecoCompleto(incomingPac.endereco) || String(incomingPac.endereco).trim() } : {}),
-        ...(temValorValido(incomingPac.telefone) ? { telefone: formatarTelefone(String(incomingPac.telefone)) } : {}),
-        ...(temValorValido(incomingPac.email) ? { email: String(incomingPac.email).trim() } : {}),
-        ...(temValorValido(incomingPac.dataNascimento) ? { dataNascimento: formatarDataBrContrato(incomingPac.dataNascimento) } : {}),
-        ...(temValorValido(incomingPac.profissao) ? { profissao: String(incomingPac.profissao).trim() } : {}),
-        ...(temValorValido(incomingPac.estadoCivil) ? { estadoCivil: String(incomingPac.estadoCivil).trim() } : {}),
-      };
-
-      const respUpd = normalizarResponsavelLegalServidor(incomingPac.responsavelLegal || body.snapshot?.responsavelLegal);
-      if (respUpd) {
-        mergedPac.responsavelLegal = respUpd;
-      }
-
-      const nextSnap = await hidratarPacienteContratoServidor(
+      const authUpd = await verificarUsuarioAutenticadoClinica(supabase, req);
+      const hidCurRes = await hidratarPacienteContratoServidor(
         supabase,
         doc,
-        { ...curSnap, paciente: mergedPac },
+        (doc.itens && typeof doc.itens === "object") ? { ...doc.itens } : {},
         { isAssinado: false }
       );
+      const curSnap = hidCurRes.snapshot;
+      const curPac = (curSnap.paciente && typeof curSnap.paciente === "object") ? { ...curSnap.paciente } : {};
 
-      // Atualiza tabela pacientes somente para campos contratuais ausentes quando paciente_id for UUID válido
-      const pacUuid = doc.paciente_id || nextSnap.pacienteId || nextSnap.paciente?.id;
-      if (pacUuid && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(pacUuid))) {
-        try {
-          const pacUpdates: Record<string, any> = {};
-          if (temValorValido(incomingPac.cpf)) pacUpdates.cpf = formatarDocumento(String(incomingPac.cpf));
-          if (temValorValido(incomingPac.rg)) pacUpdates.rg = String(incomingPac.rg).trim();
-          if (temValorValido(incomingPac.endereco)) pacUpdates.endereco = formatarEnderecoCompleto(incomingPac.endereco) || String(incomingPac.endereco).trim();
-          if (temValorValido(incomingPac.telefone)) pacUpdates.telefone = formatarTelefone(String(incomingPac.telefone));
-          if (temValorValido(incomingPac.email)) pacUpdates.email = String(incomingPac.email).trim();
-          if (Object.keys(pacUpdates).length > 0) {
-            await supabase.from("pacientes").update(pacUpdates).eq("id", pacUuid);
+      const incomingSnap = (body.snapshot && typeof body.snapshot === "object") ? body.snapshot : {};
+      const incomingPac = (incomingSnap.paciente && typeof incomingSnap.paciente === "object")
+        ? incomingSnap.paciente
+        : ((body.paciente && typeof body.paciente === "object") ? body.paciente : {});
+
+      // TRAVA SERVER-SIDE ESTRITA PARA CHAMADAS ANÔNIMAS (independente de qualquer validação do frontend)
+      if (!authUpd.authenticated) {
+        // 1. Bloqueia qualquer tentativa de enviar ou alterar seções protegidas no corpo ou no snapshot
+        const chavesProibidasTopLevel = [
+          "conteudo", "html", "orcamento", "procedimentos", "itens", "financeiro",
+          "parcelas", "propostaV3", "condicaoEscolhida", "clinica", "dentista",
+          "clausulasPersonalizadas", "observacoesCustomizadas", "assinaturaPaciente",
+          "assinaturaDentista", "status", "versao", "tokensRevogados",
+        ];
+        for (const k of chavesProibidasTopLevel) {
+          if (body[k] !== undefined) {
+            return json({
+              ok: false,
+              code: "FORBIDDEN_FIELD_MODIFICATION",
+              error: `Acesso negado: campo protegido '${k}' não pode ser alterado por usuário anônimo.`,
+            }, 403);
           }
-        } catch (_) {}
+        }
+
+        const chavesProibidasSnapshot = [
+          "orcamento", "procedimentos", "itens", "itensContrato",
+          "financeiro", "parcelas", "propostaV3", "condicaoEscolhida", "valorTotal", "desconto", "subtotal",
+          "clinica", "dentista", "contratada",
+          "clausulasPersonalizadas", "observacoesCustomizadas", "tipoModeloContrato", "incluiLentesResina", "dadosEndodontia",
+          "assinaturaPaciente", "assinaturaDentista", "assinaturaDra",
+          "status", "statusAssinaturaPaciente", "statusAssinaturaDentista",
+          "token", "tokensRevogados", "versao", "versoesAnteriores",
+          "contratoId", "orcamentoId", "pacienteId", "pacienteNome", "responsavelLegal",
+        ];
+        for (const k of chavesProibidasSnapshot) {
+          if (incomingSnap[k] !== undefined) {
+            const atualStr = JSON.stringify(curSnap[k] ?? null);
+            const envStr = JSON.stringify(incomingSnap[k] ?? null);
+            if (atualStr !== envStr) {
+              return json({
+                ok: false,
+                code: "FORBIDDEN_FIELD_MODIFICATION",
+                error: `Acesso negado: seção contratual protegida '${k}' não pode ser modificada pelo link público.`,
+              }, 403);
+            }
+          }
+        }
+
+        // 2. Bloqueia alteração da identidade do paciente (id, nome, responsavelLegal)
+        if (incomingPac.id !== undefined && String(incomingPac.id || "") !== String(curPac.id || "")) {
+          return json({ ok: false, code: "FORBIDDEN_PATIENT_IDENTITY_CHANGE", error: "Acesso negado: identificador do paciente não pode ser alterado." }, 403);
+        }
+        if (incomingPac.nome !== undefined && temValorValido(curPac.nome)) {
+          if (String(incomingPac.nome).trim().toLowerCase() !== String(curPac.nome).trim().toLowerCase()) {
+            return json({ ok: false, code: "FORBIDDEN_PATIENT_IDENTITY_CHANGE", error: "Acesso negado: nome do paciente não pode ser alterado pelo link público." }, 403);
+          }
+        }
+        if (incomingPac.responsavelLegal !== undefined) {
+          const rCur = JSON.stringify(normalizarResponsavelLegalServidor(curPac.responsavelLegal) || null);
+          const rInc = JSON.stringify(normalizarResponsavelLegalServidor(incomingPac.responsavelLegal) || null);
+          if (rCur !== rInc) {
+            return json({ ok: false, code: "FORBIDDEN_PATIENT_IDENTITY_CHANGE", error: "Acesso negado: responsável legal não pode ser alterado pelo link público." }, 403);
+          }
+        }
+
+        // 3. Bloqueia sobrescrita de QUALQUER dado cadastral já preenchido (ex.: CPF de terceiro, RG, endereço, telefone, e-mail)
+        const camposNaoSobrescreviveis: Array<{ key: string; norm: (v: any) => string }> = [
+          { key: "cpf", norm: (v) => String(v || "").replace(/\D/g, "") },
+          { key: "rg", norm: (v) => String(v || "").trim().toLowerCase() },
+          { key: "telefone", norm: (v) => String(v || "").replace(/\D/g, "") },
+          { key: "email", norm: (v) => String(v || "").trim().toLowerCase() },
+          { key: "endereco", norm: (v) => (formatarEnderecoCompleto(v) || String(v || "")).trim().toLowerCase() },
+          { key: "dataNascimento", norm: (v) => formatarDataBrContrato(v).trim() },
+          { key: "profissao", norm: (v) => String(v || "").trim().toLowerCase() },
+          { key: "estadoCivil", norm: (v) => String(v || "").trim().toLowerCase() },
+        ];
+        for (const campo of camposNaoSobrescreviveis) {
+          if (incomingPac[campo.key] !== undefined && temValorValido(incomingPac[campo.key])) {
+            if (temValorValido(curPac[campo.key])) {
+              if (campo.norm(incomingPac[campo.key]) !== campo.norm(curPac[campo.key])) {
+                return json({
+                  ok: false,
+                  code: "FORBIDDEN_FIELD_OVERWRITE",
+                  error: `Acesso negado: o campo '${campo.key}' já consta registrado no contrato e só pode ser alterado pela equipe administrativa da clínica.`,
+                }, 403);
+              }
+            } else if (!["cpf", "endereco", "telefone"].includes(campo.key)) {
+              // Usuário anônimo só pode complementar campos obrigatórios ausentes (cpf, endereco, telefone)
+              return json({
+                ok: false,
+                code: "FORBIDDEN_FIELD_MODIFICATION",
+                error: `Acesso negado: o campo '${campo.key}' não pode ser preenchido anonimamente.`,
+              }, 403);
+            }
+          }
+        }
+
+        // 4. Se preenchendo CPF ausente, exige CPF matematicamente válido (dígitos verificadores)
+        if (!temValorValido(curPac.cpf) && temValorValido(incomingPac.cpf)) {
+          if (!validarCpfMatematico(String(incomingPac.cpf))) {
+            return json({
+              ok: false,
+              code: "INVALID_CPF",
+              error: "CPF informado é inválido. Verifique os dígitos informados.",
+            }, 400);
+          }
+        }
       }
 
-      try {
-        await supabase.from("documentos_clinicos").update({
-          itens: nextSnap,
-          atualizado_em: new Date().toISOString(),
-        }).eq("id", doc.id);
-      } catch (_) {}
+      // Monta merge estrito: para anônimo, SOMENTE campos estritamente vazios em { cpf, endereco, telefone }
+      const mergedPac: Record<string, any> = { ...curPac };
+      if (!authUpd.authenticated) {
+        if (!temValorValido(curPac.cpf) && temValorValido(incomingPac.cpf)) {
+          mergedPac.cpf = formatarDocumento(String(incomingPac.cpf));
+        }
+        if (!temValorValido(curPac.endereco) && temValorValido(incomingPac.endereco)) {
+          mergedPac.endereco = formatarEnderecoCompleto(incomingPac.endereco) || String(incomingPac.endereco).trim();
+        }
+        if (!temValorValido(curPac.telefone) && temValorValido(incomingPac.telefone)) {
+          mergedPac.telefone = formatarTelefone(String(incomingPac.telefone));
+        }
+      } else {
+        // Usuário autenticado da clínica pode atualizar dados contratuais em contrato pendente
+        if (temValorValido(incomingPac.nome)) mergedPac.nome = String(incomingPac.nome).trim();
+        if (temValorValido(incomingPac.cpf)) mergedPac.cpf = formatarDocumento(String(incomingPac.cpf));
+        if (temValorValido(incomingPac.rg)) mergedPac.rg = String(incomingPac.rg).trim();
+        if (temValorValido(incomingPac.endereco)) mergedPac.endereco = formatarEnderecoCompleto(incomingPac.endereco) || String(incomingPac.endereco).trim();
+        if (temValorValido(incomingPac.telefone)) mergedPac.telefone = formatarTelefone(String(incomingPac.telefone));
+        if (temValorValido(incomingPac.email)) mergedPac.email = String(incomingPac.email).trim();
+        if (temValorValido(incomingPac.dataNascimento)) mergedPac.dataNascimento = formatarDataBrContrato(incomingPac.dataNascimento);
+        if (temValorValido(incomingPac.profissao)) mergedPac.profissao = String(incomingPac.profissao).trim();
+        if (temValorValido(incomingPac.estadoCivil)) mergedPac.estadoCivil = String(incomingPac.estadoCivil).trim();
+        const respUpd = normalizarResponsavelLegalServidor(incomingPac.responsavelLegal || incomingSnap.responsavelLegal);
+        if (respUpd) mergedPac.responsavelLegal = respUpd;
+      }
+
+      // NUNCA grava em `public.pacientes` a partir de chamada anônima!
+      // Preserva integralmente orcamento, financeiro, clinica, clausulas, assinaturas e metadados originais de `curSnap`.
+      const nextSnap = {
+        ...curSnap,
+        paciente: mergedPac,
+      };
+
+      const { error: updSnapErr } = await supabase.from("documentos_clinicos").update({
+        itens: nextSnap,
+        atualizado_em: new Date().toISOString(),
+      }).eq("id", doc.id);
+
+      if (updSnapErr) {
+        return json({ ok: false, error: "Não foi possível atualizar os dados complementares do contrato pendente." }, 409);
+      }
+
+      const versaoHashPosUpd = await gerarHashVersaoContrato(doc, nextSnap);
 
       return json({
         ok: true,
         id: doc.id,
+        versaoContrato: String(nextSnap.versao || "1.0"),
+        versaoHash: versaoHashPosUpd,
         snapshot: sanitizarSnapshotPublicoContrato(nextSnap),
       });
     }
@@ -2624,14 +2845,40 @@ Deno.serve(async (req) => {
       const documentHash = await gerarHashConteudo(doc.conteudo || JSON.stringify(doc.itens || {}));
 
       const existingItens = typeof doc.itens === "object" && doc.itens ? doc.itens : {};
-      const updatedSnapshot: Record<string, any> = await hidratarPacienteContratoServidor(
+      const hidSignRes = await hidratarPacienteContratoServidor(
         supabase,
         doc,
         { ...existingItens },
         { isAssinado: false }
       );
+      const updatedSnapshot: Record<string, any> = hidSignRes.snapshot;
       if (!updatedSnapshot.token && tokenArmazenado) {
         updatedSnapshot.token = tokenArmazenado;
+      }
+
+      // Garantia de correspondência exata entre a versão exibida ao paciente e a versão assinada/PDF final:
+      // (campos opcionais para compatibilidade retroativa com frontend anterior durante deploy zero-downtime)
+      const versaoAtualDoc = String(updatedSnapshot.versao || doc.itens?.versao || "1.0");
+      if (body.versaoExibida !== undefined && String(body.versaoExibida).trim() !== "") {
+        if (String(body.versaoExibida).trim() !== versaoAtualDoc) {
+          return json({
+            ok: false,
+            code: "OUTDATED_CONTRACT_VERSION",
+            error: `Este contrato foi retificado para a versão ${versaoAtualDoc}. Recarregue a página para conferir os termos atualizados antes de assinar.`,
+            versaoAtual: versaoAtualDoc,
+          }, 409);
+        }
+      }
+      const versaoHashServidor = await gerarHashVersaoContrato(doc, updatedSnapshot);
+      if (body.versaoHashExibida !== undefined && String(body.versaoHashExibida).trim() !== "") {
+        if (String(body.versaoHashExibida).trim() !== versaoHashServidor) {
+          return json({
+            ok: false,
+            code: "OUTDATED_CONTRACT_VERSION",
+            error: "Os termos deste contrato foram atualizados pela clínica após o carregamento da página. Recarregue a página para conferir a versão vigente antes de assinar.",
+            versaoAtual: versaoAtualDoc,
+          }, 409);
+        }
       }
 
       const targetPacId = doc.paciente_id || updatedSnapshot.pacienteId || updatedSnapshot.paciente?.id || doc.itens?.pacienteId;
@@ -2768,6 +3015,8 @@ Deno.serve(async (req) => {
         rg: rg || undefined,
         email: email || undefined,
         documentHash,
+        versaoAssinada: versaoAtualDoc,
+        versaoHash: versaoHashServidor,
       };
 
       if (body.termoUsoImagem) {
@@ -3105,12 +3354,13 @@ Deno.serve(async (req) => {
         }
       }
 
-      const snapPdfRetorno = await hidratarPacienteContratoServidor(
+      const hidPdfRes = await hidratarPacienteContratoServidor(
         supabase,
         doc,
         doc.itens ? { ...doc.itens } : {},
         { isAssinado: isAssinadoPaciente }
       );
+      const snapPdfRetorno = hidPdfRes.snapshot;
 
       return json({
         ok: true,
