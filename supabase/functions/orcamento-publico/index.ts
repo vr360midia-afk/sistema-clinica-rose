@@ -1714,6 +1714,7 @@ Deno.serve(async (req) => {
             const { data: updDoc, error: updDocErr } = await supabase
               .from("documentos_clinicos")
               .update({
+                user_id: contratoExistente.user_id || row.user_id || null,
                 paciente_id: row.paciente_id || null,
                 paciente_nome: pacienteDados.nome,
                 titulo: "Contrato Odontológico - " + pacienteDados.nome + " (" + contratoId + ")",
@@ -1731,6 +1732,7 @@ Deno.serve(async (req) => {
           const { data: insDoc, error: insDocErr } = await supabase
             .from("documentos_clinicos")
             .insert({
+              user_id: row.user_id || null,
               identificador: contratoId,
               paciente_id: row.paciente_id || null,
               paciente_nome: pacienteDados.nome,

@@ -2,31 +2,17 @@ import React from 'react';
 import { FlaskConical } from 'lucide-react';
 
 /**
- * Detecta se a aplicação está rodando em ambiente de HOMOLOGAÇÃO / PREVIEW ISOLADO.
- * Nunca exibe no domínio de produção oficial (app.lentesemresinamaceio.com.br).
+ * Detecta se a aplicação foi compilada para o ambiente de HOMOLOGAÇÃO ISOLADA.
+ * Usa exclusivamente a flag de build `import.meta.env.VITE_APP_ENV === 'homologacao'`
+ * para que o Vite/Rollup elimine completamente (dead-code elimination) qualquer
+ * referência de homologação do bundle oficial de produção.
  */
 export function isAmbienteHomologacao(): boolean {
-  const envApp = String(import.meta.env.VITE_APP_ENV || '').toLowerCase();
-  const supaUrl = String(import.meta.env.VITE_SUPABASE_URL || '').toLowerCase();
-  if (envApp === 'homologacao' || supaUrl.includes('fsroaymkuopapwlnknhl')) {
-    return true;
-  }
-  if (typeof window !== 'undefined') {
-    const host = window.location.hostname.toLowerCase();
-    if (
-      host.endsWith('.pages.dev') ||
-      host.includes('homolog') ||
-      host === 'localhost' ||
-      host === '127.0.0.1'
-    ) {
-      return !host.includes('app.lentesemresinamaceio.com.br');
-    }
-  }
-  return false;
+  return import.meta.env.VITE_APP_ENV === 'homologacao';
 }
 
 export const HomologacaoBanner: React.FC = () => {
-  if (!isAmbienteHomologacao()) return null;
+  if (import.meta.env.VITE_APP_ENV !== 'homologacao') return null;
 
   return (
     <div

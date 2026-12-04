@@ -48,39 +48,21 @@ ALTER TABLE public.orcamento_descontos_confirmacoes ENABLE ROW LEVEL SECURITY;
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
-    EXECUTE 'GRANT SELECT, INSERT, UPDATE, DELETE ON public.orcamento_descontos_confirmacoes TO authenticated';
-    IF NOT EXISTS (
-      SELECT 1 FROM pg_policies
-      WHERE schemaname = 'public'
-        AND tablename = 'orcamento_descontos_confirmacoes'
-        AND policyname = 'orc_desc_conf_select_authenticated'
-    ) THEN
-      EXECUTE 'CREATE POLICY "orc_desc_conf_select_authenticated" ON public.orcamento_descontos_confirmacoes FOR SELECT TO authenticated USING (true)';
-    END IF;
-    IF NOT EXISTS (
-      SELECT 1 FROM pg_policies
-      WHERE schemaname = 'public'
-        AND tablename = 'orcamento_descontos_confirmacoes'
-        AND policyname = 'orc_desc_conf_insert_authenticated'
-    ) THEN
-      EXECUTE 'CREATE POLICY "orc_desc_conf_insert_authenticated" ON public.orcamento_descontos_confirmacoes FOR INSERT TO authenticated WITH CHECK (true)';
-    END IF;
-    IF NOT EXISTS (
-      SELECT 1 FROM pg_policies
-      WHERE schemaname = 'public'
-        AND tablename = 'orcamento_descontos_confirmacoes'
-        AND policyname = 'orc_desc_conf_update_authenticated'
-    ) THEN
-      EXECUTE 'CREATE POLICY "orc_desc_conf_update_authenticated" ON public.orcamento_descontos_confirmacoes FOR UPDATE TO authenticated USING (true) WITH CHECK (true)';
-    END IF;
-    IF NOT EXISTS (
-      SELECT 1 FROM pg_policies
-      WHERE schemaname = 'public'
-        AND tablename = 'orcamento_descontos_confirmacoes'
-        AND policyname = 'orc_desc_conf_delete_authenticated'
-    ) THEN
-      EXECUTE 'CREATE POLICY "orc_desc_conf_delete_authenticated" ON public.orcamento_descontos_confirmacoes FOR DELETE TO authenticated USING (true)';
-    END IF;
+    -- Auditoria é somente leitura para a clínica autenticada (escrita exclusiva via trigger SECURITY DEFINER)
+    EXECUTE 'REVOKE INSERT, UPDATE, DELETE ON public.orcamento_descontos_confirmacoes FROM authenticated';
+    EXECUTE 'GRANT SELECT ON public.orcamento_descontos_confirmacoes TO authenticated';
+
+    -- Remove políticas antigas permissivas, se existirem
+    EXECUTE 'DROP POLICY IF EXISTS "orc_desc_conf_select_authenticated" ON public.orcamento_descontos_confirmacoes';
+    EXECUTE 'DROP POLICY IF EXISTS "orc_desc_conf_insert_authenticated" ON public.orcamento_descontos_confirmacoes';
+    EXECUTE 'DROP POLICY IF EXISTS "orc_desc_conf_update_authenticated" ON public.orcamento_descontos_confirmacoes';
+    EXECUTE 'DROP POLICY IF EXISTS "orc_desc_conf_delete_authenticated" ON public.orcamento_descontos_confirmacoes';
+
+    -- Herda estritamente a política RLS multi-clínica da tabela pai public.orcamentos
+    EXECUTE 'CREATE POLICY "orc_desc_conf_select_authenticated" ON public.orcamento_descontos_confirmacoes FOR SELECT TO authenticated USING (EXISTS (SELECT 1 FROM public.orcamentos o WHERE o.id = orcamento_descontos_confirmacoes.orcamento_id))';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+    EXECUTE 'REVOKE ALL ON public.orcamento_descontos_confirmacoes FROM anon';
   END IF;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
     EXECUTE 'GRANT ALL ON public.orcamento_descontos_confirmacoes TO service_role';
