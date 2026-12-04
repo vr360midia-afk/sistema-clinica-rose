@@ -2917,11 +2917,13 @@ export default function AssinarContrato() {
 
                         <div className="flex items-center justify-center gap-2 pt-1">
                           {isImagemAssinaturaValida(snapshot.assinaturaPaciente?.assinaturaData) ? (
-                            <img
-                              src={snapshot.assinaturaPaciente!.assinaturaData}
-                              alt="Assinatura Paciente"
-                              className="max-h-14 max-w-[190px] w-auto h-auto object-contain border-b border-slate-300 pb-1"
-                            />
+                            <div className="inline-flex items-center justify-center bg-white rounded-md px-3 py-1.5 border border-slate-200 shadow-2xs">
+                              <img
+                                src={snapshot.assinaturaPaciente!.assinaturaData}
+                                alt="Assinatura Paciente"
+                                className="max-h-14 max-w-[190px] w-auto h-auto object-contain"
+                              />
+                            </div>
                           ) : (
                             <span className="text-[10px] italic text-slate-500 border-b border-slate-300 pb-1 px-2">
                               Assinatura eletrônica registrada (imagem gráfica indisponível)
@@ -3034,11 +3036,13 @@ export default function AssinarContrato() {
 
                         {isImagemAssinaturaValida(snapshot.assinaturaDentista?.assinaturaData) ? (
                           <div className="flex items-center justify-center pt-1">
-                            <img
-                              src={snapshot.assinaturaDentista!.assinaturaData}
-                              alt="Assinatura Dentista"
-                              className="max-h-14 max-w-[200px] w-auto h-auto object-contain border-b border-slate-300 pb-1"
-                            />
+                            <div className="inline-flex items-center justify-center bg-white rounded-md px-3 py-1.5 border border-slate-200 shadow-2xs">
+                              <img
+                                src={snapshot.assinaturaDentista!.assinaturaData}
+                                alt="Assinatura Dentista"
+                                className="max-h-14 max-w-[200px] w-auto h-auto object-contain"
+                              />
+                            </div>
                           </div>
                         ) : (
                           <div className="flex items-center justify-center pt-1">
