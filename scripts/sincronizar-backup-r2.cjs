@@ -148,6 +148,15 @@ function createBackend(mirrorDir) {
         walk(root);
         return keys.sort();
       },
+      async putRaw(key, buf) {
+        const dest = path.join(root, key);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.writeFileSync(dest, buf);
+        return { status: 200, text: '' };
+      },
+      async testUnauthenticatedGet(key) {
+        return { status: 403 };
+      },
       async deleteObject(key) {
         const dest = path.join(root, key);
         if (fs.existsSync(dest)) fs.unlinkSync(dest);
@@ -232,6 +241,17 @@ function createBackend(mirrorDir) {
         token = nextMatch[1];
       }
       return keys.sort();
+    },
+    async putRaw(key, buf) {
+      const res = await r2Request({ method: 'PUT', endpoint, bucket, key, body: buf, accessKeyId, secretAccessKey });
+      const text = await res.text().catch(() => '');
+      return { status: res.status, text };
+    },
+    async testUnauthenticatedGet(key) {
+      const cleanEndpoint = endpoint.replace(/\/$/, '');
+      const res = await fetch(`${cleanEndpoint}/${bucket}/${encodeS3Path(key)}`, { method: 'GET' });
+      const text = await res.text().catch(() => '');
+      return { status: res.status, text: text.slice(0, 140) };
     },
     async deleteObject(key) {
       const res = await r2Request({ method: 'DELETE', endpoint, bucket, key, accessKeyId, secretAccessKey });
@@ -365,19 +385,48 @@ async function run() {
     for (const prefix of prefixesToTest) {
       const probeKey = `${prefix}/bucket-lock-probe-${stamp}.txt`;
       const probeBody = Buffer.from(`PROBE FICTICIO WORM BUCKET LOCK (${prefix}) ${new Date().toISOString()}\n`, 'utf8');
+      const expectedHash = sha256Hex(probeBody);
+
+      // 1. Gravar objeto fictício de 1ª escrita
       await backend.putImmutable(probeKey, probeBody);
+
+      // 2. Confirmar que o bucket é PRIVADO (GET público sem assinatura SigV4 deve falhar com 400/403)
+      const unauthRes = await backend.testUnauthenticatedGet(probeKey);
+      const isPrivate = unauthRes.status === 400 || unauthRes.status === 401 || unauthRes.status === 403;
+      console.log(`🔐 Privacidade [${prefix}/] -> GET não autenticado retornou HTTP ${unauthRes.status} (privado=${isPrivate})`);
+      if (!isPrivate) {
+        throw new Error(`ALERTA CRÍTICO: Bucket parece estar público! GET sem credenciais retornou HTTP ${unauthRes.status}`);
+      }
+
+      // 3. Testar bloqueio de EXCLUSÃO (DELETE) pelo Bucket Lock WORM (Cloudflare R2 retorna HTTP 409/403)
       const delRes = await backend.deleteObject(probeKey);
-      const deleteBlocked = delRes.status === 403 || delRes.status === 405;
+      const deleteBlocked = delRes.status === 403 || delRes.status === 405 || delRes.status === 409;
+      const stillExistsAfterDel = await backend.exists(probeKey);
       console.log(
-        `🔒 Bucket Lock [${prefix}/] -> objeto fictício ${probeKey}: DELETE retornou HTTP ${delRes.status} (bloqueado=${deleteBlocked})`
+        `🔒 Bucket Lock DELETE [${prefix}/] -> ${probeKey}: retornou HTTP ${delRes.status} (bloqueado=${deleteBlocked}, objetoPreservado=${stillExistsAfterDel})`
       );
-      if (!deleteBlocked) {
+      if (!deleteBlocked || !stillExistsAfterDel) {
         throw new Error(
-          `ALERTA CRÍTICO: Bucket Lock NÃO bloqueou exclusão em ${probeKey} (HTTP ${delRes.status}). Verifique as regras de Bucket Lock no painel R2.`
+          `ALERTA CRÍTICO: Bucket Lock NÃO bloqueou exclusão em ${probeKey} (HTTP ${delRes.status}, exists=${stillExistsAfterDel}).`
+        );
+      }
+
+      // 4. Testar bloqueio de SOBRESCRITA (PUT com conteúdo diferente na mesma chave) pelo Bucket Lock WORM
+      const overwriteBody = Buffer.from(`TENTATIVA_SOBRESCRITA_INDEVIDA_${stamp}\n`, 'utf8');
+      const owRes = await backend.putRaw(probeKey, overwriteBody);
+      const overwriteBlocked = owRes.status === 403 || owRes.status === 405 || owRes.status === 409;
+      const readBack = await backend.get(probeKey);
+      const intactAfterAttempt = sha256Hex(readBack) === expectedHash;
+      console.log(
+        `🔒 Bucket Lock OVERWRITE [${prefix}/] -> PUT retornou HTTP ${owRes.status} (bloqueado=${overwriteBlocked}, conteudoOriginalIntacto=${intactAfterAttempt})`
+      );
+      if (!overwriteBlocked || !intactAfterAttempt) {
+        throw new Error(
+          `ALERTA CRÍTICO: Bucket Lock NÃO bloqueou sobrescrita em ${probeKey} (HTTP ${owRes.status}, intact=${intactAfterAttempt}).`
         );
       }
     }
-    console.log('✅ Bucket Locks (WORM) comprovados no servidor Cloudflare R2 em todos os prefixos testados!');
+    console.log('✅ Privacidade + Bucket Locks (WORM: DELETE e OVERWRITE bloqueados) comprovados no Cloudflare R2 real!');
     return;
   }
 
