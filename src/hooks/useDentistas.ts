@@ -1,7 +1,9 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useCallback } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/hooks/use-toast';
+import { broadcastTableChange } from '@/lib/queryClient';
 
 export interface Dentista {
   id: string;
@@ -14,30 +16,36 @@ export interface Dentista {
 }
 
 export const useDentistas = () => {
-  const { user, clinicaId } = useAuth();
+  const { clinicaId } = useAuth();
   const { toast } = useToast();
-  const [dentistas, setDentistas] = useState<Dentista[]>([]);
-  const [loading, setLoading] = useState(false);
+  const qc = useQueryClient();
+
+  const queryKey = ['dentistas', clinicaId] as const;
+
+  const { data: dentistas = [], isLoading: loading } = useQuery<Dentista[]>({
+    queryKey,
+    enabled: Boolean(clinicaId),
+    staleTime: 10 * 60 * 1000,
+    gcTime: 15 * 60 * 1000,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('dentistas')
+        .select('*')
+        .eq('user_id', clinicaId!)
+        .order('nome');
+      if (error) {
+        toast({ title: 'Erro ao carregar dentistas', description: error.message, variant: 'destructive' });
+        return [];
+      }
+      return (data || []) as Dentista[];
+    },
+  });
 
   const fetchDentistas = useCallback(async () => {
     if (!clinicaId) return;
-    setLoading(true);
-    const { data, error } = await supabase
-      .from('dentistas')
-      .select('*')
-      .eq('user_id', clinicaId)
-      .order('nome');
-    if (error) {
-      toast({ title: 'Erro ao carregar dentistas', description: error.message, variant: 'destructive' });
-    } else {
-      setDentistas((data || []) as Dentista[]);
-    }
-    setLoading(false);
-  }, [clinicaId, toast]);
-
-  useEffect(() => {
-    fetchDentistas();
-  }, [fetchDentistas]);
+    await qc.invalidateQueries({ queryKey });
+    broadcastTableChange('dentistas', clinicaId);
+  }, [qc, clinicaId]);
 
   const addDentista = async (d: Omit<Dentista, 'id' | 'ativo'> & { ativo?: boolean }) => {
     if (!clinicaId) return;
@@ -79,4 +87,3 @@ export const useDentistas = () => {
 
   return { dentistas, loading, addDentista, updateDentista, deleteDentista, refetch: fetchDentistas };
 };
-

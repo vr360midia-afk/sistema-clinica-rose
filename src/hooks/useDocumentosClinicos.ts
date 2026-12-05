@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useMemo } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/context/AuthContext';
 import { toast } from 'sonner';
+import { broadcastTableChange } from '@/lib/queryClient';
 
 export type DocumentoClinicoTipo = 'prescricao' | 'atestado' | 'contrato';
 
@@ -139,35 +141,69 @@ const isUuid = (val: unknown): val is string =>
 
 export const useDocumentosClinicos = (pacienteId?: string) => {
   const { user, clinicaId } = useAuth();
-  const [documentos, setDocumentos] = useState<DocumentoClinico[]>([]);
-  const [loading, setLoading] = useState(true);
+  const qc = useQueryClient();
+  const scopeId = clinicaId || user?.id || null;
+  const queryKey = useMemo(
+    () => ['documentos_clinicos', scopeId, pacienteId || 'all'] as const,
+    [scopeId, pacienteId]
+  );
+
+  const { data: documentos = [], isLoading: loading } = useQuery<DocumentoClinico[]>({
+    queryKey,
+    enabled: Boolean(user && scopeId),
+    staleTime: 2 * 60 * 1000,
+    gcTime: 10 * 60 * 1000,
+    queryFn: async () => {
+      // Listagens globais sem pacienteId omitem a coluna pesada `conteudo` (HTML completo)
+      // para evitar transferência de dezenas de MB; fichas de um paciente específico
+      // carregam os documentos do paciente sob demanda com limite seguro.
+      const selectCols = pacienteId
+        ? 'id,paciente_id,paciente_nome,tipo,titulo,conteudo,itens,identificador,dentista,assinado_em,assinante_nome,assinatura_data,assinatura_id,dias_afastamento,cid,cfo_link_validacao,cfo_codigo_validacao,cfo_emitido_em,criado_em,atualizado_em,hash_integridade'
+        : 'id,paciente_id,paciente_nome,tipo,titulo,identificador,dentista,assinado_em,assinante_nome,criado_em,atualizado_em,hash_integridade';
+
+      let query = supabase
+        .from('documentos_clinicos')
+        .select(selectCols)
+        .order('criado_em', { ascending: false })
+        .limit(pacienteId ? 50 : 100);
+
+      if (pacienteId) {
+        if (isUuid(pacienteId)) {
+          // Se for UUID, busca tanto pela chave relacional quanto pelo JSON de contingência
+          query = query.or(`paciente_id.eq.${pacienteId},itens->>pacienteId.eq.${pacienteId}`);
+        } else {
+          // Se for ID legado/texto, busca exclusivamente no JSON para evitar erro 22P02 do PostgreSQL
+          query = query.filter('itens->>pacienteId', 'eq', pacienteId);
+        }
+      }
+      const { data, error } = await query;
+      if (error) {
+        console.error('Erro ao carregar documentos clínicos:', error);
+        return [];
+      }
+      return agruparVersoesContrato((data || []).map(rowToDoc));
+    },
+  });
 
   const load = useCallback(async () => {
-    if (!user) {
-      setDocumentos([]);
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    let query = supabase.from('documentos_clinicos').select('*').order('criado_em', { ascending: false });
-    if (pacienteId) {
-      if (isUuid(pacienteId)) {
-        // Se for UUID, busca tanto pela chave relacional quanto pelo JSON de contingência
-        query = query.or(`paciente_id.eq.${pacienteId},itens->>pacienteId.eq.${pacienteId}`);
-      } else {
-        // Se for ID legado/texto, busca exclusivamente no JSON para evitar erro 22P02 do PostgreSQL
-        query = query.filter('itens->>pacienteId', 'eq', pacienteId);
-      }
-    }
-    const { data, error } = await query;
-    if (error) console.error('Erro ao carregar documentos clínicos:', error);
-    setDocumentos(agruparVersoesContrato((data || []).map(rowToDoc)));
-    setLoading(false);
-  }, [user, pacienteId]);
+    if (!scopeId) return;
+    await qc.invalidateQueries({ queryKey: ['documentos_clinicos', scopeId] });
+    broadcastTableChange('documentos_clinicos', scopeId);
+  }, [qc, scopeId]);
 
-  useEffect(() => {
-    load();
-  }, [load]);
+  const carregarDocumentoCompleto = useCallback(async (id: string): Promise<DocumentoClinico | null> => {
+    if (!id) return null;
+    const { data, error } = await supabase
+      .from('documentos_clinicos')
+      .select('*')
+      .eq('id', id)
+      .maybeSingle();
+    if (error || !data) {
+      if (error) console.error('Erro ao carregar documento completo:', error);
+      return null;
+    }
+    return rowToDoc(data);
+  }, []);
 
   const salvarDocumento = async (doc: Partial<DocumentoClinico>) => {
     if (!user) return null;
@@ -296,6 +332,15 @@ export const useDocumentosClinicos = (pacienteId?: string) => {
     await load();
   };
 
-  return { documentos, loading, salvarDocumento, registrarAssinatura, registrarCfo, deleteDocumento, reload: load };
+  return {
+    documentos,
+    loading,
+    salvarDocumento,
+    registrarAssinatura,
+    registrarCfo,
+    deleteDocumento,
+    carregarDocumentoCompleto,
+    reload: load,
+  };
 };
 

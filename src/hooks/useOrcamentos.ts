@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useMemo } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/context/AuthContext';
 import { toast } from 'sonner';
 import { registrarAuditoria } from './useAuditLog';
 import { gerarTokenAcessoOrcamento } from '@/utils/orcamentoEngine';
+import { broadcastTableChange } from '@/lib/queryClient';
 import {
   extrairNegociacaoV3Direta,
   reaisParaCentavos,
@@ -112,27 +114,37 @@ const rowToOrcamento = (row: any): Orcamento | null => {
 
 export const useOrcamentos = (pacienteId?: string) => {
   const { user, clinicaId } = useAuth();
-  const [orcamentos, setOrcamentos] = useState<Orcamento[]>([]);
-  const [loading, setLoading] = useState(true);
+  const qc = useQueryClient();
+  const scopeId = clinicaId || user?.id || null;
+
+  const { data: todosOrcamentos = [], isLoading: loading } = useQuery<Orcamento[]>({
+    queryKey: ['orcamentos', scopeId],
+    enabled: Boolean(user && scopeId),
+    staleTime: 2 * 60 * 1000,
+    gcTime: 10 * 60 * 1000,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('orcamentos')
+        .select('*')
+        .order('criado_em', { ascending: false });
+      if (error) {
+        console.error('Erro ao carregar orçamentos:', error);
+        return [];
+      }
+      return (data || []).map(rowToOrcamento).filter(Boolean) as Orcamento[];
+    },
+  });
+
+  const orcamentos = useMemo(() => {
+    if (!pacienteId) return todosOrcamentos;
+    return todosOrcamentos.filter((o) => o.pacienteId === pacienteId);
+  }, [todosOrcamentos, pacienteId]);
 
   const load = useCallback(async () => {
-    if (!user) {
-      setOrcamentos([]);
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    let query = supabase.from('orcamentos').select('*').order('criado_em', { ascending: false });
-    if (pacienteId) query = query.eq('paciente_id', pacienteId);
-    const { data, error } = await query;
-    if (error) console.error('Erro ao carregar orçamentos:', error);
-    setOrcamentos((data || []).map(rowToOrcamento).filter(Boolean) as Orcamento[]);
-    setLoading(false);
-  }, [user, pacienteId]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
+    if (!scopeId) return;
+    await qc.invalidateQueries({ queryKey: ['orcamentos', scopeId] });
+    broadcastTableChange('orcamentos', scopeId);
+  }, [qc, scopeId]);
 
   const saveOrcamento = async (o: Partial<Orcamento> & { itens: OrcamentoItem[] }) => {
     if (!user) return;

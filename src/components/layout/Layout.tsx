@@ -3,7 +3,6 @@ import Header from './Header';
 import Sidebar from './Sidebar';
 import { useBackupAutomatico } from '@/hooks/useBackupAutomatico';
 import { CommandPalette } from './CommandPalette';
-import { motion, AnimatePresence } from 'framer-motion';
 import { useLocation, Link } from 'react-router-dom';
 import { Home, Users, Calendar, CalendarCheck2, Menu } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -27,18 +26,12 @@ const Layout = ({ children }: LayoutProps) => {
       <div className="flex-1 flex flex-col min-w-0 w-full lg:pl-60 overflow-x-hidden">
         <Header onMenuToggle={toggleSidebar} />
         <main className="flex-1 overflow-x-hidden w-full px-3.5 sm:px-6 py-4 sm:py-6 pb-28 lg:pb-12 pb-mobile-nav safe-left safe-right">
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={location.pathname}
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-              transition={{ duration: 0.3 }}
-              className="w-full max-w-7xl mx-auto h-full min-w-0"
-            >
-              {children}
-            </motion.div>
-          </AnimatePresence>
+          <div
+            key={location.pathname}
+            className="w-full max-w-7xl mx-auto h-full min-w-0 animate-in fade-in duration-200"
+          >
+            {children}
+          </div>
         </main>
       </div>
 

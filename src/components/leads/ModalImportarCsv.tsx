@@ -1,6 +1,4 @@
 import React, { useState, useRef } from 'react';
-import * as XLSX from 'xlsx';
-import { read as xlsxRead, utils as xlsxUtils } from 'xlsx';
 import {
   Dialog,
   DialogContent,
@@ -32,12 +30,11 @@ import {
 } from '@/services/novosLeadsService';
 import { toast } from 'sonner';
 
-// Utilitário para resolver com segurança as funções da biblioteca SheetJS
-// independente de ambientes CJS, ESM ou minificação do Vite/Rollup
-const getSheetJs = () => {
-  const mod = XLSX as any;
-  const readFn = xlsxRead || mod?.read || mod?.default?.read;
-  const utilsObj = xlsxUtils || mod?.utils || mod?.default?.utils;
+// Utilitário para carregar SheetJS sob demanda apenas quando o usuário importa planilha Excel
+const getSheetJs = async () => {
+  const mod: any = await import('xlsx');
+  const readFn = mod?.read || mod?.default?.read;
+  const utilsObj = mod?.utils || mod?.default?.utils;
   return { read: readFn, utils: utilsObj };
 };
 
@@ -158,7 +155,7 @@ export default function ModalImportarCsv({
       // 1. Se for Excel (.xlsx, .xls), tenta prioritariamente SheetJS com leitura binária segura
       if (isExcelFile) {
         try {
-          const { read, utils } = getSheetJs();
+          const { read, utils } = await getSheetJs();
           if (typeof read === 'function' && utils && typeof utils.sheet_to_json === 'function') {
             const buffer = await file.arrayBuffer();
             const workbook = read(buffer, { type: 'array', cellDates: true });
@@ -194,7 +191,7 @@ export default function ModalImportarCsv({
         // Se ainda não tiver linhas (e for arquivo que não é puro texto), tenta SheetJS com array buffer
         if (rows.length === 0) {
           try {
-            const { read, utils } = getSheetJs();
+            const { read, utils } = await getSheetJs();
             if (typeof read === 'function' && utils && typeof utils.sheet_to_json === 'function') {
               const buffer = await file.arrayBuffer();
               const workbook = read(buffer, { type: 'array', cellDates: true });

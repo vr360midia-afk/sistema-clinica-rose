@@ -112,18 +112,13 @@ export async function curarEGerarPdfOficial5Paginas(
     const freshBlob = await generateHtmlPdfBlob(html);
     if (!freshBlob || freshBlob.size < 80_000) return null;
 
-    // Persiste no Supabase Storage para garantir que futuros downloads e visualizadores recebam os 5 páginas
+    // Persiste exclusivamente no caminho canônico (Contrato_Assinado_<ID>.pdf),
+    // eliminando a duplicação redundante de contrato_formalizado.pdf em novos uploads
+    // e mantendo 100% de compatibilidade de leitura com caminhos históricos via obterCaminhosCandidatosStorage().
     try {
       await supabase.storage
         .from('documentos-pacientes')
         .upload(pathAlvo, freshBlob, {
-          contentType: 'application/pdf',
-          upsert: true,
-        });
-
-      await supabase.storage
-        .from('documentos-pacientes')
-        .upload(`contratos/${cleanId}/contrato_formalizado.pdf`, freshBlob, {
           contentType: 'application/pdf',
           upsert: true,
         });

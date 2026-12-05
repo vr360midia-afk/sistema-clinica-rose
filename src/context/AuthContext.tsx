@@ -1,7 +1,9 @@
 
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { User, Session } from '@supabase/supabase-js';
 import { supabase } from '@/integrations/supabase/client';
+import { clearClinicalQueryCache } from '@/lib/queryClient';
+import { supabaseService } from '@/services/supabaseService';
 
 interface AuthContextType {
   user: User | null;
@@ -29,6 +31,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
   const [clinicaId, setClinicaId] = useState<string | null>(null);
+  const lastUserIdRef = useRef<string | null>(null);
+  const lastClinicaIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     // Atualiza a sessão e garante que tokens renovados sejam aplicados,
@@ -52,6 +56,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       }
 
+      const incomingUserId = activeSession?.user?.id || null;
+
+      // Isolamento estrito multi-usuário / multi-clínica: limpa todo o cache em memória ao sair ou trocar de conta
+      if (lastUserIdRef.current && lastUserIdRef.current !== incomingUserId) {
+        clearClinicalQueryCache();
+        supabaseService.clearSessionCache();
+      }
+      lastUserIdRef.current = incomingUserId;
+
       setSession(activeSession);
       setUser((prevUser) => {
         if (!activeSession?.user) return null;
@@ -69,19 +82,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (activeSession?.user?.id) {
         const cacheClinicaKey = `dental_clinica_id_${activeSession.user.id}`;
         const cachedClinica = localStorage.getItem(cacheClinicaKey);
+        let resolvedClinicaId: string;
         if (cachedClinica) {
-          setClinicaId(cachedClinica);
+          resolvedClinicaId = cachedClinica;
         } else {
           try {
             const { data, error } = await supabase.rpc('clinica_id');
             const finalId = data && !error ? (data as string) : activeSession.user.id;
             localStorage.setItem(cacheClinicaKey, finalId);
-            setClinicaId(finalId);
+            resolvedClinicaId = finalId;
           } catch {
-            setClinicaId(activeSession.user.id);
+            resolvedClinicaId = activeSession.user.id;
           }
         }
+        if (lastClinicaIdRef.current && lastClinicaIdRef.current !== resolvedClinicaId) {
+          clearClinicalQueryCache();
+          supabaseService.clearSessionCache();
+        }
+        lastClinicaIdRef.current = resolvedClinicaId;
+        setClinicaId(resolvedClinicaId);
       } else {
+        lastClinicaIdRef.current = null;
         setClinicaId(null);
       }
       setLoading(false);
@@ -131,6 +152,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const signOut = async () => {
+    clearClinicalQueryCache();
+    supabaseService.clearSessionCache();
+    lastUserIdRef.current = null;
+    lastClinicaIdRef.current = null;
     await supabase.auth.signOut();
   };
 

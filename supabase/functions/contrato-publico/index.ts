@@ -2372,7 +2372,8 @@ async function executarArquivamentoPdfServidor(
       await supabase.storage.createBucket("documentos-pacientes", { public: false });
     } catch (_) {}
 
-    // 4. Armazenar o PDF em bucket privado tanto no nome canônico quanto em contrato_formalizado.pdf
+    // 4. Armazenar o PDF em bucket privado exclusivamente no caminho canônico (sem duplicação em novos arquivos;
+    // leitura de caminhos históricos contrato_formalizado.pdf permanece integralmente preservada)
     const { error: uploadErr } = await supabase.storage
       .from("documentos-pacientes")
       .upload(canonicalPath, pdfBytes, {
@@ -2381,15 +2382,6 @@ async function executarArquivamentoPdfServidor(
       });
 
     if (uploadErr) throw uploadErr;
-
-    try {
-      await supabase.storage
-        .from("documentos-pacientes")
-        .upload(formalizadoPath, pdfBytes, {
-          contentType: "application/pdf",
-          upsert: true,
-        });
-    } catch (_) {}
 
     // 5. Confirmar a existência do arquivo gerando URL assinada
     const { data: signedData, error: signErr } = await supabase.storage
@@ -3872,10 +3864,11 @@ Deno.serve(async (req) => {
         }
       }
 
-      // Upload do arquivo para o bucket privado (versão sufixo e canônica)
+      // Upload único do arquivo no caminho canônico do bucket privado (elimina duplicidade em novos uploads;
+      // caminhos legados continuam suportados na leitura)
       const { error: uploadErr } = await supabase.storage
         .from("documentos-pacientes")
-        .upload(filePath, pdfBytes, {
+        .upload(canonicalPath, pdfBytes, {
           contentType: "application/pdf",
           upsert: true,
         });
@@ -3883,15 +3876,6 @@ Deno.serve(async (req) => {
       if (uploadErr) {
         throw uploadErr;
       }
-
-      try {
-        await supabase.storage
-          .from("documentos-pacientes")
-          .upload(canonicalPath, pdfBytes, {
-            contentType: "application/pdf",
-            upsert: true,
-          });
-      } catch (_) {}
 
       // Gera URL assinada de curta duração (300 segundos = 5 minutos)
       const { data: signedData } = await supabase.storage

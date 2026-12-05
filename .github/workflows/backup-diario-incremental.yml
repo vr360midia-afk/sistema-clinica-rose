@@ -1,0 +1,63 @@
+name: Backup Centralizado Criptografado e Incremental
+
+on:
+  schedule:
+    # Diariamente às 06:00 UTC (03:00 Horário de Brasília)
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+    inputs:
+      ambiente:
+        description: 'Ambiente alvo do backup'
+        required: true
+        default: 'homologacao'
+        type: choice
+        options:
+          - homologacao
+          - producao
+
+jobs:
+  backup-incremental:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Restaurar pool incremental de arquivos do Storage (evita re-download de PDFs imutáveis)
+        uses: actions/cache@v4
+        with:
+          path: backups/centralizado-${{ github.event.inputs.ambiente || 'homologacao' }}
+          key: backup-pool-${{ github.event.inputs.ambiente || 'homologacao' }}-${{ github.run_id }}
+          restore-keys: |
+            backup-pool-${{ github.event.inputs.ambiente || 'homologacao' }}-
+
+      - name: Executar Backup Centralizado Criptografado e Incremental
+        env:
+          SUPABASE_URL: ${{ (github.event.inputs.ambiente == 'producao') && secrets.PROD_SUPABASE_URL || secrets.HOMOLOG_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ (github.event.inputs.ambiente == 'producao') && secrets.PROD_SUPABASE_SERVICE_ROLE_KEY || secrets.HOMOLOG_SUPABASE_SERVICE_ROLE_KEY }}
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+        run: |
+          if [ "${{ github.event.inputs.ambiente }}" = "producao" ]; then
+            node scripts/backup-centralizado-incremental.cjs --allow-prod --out=backups/centralizado-producao
+          else
+            node scripts/backup-centralizado-incremental.cjs --out=backups/centralizado-homologacao
+          fi
+
+      - name: Validar Integridade e Restauração do Backup
+        env:
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+        run: |
+          npm ci --ignore-scripts
+          node scripts/validar-restauracao-backup.cjs --dir=backups/centralizado-${{ github.event.inputs.ambiente || 'homologacao' }}
+
+      - name: Arquivar Snapshot Criptografado (Retenção 30 dias)
+        uses: actions/upload-artifact@v4
+        with:
+          name: backup-criptografado-${{ github.event.inputs.ambiente || 'homologacao' }}-${{ github.run_number }}
+          path: backups/centralizado-${{ github.event.inputs.ambiente || 'homologacao' }}/snapshots
+          retention-days: 30

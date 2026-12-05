@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/context/AuthContext';
 
@@ -38,26 +39,30 @@ export const registrarAuditoria = async (params: {
   }
 };
 
-export const useAuditLog = (limit = 100) => {
+export const useAuditLog = (initialLimit = 50) => {
   const { user, clinicaId } = useAuth();
-  const [entries, setEntries] = useState<AuditEntry[]>([]);
-  const [loading, setLoading] = useState(true);
+  const qc = useQueryClient();
+  const [limit, setLimit] = useState(initialLimit);
+  const scopeId = clinicaId || user?.id || null;
 
-  const load = useCallback(async () => {
-    if (!user) {
-      setEntries([]);
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    const { data, error } = await supabase
-      .from('audit_logs')
-      .select('*')
-      .order('criado_em', { ascending: false })
-      .limit(limit);
-    if (error) console.error('Erro ao carregar auditoria:', error);
-    setEntries(
-      (data || []).map((r: any) => ({
+  const { data, isLoading: loading } = useQuery<{ entries: AuditEntry[]; hasMore: boolean }>({
+    queryKey: ['audit_logs', scopeId, limit],
+    enabled: Boolean(user && scopeId),
+    staleTime: 2 * 60 * 1000,
+    queryFn: async () => {
+      // Seleciona apenas as colunas exibidas na UI (exclui payload JSONB pesado `dados`)
+      const { data: rows, error } = await supabase
+        .from('audit_logs')
+        .select('id, acao, entidade, entidade_id, descricao, ator_email, criado_em')
+        .order('criado_em', { ascending: false })
+        .range(0, limit);
+
+      if (error) {
+        console.error('Erro ao carregar auditoria:', error);
+        return { entries: [], hasMore: false };
+      }
+
+      const list = (rows || []).map((r: any) => ({
         id: r.id,
         acao: r.acao,
         entidade: r.entidade,
@@ -65,15 +70,28 @@ export const useAuditLog = (limit = 100) => {
         descricao: r.descricao,
         atorEmail: r.ator_email,
         criadoEm: new Date(r.criado_em),
-      }))
-    );
-    setLoading(false);
-  }, [user, limit]);
+      }));
 
-  useEffect(() => {
-    load();
-  }, [load]);
+      return {
+        entries: list.slice(0, limit),
+        hasMore: list.length > limit,
+      };
+    },
+  });
 
-  return { entries, loading, reload: load };
+  const load = useCallback(async () => {
+    await qc.invalidateQueries({ queryKey: ['audit_logs', scopeId] });
+  }, [qc, scopeId]);
+
+  const loadMore = useCallback(() => {
+    setLimit((prev) => prev + initialLimit);
+  }, [initialLimit]);
+
+  return {
+    entries: data?.entries ?? [],
+    hasMore: data?.hasMore ?? false,
+    loadMore,
+    loading,
+    reload: load,
+  };
 };
-
