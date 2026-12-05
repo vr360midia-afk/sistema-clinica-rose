@@ -12,7 +12,7 @@ import { useSecurityGate } from '@/context/SecurityContext';
 import { useDentalSystem } from '@/context/DentalSystemContext';
 
 const Lixeira = () => {
-  const { itens, loading, restaurar, excluirDefinitivo, esvaziar } = useLixeira();
+  const { itens, hasMore, loadMore, loading, restaurar, excluirDefinitivo, esvaziar } = useLixeira();
   const { requireMasterPassword } = useSecurityGate();
   const [busca, setBusca] = useState('');
 
@@ -108,6 +108,13 @@ const Lixeira = () => {
                     </div>
                   </div>
                 ))}
+                {hasMore && (
+                  <div className="pt-3 flex justify-center">
+                    <Button variant="outline" size="sm" onClick={loadMore}>
+                      Carregar mais itens
+                    </Button>
+                  </div>
+                )}
               </div>
             )}
           </CardContent>

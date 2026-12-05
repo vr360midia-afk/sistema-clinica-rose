@@ -99,12 +99,18 @@ export default function CRM() {
       );
     };
 
+    const handleSyncRefresh = () => {
+      void fetchLeads(true);
+    };
+
     window.addEventListener('clinic:crm_leads_realtime', handleLeadRealtime);
     window.addEventListener('clinic:crm_messages_realtime', handleMsgRealtime);
+    window.addEventListener('clinic:crm_leads_sync_refresh', handleSyncRefresh);
 
     return () => {
       window.removeEventListener('clinic:crm_leads_realtime', handleLeadRealtime);
       window.removeEventListener('clinic:crm_messages_realtime', handleMsgRealtime);
+      window.removeEventListener('clinic:crm_leads_sync_refresh', handleSyncRefresh);
     };
   }, []);
 

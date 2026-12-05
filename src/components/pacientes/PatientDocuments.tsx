@@ -53,6 +53,8 @@ const PatientDocuments = ({ patient }: PatientDocumentsProps) => {
   const [tipo, setTipo] = useState<TipoDocumento>('exame');
   const [analisando, setAnalisando] = useState<string[]>([]);
 
+  const [showAllDocs, setShowAllDocs] = useState(false);
+  const [visibleDocs, setVisibleDocs] = useState(20);
   const patientDocuments = documentos.filter((d) => d.pacienteId === patient?.id);
 
   const handleNewDocument = () => inputRef.current?.click();
@@ -451,7 +453,7 @@ const PatientDocuments = ({ patient }: PatientDocumentsProps) => {
         />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {patientDocuments.map((documento: any) => (
+          {(showAllDocs ? patientDocuments : patientDocuments.slice(0, visibleDocs)).map((documento: any) => (
             <Card key={documento.id} className="hover:shadow-md transition-shadow">
               <CardContent className="p-4">
                 <div className="flex items-start justify-between mb-3">
@@ -555,6 +557,13 @@ const PatientDocuments = ({ patient }: PatientDocumentsProps) => {
               </CardContent>
             </Card>
           ))}
+          {!showAllDocs && patientDocuments.length > visibleDocs && (
+            <div className="col-span-full flex justify-center pt-2">
+              <Button variant="outline" size="sm" onClick={() => setVisibleDocs((v) => v + 20)}>
+                Carregar mais documentos ({visibleDocs} de {patientDocuments.length})
+              </Button>
+            </div>
+          )}
         </div>
       )}
     </div>
