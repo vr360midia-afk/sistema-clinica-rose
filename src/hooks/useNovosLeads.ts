@@ -1,5 +1,4 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { supabase } from '@/integrations/supabase/client';
 import { NovoLead, StatusNovoLead, AlertasAgendamento, FollowUpItem } from '@/types/novosLeads';
 import { novosLeadsService, parseDbLeadParaNovoLead } from '@/services/novosLeadsService';
 import { toast } from 'sonner';
@@ -27,52 +26,27 @@ export function useNovosLeads() {
   useEffect(() => {
     carregarLeads();
 
-    // Inscrição Realtime no Supabase para receber novos leads da Meta instantaneamente
-    const canal = supabase
-      .channel('novos_leads_live_feed')
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'crm_leads' },
-        (payload) => {
-          const novoDb = payload.new;
-          if (!novoDb) return;
-          const novoLead = parseDbLeadParaNovoLead(novoDb);
+    // Reutiliza eventos do canal Realtime consolidado (useClinicRealtimeSync) sem abrir canal WebSocket duplicado
+    const handleRealtimeLead = (ev: Event) => {
+      const detail = (ev as CustomEvent).detail || {};
+      if (detail.eventType === 'INSERT' && detail.new) {
+        const novoLead = parseDbLeadParaNovoLead(detail.new);
+        toast.success(`🎉 Novo Lead Recebido: ${novoLead.nome}!`, {
+          description: `Origem: ${novoLead.origem} | ${novoLead.campanha || 'Campanha Meta'}`,
+          duration: 8000,
+        });
+        setLeads((prev) => [novoLead, ...prev.filter((l) => l.id !== novoLead.id)]);
+      } else if (detail.eventType === 'UPDATE' && detail.new) {
+        const leadAtualizado = parseDbLeadParaNovoLead(detail.new);
+        setLeads((prev) => prev.map((l) => (l.id === leadAtualizado.id ? leadAtualizado : l)));
+      } else if (detail.eventType === 'DELETE' && detail.old?.id) {
+        setLeads((prev) => prev.filter((l) => l.id !== detail.old.id));
+      }
+    };
 
-          toast.success(`🎉 Novo Lead Recebido: ${novoLead.nome}!`, {
-            description: `Origem: ${novoLead.origem} | ${novoLead.campanha || 'Campanha Meta'}`,
-            duration: 8000,
-          });
-
-          setLeads((prev) => [novoLead, ...prev.filter((l) => l.id !== novoLead.id)]);
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'crm_leads' },
-        (payload) => {
-          const atualizadoDb = payload.new;
-          if (!atualizadoDb) return;
-          const leadAtualizado = parseDbLeadParaNovoLead(atualizadoDb);
-
-          setLeads((prev) =>
-            prev.map((l) => (l.id === leadAtualizado.id ? leadAtualizado : l))
-          );
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: 'DELETE', schema: 'public', table: 'crm_leads' },
-        (payload) => {
-          const deletadoId = (payload.old as any)?.id;
-          if (deletadoId) {
-            setLeads((prev) => prev.filter((l) => l.id !== deletadoId));
-          }
-        }
-      )
-      .subscribe();
-
+    window.addEventListener('clinic:crm_leads_realtime', handleRealtimeLead);
     return () => {
-      supabase.removeChannel(canal);
+      window.removeEventListener('clinic:crm_leads_realtime', handleRealtimeLead);
     };
   }, [carregarLeads]);
 

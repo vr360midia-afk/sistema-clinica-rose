@@ -8,7 +8,7 @@
  *    o termo pode ser gerado/re-baixado a partir do banco com fidelidade determinística absoluta.
  */
 
-import jsPDF from 'jspdf';
+import type jsPDF from 'jspdf';
 import { renderHtmlToPdf } from './pdfDownload';
 
 export interface TermoConfirmacaoDados {
@@ -176,7 +176,8 @@ export async function gerarTermoConfirmacaoPdf(dados: TermoConfirmacaoDados): Pr
     console.error('[tratamentoPdf] Falha ao renderizar PDF via renderHtmlToPdf, aplicando fallback determinístico jsPDF puro:', err);
     
     // Fallback determinístico jsPDF direto caso ocorra erro no html2canvas/DOM
-    const pdf = new jsPDF({ unit: 'pt', format: 'a4' });
+    const { default: JsPDF } = await import('jspdf');
+    const pdf = new JsPDF({ unit: 'pt', format: 'a4', compress: true });
     const marginLeft = 36;
     let y = 45;
 

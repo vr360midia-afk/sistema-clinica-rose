@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from './AuthContext';
 import { supabaseService } from '@/services/supabaseService';
 import { localStorageService } from '@/services/localStorage';
@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { Paciente, Consulta, Transacao, Prontuario, Anamnese, DocumentoPaciente } from '@/types/shared';
 import { calcularIdade } from '@/utils/idade';
 import { gerarLinkAmigavelAnamnese } from '@/utils/anamneseEngine';
+import { useClinicRealtimeSync, SyncTableName } from '@/hooks/useClinicRealtimeSync';
 
 import { DentalSystemContext, DentalSystemContextType, useDentalSystem } from './dental-system-context';
 
@@ -14,7 +15,7 @@ export type { DentalSystemContextType };
 
 
 export const DentalSystemProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, signOut } = useAuth();
+  const { user, clinicaId, signOut } = useAuth();
 
   // Estados
   const [pacientes, setPacientes] = useState<Paciente[]>([]);
@@ -25,11 +26,11 @@ export const DentalSystemProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const [documentos, setDocumentos] = useState<DocumentoPaciente[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // Carregar dados quando usuário estiver autenticado
+  // Carregar dados quando usuário e clínica estiverem autenticados
   useEffect(() => {
-    if (user?.id) {
+    if (user?.id && clinicaId) {
       loadAllData();
-    } else {
+    } else if (!user?.id) {
       // Limpar dados quando usuário não estiver autenticado
       setPacientes([]);
       setConsultas([]);
@@ -40,26 +41,45 @@ export const DentalSystemProvider: React.FC<{ children: React.ReactNode }> = ({ 
       setLoading(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id]);
+  }, [user?.id, clinicaId]);
 
-  // Recarrega silenciosamente quando o usuário volta para a aba do CRM (ex: após agendar na extensão)
-  useEffect(() => {
-    if (!user?.id) return;
-    let lastFocusSync = 0;
-    const handleFocusOrVisible = () => {
-      const now = Date.now();
-      if (document.visibilityState === 'visible' && now - lastFocusSync > 10000) {
-        lastFocusSync = now;
-        loadAllData(true);
-      }
-    };
-    window.addEventListener('focus', handleFocusOrVisible);
-    document.addEventListener('visibilitychange', handleFocusOrVisible);
-    return () => {
-      window.removeEventListener('focus', handleFocusOrVisible);
-      document.removeEventListener('visibilitychange', handleFocusOrVisible);
-    };
-  }, [user?.id]);
+  // Recarregamentos granulares (acionados apenas por eventos reais de mutação ou Realtime multiusuário —
+  // eliminando o antigo loadAllData(true) a cada 10s ao alternar entre abas/aplicativos).
+  const reloadPacientes = useCallback(async () => {
+    try {
+      const pac = await supabaseService.getPacientes();
+      setPacientes((pac || []).filter(Boolean));
+    } catch (error) {
+      console.warn('[DentalSystemContext] Erro ao recarregar pacientes:', error);
+    }
+  }, []);
+
+  const reloadConsultas = useCallback(async () => {
+    try {
+      const con = await supabaseService.getConsultas();
+      setConsultas((con || []).filter(Boolean));
+    } catch (error) {
+      console.warn('[DentalSystemContext] Erro ao recarregar consultas:', error);
+    }
+  }, []);
+
+  const reloadProntuarios = useCallback(async () => {
+    try {
+      const pro = await supabaseService.getProntuarios();
+      setProntuarios((pro || []).filter(Boolean));
+    } catch (error) {
+      console.warn('[DentalSystemContext] Erro ao recarregar prontuários:', error);
+    }
+  }, []);
+
+  const reloadDocumentos = useCallback(async () => {
+    try {
+      const doc = await supabaseService.getDocumentos();
+      setDocumentos((doc || []).filter(Boolean));
+    } catch (error) {
+      console.warn('[DentalSystemContext] Erro ao recarregar documentos:', error);
+    }
+  }, []);
 
 
   const deduplicateAndMergeAnamneses = (remoteList: any[], localList: any[]): any[] => {
@@ -267,14 +287,45 @@ export const DentalSystemProvider: React.FC<{ children: React.ReactNode }> = ({ 
     if (typeof window !== 'undefined') {
       window.addEventListener('financeiro:transacoes-atualizadas', handleUpdate);
       window.addEventListener('anamnese:atualizada', handleAnamneseUpdate);
-      window.addEventListener('focus', handleAnamneseUpdate);
       return () => {
         window.removeEventListener('financeiro:transacoes-atualizadas', handleUpdate);
         window.removeEventListener('anamnese:atualizada', handleAnamneseUpdate);
-        window.removeEventListener('focus', handleAnamneseUpdate);
       };
     }
   }, []);
+
+  // Canal Realtime consolidado: sincroniza atualizações de outros computadores/usuários
+  // recarregando exclusivamente a entidade alterada.
+  const handleRealtimeTableChange = useCallback(
+    (table: SyncTableName) => {
+      switch (table) {
+        case 'pacientes':
+          reloadPacientes();
+          break;
+        case 'consultas':
+          reloadConsultas();
+          break;
+        case 'transacoes':
+          reloadTransacoes();
+          break;
+        case 'prontuarios':
+          reloadProntuarios();
+          break;
+        case 'anamneses':
+          reloadAnamneses();
+          break;
+        case 'documentos_paciente':
+        case 'documentos_clinicos':
+          reloadDocumentos();
+          break;
+        default:
+          break;
+      }
+    },
+    [reloadPacientes, reloadConsultas, reloadProntuarios, reloadDocumentos]
+  );
+
+  useClinicRealtimeSync(user?.id, clinicaId, handleRealtimeTableChange);
 
   const addPaciente = async (pacienteData: Omit<Paciente, 'id' | 'criadoEm' | 'atualizadoEm'>): Promise<Paciente> => {
     try {

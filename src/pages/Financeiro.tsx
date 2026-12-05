@@ -106,6 +106,7 @@ const Financeiro = () => {
   const [contaParaAbrirExtrato, setContaParaAbrirExtrato] = useState<string | null>(null);
   const [filtroConta, setFiltroConta] = useState<string>('todas');
   const [modoVisualizacaoExtrato, setModoVisualizacaoExtrato] = useState<'cards' | 'tabela'>('cards');
+  const [visibleTransacoes, setVisibleTransacoes] = useState(50);
 
   const handleMudarParaMesAtual = () => {
     const dataAtual = new Date();
@@ -1115,7 +1116,7 @@ const Financeiro = () => {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-border/60">
-                        {transacoesExibicao.map((transacao) => {
+                        {transacoesExibicao.slice(0, visibleTransacoes).map((transacao) => {
                           const isReceita = transacao.tipo === 'receita';
                           const isPago = ehTransacaoPaga(transacao);
                           const cId = obterContaIdParaTransacao(transacao);
@@ -1237,7 +1238,7 @@ const Financeiro = () => {
                   </div>
                 ) : (
                   <div className="space-y-2">
-                    {transacoesExibicao.map((transacao) => {
+                    {transacoesExibicao.slice(0, visibleTransacoes).map((transacao) => {
                       const isReceita = transacao.tipo === 'receita';
                       const isPago = ehTransacaoPaga(transacao);
                       const pacNome = transacao.pacienteId ? getPacienteName(transacao.pacienteId) : '';
@@ -1456,6 +1457,13 @@ const Financeiro = () => {
                         </div>
                       );
                     })}
+                  </div>
+                )}
+                {transacoesExibicao.length > visibleTransacoes && (
+                  <div className="pt-3 flex justify-center">
+                    <Button variant="outline" size="sm" onClick={() => setVisibleTransacoes((v) => v + 50)}>
+                      Carregar mais lançamentos ({visibleTransacoes} de {transacoesExibicao.length})
+                    </Button>
                   </div>
                 )}
               </CardContent>

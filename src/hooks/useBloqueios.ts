@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/context/AuthContext';
 import { toast } from 'sonner';
+import { broadcastTableChange } from '@/lib/queryClient';
 
 export interface BloqueioAgenda {
   id: string;
@@ -79,28 +81,32 @@ export const encontrarBloqueio = (
 
 export const useBloqueios = () => {
   const { user, clinicaId } = useAuth();
-  const [bloqueios, setBloqueios] = useState<BloqueioAgenda[]>([]);
-  const [loading, setLoading] = useState(true);
+  const qc = useQueryClient();
+  const scopeId = clinicaId || user?.id || null;
+
+  const { data: bloqueios = [], isLoading: loading } = useQuery<BloqueioAgenda[]>({
+    queryKey: ['bloqueios_agenda', scopeId],
+    enabled: Boolean(user && scopeId),
+    staleTime: 5 * 60 * 1000,
+    gcTime: 10 * 60 * 1000,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('bloqueios_agenda')
+        .select('*')
+        .order('data_inicio', { ascending: true });
+      if (error) {
+        console.error('Erro ao carregar bloqueios:', error);
+        return [];
+      }
+      return (data || []).map(rowToBloqueio);
+    },
+  });
 
   const load = useCallback(async () => {
-    if (!user) {
-      setBloqueios([]);
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    const { data, error } = await supabase
-      .from('bloqueios_agenda')
-      .select('*')
-      .order('data_inicio', { ascending: true });
-    if (error) console.error('Erro ao carregar bloqueios:', error);
-    setBloqueios((data || []).map(rowToBloqueio));
-    setLoading(false);
-  }, [user]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
+    if (!scopeId) return;
+    await qc.invalidateQueries({ queryKey: ['bloqueios_agenda', scopeId] });
+    broadcastTableChange('bloqueios_agenda', scopeId);
+  }, [qc, scopeId]);
 
   const addBloqueio = async (b: Omit<BloqueioAgenda, 'id'>) => {
     if (!user) return false;

@@ -41,6 +41,13 @@ class SupabaseService {
 
   private cachedClinicaId: string | null = null;
   private cachedSessionUserId: string | null = null;
+  private clinicaIdPromise: Promise<string> | null = null;
+
+  public clearSessionCache(): void {
+    this.cachedClinicaId = null;
+    this.cachedSessionUserId = null;
+    this.clinicaIdPromise = null;
+  }
 
   private async getCurrentUserId(): Promise<string> {
     let { data: { session } } = await supabase.auth.getSession();
@@ -65,18 +72,46 @@ class SupabaseService {
       return this.cachedClinicaId;
     }
 
+    // Verifica cache de localStorage já resolvido pelo AuthContext antes de disparar nova RPC
     try {
-      const { data, error } = await supabase.rpc('clinica_id');
-      if (data && !error) {
+      const cachedFromAuth = typeof window !== 'undefined' ? localStorage.getItem(`dental_clinica_id_${userId}`) : null;
+      if (cachedFromAuth) {
         this.cachedSessionUserId = userId;
-        this.cachedClinicaId = data as string;
-        return data as string;
+        this.cachedClinicaId = cachedFromAuth;
+        return cachedFromAuth;
       }
-    } catch (e) {
-      console.warn('Erro ao buscar clinica_id via RPC', e);
+    } catch (_) {}
+
+    // Deduplica chamadas concorrentes à RPC clinica_id (ex: Promise.all no login)
+    if (this.clinicaIdPromise && this.cachedSessionUserId === userId) {
+      return this.clinicaIdPromise;
     }
-    
-    return userId;
+
+    this.cachedSessionUserId = userId;
+    this.clinicaIdPromise = (async () => {
+      try {
+        const { data, error } = await supabase.rpc('clinica_id');
+        if (data && !error) {
+          this.cachedClinicaId = data as string;
+          try {
+            if (typeof window !== 'undefined') {
+              localStorage.setItem(`dental_clinica_id_${userId}`, data as string);
+            }
+          } catch (_) {}
+          return data as string;
+        }
+      } catch (e) {
+        console.warn('Erro ao buscar clinica_id via RPC', e);
+      }
+      this.cachedClinicaId = userId;
+      return userId;
+    })();
+
+    try {
+      return await this.clinicaIdPromise;
+    } finally {
+      this.clinicaIdPromise = null;
+    }
   }
 
   private isUuid(val: string): boolean {
@@ -904,34 +939,61 @@ class SupabaseService {
   // DOCUMENTOS
   async getDocumentos(): Promise<DocumentoPaciente[]> {
     const userId = await this.getCurrentUserId();
-    const { data, error } = await supabase
-      .from('documentos_paciente')
-      .select('*')
-      .eq('user_id', userId)
-      .order('criado_em', { ascending: false });
+    const pageSize = 1000;
 
-    if (error) throw error;
-    const docs = (data || []).map(this.transformSupabaseToLocal).filter(Boolean);
-
-    // Complementar com contratos assinados de documentos_clinicos caso ainda não constem em documentos_paciente
-    try {
-      const { data: clinicos } = await supabase
-        .from('documentos_clinicos')
+    // 1. Paginação em lotes de 1000 para documentos_paciente (garante acesso ilimitado ao histórico)
+    const rawDocs: any[] = [];
+    let offsetDocs = 0;
+    while (true) {
+      const { data, error } = await supabase
+        .from('documentos_paciente')
         .select('*')
-        .eq('tipo', 'contrato')
-        .order('criado_em', { ascending: false });
+        .eq('user_id', userId)
+        .order('criado_em', { ascending: false })
+        .range(offsetDocs, offsetDocs + pageSize - 1);
 
-      if (clinicos && clinicos.length > 0) {
+      if (error) throw error;
+      const batch = data || [];
+      rawDocs.push(...batch);
+      if (batch.length < pageSize) break;
+      offsetDocs += pageSize;
+    }
+
+    const docs = rawDocs.map(this.transformSupabaseToLocal).filter(Boolean);
+
+    // 2. Complementar com contratos assinados de documentos_clinicos buscando APENAS metadados leves
+    // (sem conteudo HTML nem itens/assinaturas Base64 — reduz ~99% do tráfego de banco)
+    // com paginação em lotes de 1000 para nunca truncar clínicas com >100 ou >1000 documentos.
+    try {
+      const clinicos: any[] = [];
+      let offsetClin = 0;
+      while (true) {
+        const { data: batch, error: clinErr } = await supabase
+          .from('documentos_clinicos')
+          .select(
+            'id,identificador,paciente_id,user_id,assinado_em,criado_em,atualizado_em,contrato_id:itens->>contratoId,pdf_path_json:itens->>pdfPath,pac_json:itens->>pacienteId,has_sig:itens->assinaturaPaciente->>timestamp'
+          )
+          .eq('tipo', 'contrato')
+          .order('criado_em', { ascending: false })
+          .range(offsetClin, offsetClin + pageSize - 1);
+
+        if (clinErr || !batch || batch.length === 0) break;
+        clinicos.push(...batch);
+        if (batch.length < pageSize) break;
+        offsetClin += pageSize;
+      }
+
+      if (clinicos.length > 0) {
         const existingUrls = new Set(docs.map((d: any) => d.arquivo || d.url));
-        for (const c of clinicos) {
-          const ident = c.identificador || (c.itens && (c.itens as any).contratoId) || (c.id ? c.id.slice(0, 8) : '');
-          const isFormalizado = Boolean(c.assinado_em || (c.itens && (c.itens as any).assinaturaPaciente));
-          const pdfPath = c.pdf_path || (c.itens && (c.itens as any).pdfPath) || (isFormalizado && ident ? `contratos/${ident}/Contrato_Assinado_${ident}.pdf` : null);
+        for (const c of clinicos as any[]) {
+          const ident = c.identificador || c.contrato_id || (c.id ? c.id.slice(0, 8) : '');
+          const isFormalizado = Boolean(c.assinado_em || c.has_sig);
+          const pdfPath = c.pdf_path_json || (isFormalizado && ident ? `contratos/${ident}/Contrato_Assinado_${ident}.pdf` : null);
           if (pdfPath && !existingUrls.has(pdfPath)) {
             docs.push({
               id: `doc-clinico-${c.id}`,
               userId: c.user_id || userId,
-              pacienteId: c.paciente_id || (c.itens && (c.itens as any).pacienteId),
+              pacienteId: c.paciente_id || c.pac_json,
               nome: `Contrato Odontológico Assinado - ${ident}`,
               tipo: 'contrato',
               arquivo: pdfPath,
@@ -947,6 +1009,21 @@ class SupabaseService {
     } catch (_) {}
 
     return docs;
+  }
+
+  /** Carrega sob demanda o registro completo de um documento clínico (HTML + itens + assinaturas) */
+  async getDocumentoClinicoCompleto(id: string): Promise<any | null> {
+    if (!id) return null;
+    const { data, error } = await supabase
+      .from('documentos_clinicos')
+      .select('*')
+      .eq('id', id)
+      .maybeSingle();
+    if (error) {
+      console.error('[supabaseService] Erro ao carregar documento clínico completo:', error);
+      return null;
+    }
+    return data;
   }
 
   async saveDocumento(documento: Omit<DocumentoPaciente, 'id' | 'criadoEm' | 'atualizadoEm'>): Promise<DocumentoPaciente> {

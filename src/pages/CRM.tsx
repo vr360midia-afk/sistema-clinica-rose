@@ -62,67 +62,55 @@ export default function CRM() {
   useEffect(() => {
     fetchLeads();
 
-    // Inscrição Realtime no Supabase para receber novos leads e mensagens instantaneamente
-    const canalLeads = supabase
-      .channel('crm_leads_realtime_stream')
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'crm_leads' },
-        (payload) => {
-          const novoLead: any = payload.new;
-          if (!novoLead) return;
-          toast.info(`🎉 Novo lead: ${novoLead.name || novoLead.nome || 'Novo Contato'}!`, {
-            description: `Origem: ${novoLead.origin || novoLead.origem || 'WhatsApp'}`,
-          });
-          setLeads((prev) => [novoLead, ...prev.filter((l) => l.id !== novoLead.id)]);
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'crm_leads' },
-        (payload) => {
-          const leadAtualizado: any = payload.new;
-          if (!leadAtualizado) return;
-          setLeads((prev) =>
-            prev.map((l) => (l.id === leadAtualizado.id ? { ...l, ...leadAtualizado } : l))
-          );
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: 'DELETE', schema: 'public', table: 'crm_leads' },
-        (payload) => {
-          const leadDeletadoId = (payload.old as any)?.id;
-          if (leadDeletadoId) {
-            setLeads((prev) => prev.filter((l) => l.id !== leadDeletadoId));
-          }
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'crm_messages' },
-        (payload) => {
-          const newMsg: any = payload.new;
-          if (!newMsg?.lead_id) return;
-          setLeads((prev) =>
-            prev.map((lead) => {
-              if (lead.id === newMsg.lead_id) {
-                return {
-                  ...lead,
-                  ultima_mensagem: newMsg.body,
-                  last_message_direction: newMsg.direction,
-                  last_message_at: newMsg.created_at,
-                };
+    // Reutiliza o canal Realtime consolidado (useClinicRealtimeSync) sem abrir canal WebSocket duplicado
+    const handleLeadRealtime = (ev: Event) => {
+      const detail = (ev as CustomEvent).detail || {};
+      if (detail.eventType === 'INSERT' && detail.new) {
+        const novoLead: any = detail.new;
+        toast.info(`🎉 Novo lead: ${novoLead.name || novoLead.nome || 'Novo Contato'}!`, {
+          description: `Origem: ${novoLead.origin || novoLead.origem || 'WhatsApp'}`,
+        });
+        setLeads((prev) => [novoLead, ...prev.filter((l) => l.id !== novoLead.id)]);
+      } else if (detail.eventType === 'UPDATE' && detail.new) {
+        const leadAtualizado: any = detail.new;
+        setLeads((prev) =>
+          prev.map((l) => (l.id === leadAtualizado.id ? { ...l, ...leadAtualizado } : l))
+        );
+      } else if (detail.eventType === 'DELETE' && detail.old?.id) {
+        const leadDeletadoId = detail.old.id;
+        setLeads((prev) => prev.filter((l) => l.id !== leadDeletadoId));
+      }
+    };
+
+    const handleMsgRealtime = (ev: Event) => {
+      const newMsg: any = (ev as CustomEvent).detail?.new;
+      if (!newMsg?.lead_id) return;
+      setLeads((prev) =>
+        prev.map((lead) =>
+          lead.id === newMsg.lead_id
+            ? {
+                ...lead,
+                ultima_mensagem: newMsg.body,
+                last_message_direction: newMsg.direction,
+                last_message_at: newMsg.created_at,
               }
-              return lead;
-            })
-          );
-        }
-      )
-      .subscribe();
+            : lead
+        )
+      );
+    };
+
+    const handleSyncRefresh = () => {
+      void fetchLeads(true);
+    };
+
+    window.addEventListener('clinic:crm_leads_realtime', handleLeadRealtime);
+    window.addEventListener('clinic:crm_messages_realtime', handleMsgRealtime);
+    window.addEventListener('clinic:crm_leads_sync_refresh', handleSyncRefresh);
 
     return () => {
-      supabase.removeChannel(canalLeads);
+      window.removeEventListener('clinic:crm_leads_realtime', handleLeadRealtime);
+      window.removeEventListener('clinic:crm_messages_realtime', handleMsgRealtime);
+      window.removeEventListener('clinic:crm_leads_sync_refresh', handleSyncRefresh);
     };
   }, []);
 

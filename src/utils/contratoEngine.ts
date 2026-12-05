@@ -3724,27 +3724,70 @@ export const gerarHtmlContrato = (snapshot: ContratoSnapshot): string => {
       break-inside: avoid !important;
     }
     @media screen and (max-width: 640px) {
+      html, body {
+        max-width: 100% !important;
+        overflow-x: hidden !important;
+      }
       body {
-        padding: 12px 10px;
-        font-size: 11.5px;
+        padding: 10px 10px !important;
+        font-size: 11px !important;
+        line-height: 1.42 !important;
+      }
+      .contrato-container {
+        max-width: 100% !important;
+        overflow-x: hidden !important;
       }
       .cabecalho {
         flex-direction: column;
         align-items: flex-start;
-        gap: 10px;
+        gap: 8px;
       }
       .cabecalho-doc-id {
         text-align: left;
       }
-      .tabela-procedimentos, .tabela-parcelas {
-        display: block;
-        width: 100%;
-        overflow-x: auto;
-        -webkit-overflow-scrolling: touch;
+      .clausula-bloco {
+        text-align: left;
+      }
+      .paragrafo {
+        text-indent: 10px;
+        overflow-wrap: anywhere;
+        word-break: break-word;
+      }
+      .tabela-dados, .tabela-procedimentos, .tabela-parcelas {
+        width: 100% !important;
+        max-width: 100% !important;
+        table-layout: fixed !important;
+        font-size: 9.5px !important;
+      }
+      .tabela-dados th, .tabela-dados td {
+        width: auto !important;
+        padding: 4px 4px !important;
+        overflow-wrap: anywhere !important;
+        word-break: break-word !important;
+        font-size: 9.5px !important;
+      }
+      .tabela-dados .col-num {
+        width: 24px !important;
+      }
+      .tabela-dados .col-money {
+        width: 72px !important;
+        white-space: nowrap !important;
+      }
+      .totais-resumo {
+        width: 100% !important;
+        max-width: 100% !important;
+        margin: 8px 0 10px 0 !important;
+        font-size: 11px !important;
+      }
+      .box-pix {
+        padding: 8px !important;
+      }
+      .box-pix > div {
+        flex-wrap: wrap !important;
       }
       .grid-assinaturas {
         flex-direction: column;
-        gap: 20px;
+        gap: 16px;
       }
     }
     .pagina-exclusiva {

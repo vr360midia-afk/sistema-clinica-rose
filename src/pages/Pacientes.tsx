@@ -80,6 +80,7 @@ const Pacientes = () => {
   const [mesFiltro, setMesFiltro] = useState('todos');
   const [anoFiltro, setAnoFiltro] = useState('todos');
   const [showFiltros, setShowFiltros] = useState(false);
+  const [visiblePacientes, setVisiblePacientes] = useState(50);
   const { requireMasterPassword } = useSecurityGate();
   
   const [isScannerOpen, setIsScannerOpen] = useState(false);
@@ -781,7 +782,7 @@ const Pacientes = () => {
                   />
                 ) : (
                   <div className="space-y-4">
-                    {filteredPacientes.map((paciente) => (
+                    {filteredPacientes.slice(0, visiblePacientes).map((paciente) => (
                       <div
                         key={paciente.id}
                         className="flex items-center space-x-4 p-4 border rounded-lg hover:bg-muted transition-colors"
@@ -893,6 +894,13 @@ const Pacientes = () => {
                       </div>
                     </div>
                   ))}
+                  {filteredPacientes.length > visiblePacientes && (
+                    <div className="pt-2 flex justify-center">
+                      <Button variant="outline" size="sm" onClick={() => setVisiblePacientes((v) => v + 50)}>
+                        Carregar mais pacientes ({visiblePacientes} de {filteredPacientes.length})
+                      </Button>
+                    </div>
+                  )}
                   </div>
                 )}
               </CardContent>
@@ -926,7 +934,7 @@ const Pacientes = () => {
                   />
                 ) : (
                   <div className="space-y-4">
-                    {filteredPacientes.map((paciente) => (
+                    {filteredPacientes.slice(0, visiblePacientes).map((paciente) => (
                       <div
                         key={paciente.id}
                         className="flex items-center space-x-4 p-4 border rounded-lg bg-muted"
@@ -986,6 +994,13 @@ const Pacientes = () => {
                         </div>
                       </div>
                     ))}
+                  {filteredPacientes.length > visiblePacientes && (
+                    <div className="pt-2 flex justify-center">
+                      <Button variant="outline" size="sm" onClick={() => setVisiblePacientes((v) => v + 50)}>
+                        Carregar mais pacientes ({visiblePacientes} de {filteredPacientes.length})
+                      </Button>
+                    </div>
+                  )}
                   </div>
                 )}
               </CardContent>

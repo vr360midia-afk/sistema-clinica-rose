@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/context/AuthContext';
 import { toast } from 'sonner';
@@ -11,81 +12,49 @@ export const ROLE_LABELS: Record<AppRole, string> = {
   recepcao: 'Recepção',
 };
 
-// Cache em memória compartilhado para perfis
-let cachedRoles: { targetId: string; roles: AppRole[] } | null = null;
-
-const getInitialRoles = (targetId?: string): { roles: AppRole[]; hasCache: boolean } => {
-  if (!targetId) return { roles: [], hasCache: false };
-  if (cachedRoles && cachedRoles.targetId === targetId) {
-    return { roles: cachedRoles.roles, hasCache: true };
-  }
-  try {
-    const raw = sessionStorage.getItem(`dental_roles_${targetId}`);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        cachedRoles = { targetId, roles: parsed };
-        return { roles: parsed, hasCache: true };
-      }
-    }
-  } catch (_) {}
-  return { roles: [], hasCache: false };
-};
-
 export const useUserRoles = () => {
   const { user, clinicaId } = useAuth();
+  const qc = useQueryClient();
   const targetId = clinicaId || user?.id || '';
 
-  const initial = getInitialRoles(targetId);
-  const [roles, setRoles] = useState<AppRole[]>(initial.roles);
-  const [loading, setLoading] = useState(!initial.hasCache && Boolean(targetId));
+  const queryKey = ['user_roles', clinicaId, user?.id] as const;
 
-  const load = useCallback(async () => {
-    if (!targetId && !user?.id) {
-      setRoles([]);
-      setLoading(false);
-      return;
-    }
-    const hasCache = Boolean(cachedRoles && cachedRoles.targetId === targetId);
-    if (!hasCache) {
-      setLoading(true);
-    }
+  const { data: roles = [], isLoading: loading } = useQuery<AppRole[]>({
+    queryKey,
+    enabled: Boolean(clinicaId && user?.id),
+    staleTime: 10 * 60 * 1000,
+    gcTime: 15 * 60 * 1000,
+    queryFn: async () => {
+      const idsParaConsultar = Array.from(new Set([user?.id, clinicaId, targetId].filter(Boolean) as string[]));
+      const { data, error } = await supabase.from('user_roles').select('role').in('user_id', idsParaConsultar);
+      if (error) console.error('Erro ao carregar perfis:', error);
+      const parsedRoles = ((data || []).map((r: any) => r.role) as AppRole[]) || [];
 
-    const idsParaConsultar = Array.from(new Set([user?.id, clinicaId, targetId].filter(Boolean) as string[]));
-    const { data, error } = await supabase.from('user_roles').select('role').in('user_id', idsParaConsultar);
-    if (error) console.error('Erro ao carregar perfis:', error);
-    const parsedRoles = ((data || []).map((r: any) => r.role) as AppRole[]) || [];
+      if (user?.id) {
+        try {
+          const { data: equipeData } = await supabase
+            .from('equipe')
+            .select('permissoes')
+            .eq('usuario_id', user.id)
+            .maybeSingle();
 
-    // Checagem de permissões administrativas em equipe
-    if (user?.id) {
-      try {
-        const { data: equipeData } = await supabase
-          .from('equipe')
-          .select('permissoes')
-          .eq('usuario_id', user.id)
-          .maybeSingle();
-
-        if (equipeData?.permissoes) {
-          const p = equipeData.permissoes as any;
-          if (p.admin === true || p.role === 'admin' || p.exclusao_financeira === true || p.admin_financeiro === true) {
-            if (!parsedRoles.includes('admin')) {
-              parsedRoles.push('admin');
+          if (equipeData?.permissoes) {
+            const p = equipeData.permissoes as any;
+            if (p.admin === true || p.role === 'admin' || p.exclusao_financeira === true || p.admin_financeiro === true) {
+              if (!parsedRoles.includes('admin')) {
+                parsedRoles.push('admin');
+              }
             }
           }
-        }
-      } catch (_) {}
-    }
-    cachedRoles = { targetId, roles: parsedRoles };
-    try {
-      sessionStorage.setItem(`dental_roles_${targetId}`, JSON.stringify(parsedRoles));
-    } catch (_) {}
-    setRoles(parsedRoles);
-    setLoading(false);
-  }, [targetId]);
+        } catch (_) {}
+      }
+      return parsedRoles;
+    },
+  });
 
-  useEffect(() => {
-    load();
-  }, [load]);
+  const load = useCallback(async () => {
+    await qc.invalidateQueries({ queryKey });
+  }, [qc, queryKey]);
 
   const addRole = useCallback(
     async (role: AppRole) => {
