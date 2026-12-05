@@ -1337,9 +1337,36 @@ export const PainelContasFinanceirasV4: React.FC = () => {
                             {new Date(tr.dataTransferencia).toLocaleDateString('pt-BR')} • {tr.descricao}
                           </p>
                         </div>
-                        <span className="font-black text-primary shrink-0">
-                          {formatarCentavosBRL(tr.valorCentavos)}
-                        </span>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span
+                            className={`font-black ${
+                              tr.status === 'estornada' ? 'line-through text-muted-foreground' : 'text-primary'
+                            }`}
+                          >
+                            {formatarCentavosBRL(tr.valorCentavos)}
+                          </span>
+                          {tr.status === 'estornada' ? (
+                            <Badge variant="outline" className="text-[9px] py-0 border-amber-500/40 text-amber-600">
+                              Estornada
+                            </Badge>
+                          ) : (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={async () => {
+                                const res = await v4.estornarTransferenciaInterna(
+                                  tr.id,
+                                  'Estorno solicitado no histórico de transferências'
+                                );
+                                if (res?.ok) await reloadTransacoes?.();
+                              }}
+                              className="h-6 px-2 text-[10px] border-rose-500/40 text-rose-600 hover:bg-rose-500/10"
+                            >
+                              Estornar
+                            </Button>
+                          )}
+                        </div>
                       </div>
                     );
                   })
@@ -1442,6 +1469,11 @@ export const PainelContasFinanceirasV4: React.FC = () => {
         }}
         onConciliarItem={async (params) => {
           const ok = await v4.conciliarItemExtratoComTransacao(params);
+          if (ok) await reloadTransacoes?.();
+          return ok;
+        }}
+        onReverterConciliacaoItem={async (extratoItemId, motivo) => {
+          const ok = await v4.reverterConciliacaoItem(extratoItemId, motivo);
           if (ok) await reloadTransacoes?.();
           return ok;
         }}

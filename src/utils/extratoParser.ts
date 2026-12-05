@@ -245,6 +245,8 @@ export function parsearExtratoCSV(conteudo: string): ResultadoParseExtrato {
 export interface SugestaoMatchConciliacao {
   extratoItemId: string;
   transacaoSugeridaId?: string | null;
+  candidatasIds?: string[];
+  ambiguo?: boolean;
   tipoSugestao:
     | 'match_exato'
     | 'match_parcial'
@@ -270,17 +272,18 @@ export function sugerirCorrespondenciasConciliacao(
   transacoesConta: any[],
   todasContas: ContaFinanceiraV4[]
 ): SugestaoMatchConciliacao[] {
-  const txUsadas = new Set<string>();
-  const sugestoes: SugestaoMatchConciliacao[] = [];
+  const itensPendentes = itensExtrato.filter((i) => i.statusMatch !== 'conciliado');
+  const transacoesLivres = transacoesConta.filter(
+    (t) => !t.conciliado && String(t.status || '').toLowerCase() !== 'estornado' && String(t.status || '').toLowerCase() !== 'cancelado'
+  );
 
-  for (const item of itensExtrato) {
-    if (item.statusMatch === 'conciliado') continue;
+  // Pré-cálculo bidirecional para detectar ambiguidade tanto 1->N quanto M->1 (impede conciliação automática ambígua)
+  const candidatasPorItem = new Map<string, any[]>();
+  const itensPorTx = new Map<string, string[]>();
 
+  for (const item of itensPendentes) {
     const tipoEsperado = item.tipoSinal === 'credito' ? 'receita' : 'despesa';
-
-    // 1. Buscar correspondência exata de valor + proximidade de data (<= 3 dias)
-    const candidatasExatas = transacoesConta.filter((t) => {
-      if (txUsadas.has(t.id) || t.conciliado) return false;
+    const candidatas = transacoesLivres.filter((t) => {
       if (t.tipo !== tipoEsperado) return false;
       const valCent =
         t.tipo === 'receita' && t.valorLiquido !== undefined && t.valorLiquido !== null
@@ -290,35 +293,76 @@ export function sugerirCorrespondenciasConciliacao(
       const dtTx = String(t.dataLiquidacao || t.data || '').slice(0, 10);
       return diffDiasAbs(item.dataMovimento, dtTx) <= 3;
     });
+    candidatasPorItem.set(item.id, candidatas);
+    for (const tx of candidatas) {
+      const arr = itensPorTx.get(tx.id) || [];
+      arr.push(item.id);
+      itensPorTx.set(tx.id, arr);
+    }
+  }
 
+  const txUsadas = new Set<string>();
+  const sugestoes: SugestaoMatchConciliacao[] = [];
+
+  for (const item of itensPendentes) {
+    const tipoEsperado = item.tipoSinal === 'credito' ? 'receita' : 'despesa';
+    const candidatasExatas = (candidatasPorItem.get(item.id) || []).filter((t) => !txUsadas.has(t.id));
+
+    // Caso 1a: Ambiguidade 1->N (1 linha do extrato combina com múltiplos lançamentos do sistema)
     if (candidatasExatas.length > 1) {
       sugestoes.push({
         extratoItemId: item.id,
-        transacaoSugeridaId: candidatasExatas[0].id,
+        transacaoSugeridaId: null,
+        candidatasIds: candidatasExatas.map((c) => c.id),
+        ambiguo: true,
         tipoSugestao: 'possivel_duplicidade',
-        confianca: 80,
-        motivo: `Encontrados ${candidatasExatas.length} lançamentos com mesmo valor na mesma janela de datas.`,
+        confianca: 0,
+        motivo: `Ambíguo: encontrados ${candidatasExatas.length} lançamentos com mesmo valor na mesma janela de datas. Selecione manualmente.`,
       });
       continue;
     }
 
+    // Caso 1b: Ambiguidade M->1 (múltiplas linhas do extrato disputam o mesmo lançamento do sistema)
     if (candidatasExatas.length === 1) {
       const tx = candidatasExatas[0];
+      const competidores = itensPorTx.get(tx.id) || [];
+      if (competidores.length > 1) {
+        sugestoes.push({
+          extratoItemId: item.id,
+          transacaoSugeridaId: null,
+          candidatasIds: [tx.id],
+          ambiguo: true,
+          tipoSugestao: 'possivel_duplicidade',
+          confianca: 0,
+          motivo: `Ambíguo: ${competidores.length} itens do extrato coincidem com o mesmo lançamento. Conciliação automática bloqueada — revise manualmente.`,
+        });
+        continue;
+      }
+
       txUsadas.add(tx.id);
       const dias = diffDiasAbs(item.dataMovimento, String(tx.dataLiquidacao || tx.data || '').slice(0, 10));
+      const fitidNorm = String(item.fitidOuHash || '').replace(/^(ofx_|csv_)/i, '').toLowerCase();
+      const obsTx = `${tx.descricao || ''} ${tx.observacoes || ''}`.toLowerCase();
+      const matchId = fitidNorm.length >= 4 && !fitidNorm.startsWith('h_') && obsTx.includes(fitidNorm);
       sugestoes.push({
         extratoItemId: item.id,
         transacaoSugeridaId: tx.id,
+        candidatasIds: [tx.id],
+        ambiguo: false,
         tipoSugestao: 'match_exato',
-        confianca: dias === 0 ? 99 : 92,
-        motivo: dias === 0 ? 'Valor e data idênticos.' : `Valor idêntico (${dias} dia(s) de diferença).`,
+        confianca: matchId ? 100 : dias === 0 ? 99 : 92,
+        motivo: matchId
+          ? 'Valor, data e identificador bancário coincidentes.'
+          : dias === 0
+          ? 'Valor e data idênticos.'
+          : `Valor idêntico (${dias} dia(s) de diferença).`,
       });
       continue;
     }
 
     // 2. Buscar possível recebimento parcial (mesmo dia/janela, valor menor que transação pendente)
-    const parcial = transacoesConta.find((t) => {
-      if (txUsadas.has(t.id) || t.conciliado) return false;
+    const parcial = transacoesLivres.find((t) => {
+      if (txUsadas.has(t.id)) return false;
       if (t.tipo !== tipoEsperado) return false;
       const valCent = reaisParaCentavos(t.valor);
       const dtTx = String(t.data || t.vencimento || '').slice(0, 10);

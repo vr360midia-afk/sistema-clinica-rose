@@ -73,6 +73,7 @@ interface ModalConciliacaoContaV4Props {
     valorAlocadoCentavos: number;
     tipoVinculo: 'exato' | 'parcial' | 'taxa' | 'estorno' | 'transferencia' | 'manual';
   }) => Promise<boolean>;
+  onReverterConciliacaoItem?: (extratoItemId: string, motivo?: string) => Promise<boolean>;
 }
 
 export const ModalConciliacaoContaV4: React.FC<ModalConciliacaoContaV4Props> = ({
@@ -87,6 +88,7 @@ export const ModalConciliacaoContaV4: React.FC<ModalConciliacaoContaV4Props> = (
   onImportarExtrato,
   onRegistrarConciliacao,
   onConciliarItem,
+  onReverterConciliacaoItem,
 }) => {
   const { requireMasterPassword } = useSecurityGate();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -97,6 +99,7 @@ export const ModalConciliacaoContaV4: React.FC<ModalConciliacaoContaV4Props> = (
   const [motivoAjuste, setMotivoAjuste] = useState('');
   const [querRegistrarAjuste, setQuerRegistrarAjuste] = useState(false);
   const [salvando, setSalvando] = useState(false);
+  const [selecaoManualPorItem, setSelecaoManualPorItem] = useState<Record<string, string>>({});
 
   const conta = resumoConta?.conta || null;
 
@@ -396,7 +399,19 @@ export const ModalConciliacaoContaV4: React.FC<ModalConciliacaoContaV4Props> = (
                           {formatarCentavosBRL(item.valorCentavos)}
                         </span>
 
-                        {item.statusMatch !== 'conciliado' && sug?.transacaoSugeridaId && (
+                        {item.statusMatch === 'conciliado' && onReverterConciliacaoItem && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => void onReverterConciliacaoItem(item.id, 'Reversão manual no modal de conciliação')}
+                            className="h-7 text-[11px] gap-1 border-amber-500/40 text-amber-700 dark:text-amber-400"
+                          >
+                            Reverter
+                          </Button>
+                        )}
+
+                        {item.statusMatch !== 'conciliado' && sug?.transacaoSugeridaId && !sug?.ambiguo && (
                           <Button
                             type="button"
                             size="sm"
@@ -414,6 +429,49 @@ export const ModalConciliacaoContaV4: React.FC<ModalConciliacaoContaV4Props> = (
                           >
                             <Link2 className="h-3 w-3" /> Conciliar
                           </Button>
+                        )}
+
+                        {item.statusMatch !== 'conciliado' && (!sug?.transacaoSugeridaId || sug?.ambiguo) && (
+                          <div className="flex items-center gap-1.5">
+                            <select
+                              aria-label="Selecionar lançamento para conciliação manual"
+                              value={selecaoManualPorItem[item.id] || ''}
+                              onChange={(e) =>
+                                setSelecaoManualPorItem((prev) => ({
+                                  ...prev,
+                                  [item.id]: e.target.value,
+                                }))
+                              }
+                              className="h-7 max-w-[180px] rounded-md border bg-background px-1.5 text-[10px]"
+                            >
+                              <option value="">Selecionar lançamento...</option>
+                              {transacoesDaConta
+                                .filter((t) => !t.conciliado && t.status !== 'estornado' && t.status !== 'cancelado')
+                                .slice(0, 40)
+                                .map((t) => (
+                                  <option key={t.id} value={t.id}>
+                                    {String(t.data || '').slice(0, 10)} • {t.descricao?.slice(0, 28)} ({formatarCentavosBRL(reaisParaCentavos(t.valorLiquido ?? t.valor))})
+                                  </option>
+                                ))}
+                            </select>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={!selecaoManualPorItem[item.id]}
+                              onClick={() =>
+                                void onConciliarItem({
+                                  extratoItemId: item.id,
+                                  transacaoId: selecaoManualPorItem[item.id],
+                                  valorAlocadoCentavos: item.valorCentavos,
+                                  tipoVinculo: 'manual',
+                                })
+                              }
+                              className="h-7 text-[10px] gap-1"
+                            >
+                              <Link2 className="h-3 w-3" /> Vincular
+                            </Button>
+                          </div>
                         )}
                       </div>
                     </div>

@@ -138,20 +138,42 @@ function extrairTimestampEfetivo(tx: any): number {
   return Number.isNaN(d.getTime()) ? 0 : d.getTime();
 }
 
+function formatarDiaBRT(d: Date): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Sao_Paulo',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(d);
+  } catch {
+    return d.toISOString().slice(0, 10);
+  }
+}
+
 /**
  * Verifica se uma movimentação liquidada deve ser computada no saldo após o Marco Zero.
- * - abertura_dia: inclui movimentações a partir do início/hora da data de referência (>=).
- * - encerramento_dia: inclui SOMENTE movimentações posteriores ao encerramento da data/hora de referência (>).
+ * - Respeita fuso horário de Brasília (America/Sao_Paulo) e horário exato de referência quando informado.
+ * - abertura_dia: inclui movimentações a partir da data/hora de referência (>=).
+ * - encerramento_dia: inclui SOMENTE movimentações posteriores à data/hora de encerramento (>).
  */
 export function ehMovimentoAposMarcoZero(tx: any, conta: ContaFinanceiraV4): boolean {
   if (!conta.dataSaldoInicial) return true;
-  const refDate = new Date(conta.dataSaldoInicial);
+  const rawRef = String(conta.dataSaldoInicial).trim();
+  const refIsDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(rawRef);
+  const refDate = refIsDateOnly
+    ? new Date(
+        conta.referenciaSaldoInicial === 'encerramento_dia'
+          ? `${rawRef}T23:59:59.999-03:00`
+          : `${rawRef}T00:00:00.000-03:00`
+      )
+    : new Date(rawRef);
   if (Number.isNaN(refDate.getTime())) return true;
 
   const txTs = extrairTimestampEfetivo(tx);
   if (txTs === 0) return false;
 
-  const refDayStr = refDate.toISOString().slice(0, 10);
+  const refDayStr = refIsDateOnly ? rawRef : formatarDiaBRT(refDate);
   const rawTx = tx?.dataLiquidacao || tx?.data_liquidacao || tx?.data;
   const txIsDateOnly = typeof rawTx === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(rawTx.trim());
 
@@ -159,18 +181,14 @@ export function ehMovimentoAposMarcoZero(tx: any, conta: ContaFinanceiraV4): boo
     if (txIsDateOnly) {
       return rawTx.trim() > refDayStr;
     }
-    const fimDoDiaRef = new Date(`${refDayStr}T23:59:59.999Z`).getTime();
-    const corte = Math.max(refDate.getTime(), fimDoDiaRef);
-    return txTs > corte;
+    return txTs > refDate.getTime();
   }
 
-  // abertura_dia
+  // abertura_dia: respeita horário exato do Marco Zero quando a transação possui timestamp
   if (txIsDateOnly) {
     return rawTx.trim() >= refDayStr;
   }
-  const inicioDoDiaRef = new Date(`${refDayStr}T00:00:00.000Z`).getTime();
-  const corte = Math.min(refDate.getTime(), inicioDoDiaRef);
-  return txTs >= corte;
+  return txTs >= refDate.getTime();
 }
 
 /**
@@ -225,7 +243,7 @@ export function calcularImpactoCaixaCentavos(tx: any): number {
       : temLiquidoSnake
       ? reaisParaCentavos(tx.valor_liquido)
       : valorBrutoCent;
-    return Math.abs(liqCent);
+    return Math.max(0, liqCent);
   }
   if (tx.tipo === 'despesa') {
     return -Math.abs(valorBrutoCent);
@@ -397,10 +415,24 @@ export function calcularIndicadoresPainelV4(params: {
   let qtdLancamentosSemConta = 0;
   let totalSemContaCentavos = 0;
 
+  const transacoesComRecebivelAtivo = new Set(
+    recebiveis
+      .filter(
+        (r) =>
+          Boolean(r.transacaoId) &&
+          (r.status === 'autorizado' || r.status === 'programado' || r.status === 'antecipado')
+      )
+      .map((r) => r.transacaoId as string)
+  );
+
   for (const tx of transacoes) {
     if (ehNaturezaForaDoDRE(tx)) continue;
 
     if (ehTransacaoPendenteV4(tx)) {
+      // Evita somar em duplicidade transações de cartão que já estão contabilizadas em recebiveisCartaoCentavos
+      if (tx.tipo === 'receita' && tx.id && transacoesComRecebivelAtivo.has(tx.id)) {
+        continue;
+      }
       const valCent = reaisParaCentavos(tx.valor);
       if (tx.tipo === 'receita') contasAReceberCentavos += valCent;
       else if (tx.tipo === 'despesa') contasAPagarCentavos += valCent;

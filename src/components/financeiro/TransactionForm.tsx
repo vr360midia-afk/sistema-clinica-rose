@@ -548,24 +548,7 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
             totalLancamentos++;
           }
 
-          // Lança a taxa da maquininha como despesa se houver taxa de cartão na forma
-          if (forma.metodo === 'cartao' && fTaxaValor > 0 && formData.tipo === 'receita') {
-            const catDespesa = configMaquinas?.categoriaDespesaPadrao || 'Taxas de Cartão';
-            await addTransacao({
-              pacienteId: pid,
-              pacienteNome,
-              tipo: 'despesa',
-              status: forma.status,
-              categoria: catDespesa,
-              metodoPagamento: 'cartao',
-              data: forma.data,
-              vencimento: forma.vencimento || forma.data,
-              descricao: `Taxa da Máquina (${fParcelas}x ${fTaxaPerc}%) — ${descBase} (${forma.rotulo})`,
-              valor: Number(fTaxaValor.toFixed(2)),
-              orcamentoId: formData.orcamentoId || undefined,
-            });
-            totalLancamentos++;
-          }
+          // V4: Taxa de cartão já registrada em taxaCartaoValor/valorLiquido na receita (não cria despesa duplicada)
         }
 
         // Repasse ao parceiro entra como despesa/parceria se houver
@@ -707,7 +690,8 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
             await deleteTransacao(repasseExistente.id);
           }
 
-          // Sincroniza taxa da máquina de cartão como despesa na edição
+          // V4: Se havia despesa legada duplicada de taxa vinculada à receita editada, marca como taxa_embutida_legado
+          // sem excluir o registro histórico, impedindo desconto duplicado no saldo e no DRE
           const taxaExistente = (transacoes as any[]).find(
             (t) =>
               t.tipo === 'despesa' &&
@@ -715,30 +699,11 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
               typeof t.descricao === 'string' &&
               (t.descricao.endsWith(`— ${descAntiga}`) || t.descricao.endsWith(`— ${formData.descricao}`))
           );
-
-          if (isCartao && taxaValor > 0 && formData.tipo === 'receita') {
-            const catDespesa = configMaquinas?.categoriaDespesaPadrao || 'Taxas de Cartão';
-            const opNome = operadoras.find(o => o.id === selectedOperadoraId)?.nome || 'Cartão';
-            const taxaData = {
-              pacienteId: pid,
-              pacienteNome: pacienteNome || (rest as any).pacienteNome,
-              tipo: 'despesa' as TipoTransacao,
-              status: formData.status,
-              categoria: catDespesa,
-              metodoPagamento: 'cartao' as MetodoPagamento,
-              data: formData.data,
-              vencimento: formData.vencimento || formData.data,
-              descricao: `Taxa da Máquina (${opNome} ${parcelas}x ${taxaPerc}%) — ${formData.descricao}`,
-              valor: Number(taxaValor.toFixed(2)),
-              orcamentoId: formData.orcamentoId || undefined,
-            };
-            if (taxaExistente) {
-              await updateTransacao(taxaExistente.id, taxaData as any);
-            } else {
-              await addTransacao(taxaData as any);
-            }
-          } else if (taxaExistente) {
-            await deleteTransacao(taxaExistente.id);
+          if (taxaExistente && isCartao && taxaValor > 0 && !taxaExistente.excluidoDuplaTaxaLegado) {
+            await updateTransacao(taxaExistente.id, {
+              excluidoDuplaTaxaLegado: true,
+              naturezaMovimento: 'taxa_embutida_legado',
+            } as any);
           }
         }
 
@@ -782,24 +747,7 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
           toast.success('Transação criada');
         }
 
-        // Lança taxa da máquina de cartão como despesa se houver taxa calculada
-        if (isCartao && taxaValor > 0 && formData.tipo === 'receita') {
-          const catDespesa = configMaquinas?.categoriaDespesaPadrao || 'Taxas de Cartão';
-          const opNome = operadoras.find(o => o.id === selectedOperadoraId)?.nome || 'Cartão';
-          await addTransacao({
-            pacienteId: pid,
-            pacienteNome: pacienteNome || (rest as any).pacienteNome,
-            tipo: 'despesa',
-            status: formData.status,
-            categoria: catDespesa,
-            metodoPagamento: 'cartao',
-            data: formData.data,
-            vencimento: formData.vencimento || formData.data,
-            descricao: `Taxa da Máquina (${opNome} ${parcelas}x ${taxaPerc}%) — ${formData.descricao}`,
-            valor: Number(taxaValor.toFixed(2)),
-            orcamentoId: formData.orcamentoId || undefined,
-          });
-        }
+        // V4: Taxa de cartão já deduzida em valorLiquido/taxaCartaoValor (evita desconto duplicado)
       }
       onSave(transactionData);
       setFormData(emptyForm);

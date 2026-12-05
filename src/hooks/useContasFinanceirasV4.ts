@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/context/AuthContext';
 import { toast } from 'sonner';
@@ -229,28 +230,20 @@ function mapAjusteFromDb(r: any): AjusteSaldoContaV4 {
 
 export const useContasFinanceirasV4 = (transacoes: any[] = []) => {
   const { user, clinicaId } = useAuth();
-  const [loading, setLoading] = useState(false);
-  const [tabelaDisponivel, setTabelaDisponivel] = useState(true);
+  const queryClient = useQueryClient();
+  const queryKeyV4 = useMemo(() => ['contas_financeiras_v4', clinicaId || user?.id || 'anon'], [clinicaId, user?.id]);
 
-  const [contas, setContas] = useState<ContaFinanceiraV4[]>([]);
-  const [padroesMeio, setPadroesMeio] = useState<ContaPadraoMeioPagamentoV4[]>([]);
-  const [taxasOperadoras, setTaxasOperadoras] = useState<OperadoraTaxaConfigV4[]>([]);
-  const [recebiveis, setRecebiveis] = useState<RecebivelCartaoV4[]>([]);
-  const [cartoesConfig, setCartoesConfig] = useState<CartaoCreditoConfigV4[]>([]);
-  const [faturas, setFaturas] = useState<FaturaCartaoV4[]>([]);
-  const [transferencias, setTransferencias] = useState<TransferenciaContaV4[]>([]);
-  const [extratosImportados, setExtratosImportados] = useState<ExtratoImportadoV4[]>([]);
-  const [conciliacoes, setConciliacoes] = useState<ConciliacaoBancariaV4[]>([]);
-  const [ajustesSaldo, setAjustesSaldo] = useState<AjusteSaldoContaV4[]>([]);
-
-  const emitUpdate = () => {
-    window.dispatchEvent(new CustomEvent(EVENT_V4_UPDATED));
-  };
-
-  const recarregar = useCallback(async () => {
-    if (!user?.id) return;
-    setLoading(true);
-    try {
+  const {
+    data: bundleV4,
+    isLoading: loading,
+    refetch,
+  } = useQuery({
+    queryKey: queryKeyV4,
+    enabled: Boolean(user?.id),
+    staleTime: 5 * 60 * 1000, // 5 min cache compartilhado entre todas as telas/modais (otimização de egress V3.0.2)
+    gcTime: 15 * 60 * 1000,
+    refetchOnWindowFocus: false,
+    queryFn: async () => {
       const sb = supabase as any;
       const [
         resContas,
@@ -278,39 +271,60 @@ export const useContasFinanceirasV4 = (transacoes: any[] = []) => {
 
       if (resContas.error) {
         if (String(resContas.error.code) === '42P01' || String(resContas.error.message || '').includes('does not exist')) {
-          setTabelaDisponivel(false);
-          return;
+          return {
+            tabelaDisponivel: false,
+            contas: [] as ContaFinanceiraV4[],
+            padroesMeio: [] as ContaPadraoMeioPagamentoV4[],
+            taxasOperadoras: [] as OperadoraTaxaConfigV4[],
+            recebiveis: [] as RecebivelCartaoV4[],
+            cartoesConfig: [] as CartaoCreditoConfigV4[],
+            faturas: [] as FaturaCartaoV4[],
+            transferencias: [] as TransferenciaContaV4[],
+            extratosImportados: [] as ExtratoImportadoV4[],
+            conciliacoes: [] as ConciliacaoBancariaV4[],
+            ajustesSaldo: [] as AjusteSaldoContaV4[],
+          };
         }
         throw resContas.error;
       }
 
-      setTabelaDisponivel(true);
-      setContas((resContas.data || []).map(mapContaFromDb));
-      setPadroesMeio((resPadroes.data || []).map(mapPadraoFromDb));
-      setTaxasOperadoras((resTaxas.data || []).map(mapTaxaFromDb));
-      setRecebiveis((resRec.data || []).map(mapRecebivelFromDb));
-      setCartoesConfig((resCartCfg.data || []).map(mapCartaoConfigFromDb));
-      setFaturas((resFat.data || []).map(mapFaturaFromDb));
-      setTransferencias((resTransf.data || []).map(mapTransferenciaFromDb));
-      setExtratosImportados((resExt.data || []).map(mapExtratoFromDb));
-      setConciliacoes((resConc.data || []).map(mapConciliacaoFromDb));
-      setAjustesSaldo((resAj.data || []).map(mapAjusteFromDb));
-    } catch (err: any) {
-      console.error('Erro ao carregar Contas Financeiras V4:', err);
-    } finally {
-      setLoading(false);
-    }
-  }, [user?.id, clinicaId]);
+      return {
+        tabelaDisponivel: true,
+        contas: (resContas.data || []).map(mapContaFromDb) as ContaFinanceiraV4[],
+        padroesMeio: (resPadroes.data || []).map(mapPadraoFromDb) as ContaPadraoMeioPagamentoV4[],
+        taxasOperadoras: (resTaxas.data || []).map(mapTaxaFromDb) as OperadoraTaxaConfigV4[],
+        recebiveis: (resRec.data || []).map(mapRecebivelFromDb) as RecebivelCartaoV4[],
+        cartoesConfig: (resCartCfg.data || []).map(mapCartaoConfigFromDb) as CartaoCreditoConfigV4[],
+        faturas: (resFat.data || []).map(mapFaturaFromDb) as FaturaCartaoV4[],
+        transferencias: (resTransf.data || []).map(mapTransferenciaFromDb) as TransferenciaContaV4[],
+        extratosImportados: (resExt.data || []).map(mapExtratoFromDb) as ExtratoImportadoV4[],
+        conciliacoes: (resConc.data || []).map(mapConciliacaoFromDb) as ConciliacaoBancariaV4[],
+        ajustesSaldo: (resAj.data || []).map(mapAjusteFromDb) as AjusteSaldoContaV4[],
+      };
+    },
+  });
 
-  useEffect(() => {
-    void recarregar();
-  }, [recarregar]);
+  const tabelaDisponivel = bundleV4?.tabelaDisponivel ?? true;
+  const contas = bundleV4?.contas ?? [];
+  const padroesMeio = bundleV4?.padroesMeio ?? [];
+  const taxasOperadoras = bundleV4?.taxasOperadoras ?? [];
+  const recebiveis = bundleV4?.recebiveis ?? [];
+  const cartoesConfig = bundleV4?.cartoesConfig ?? [];
+  const faturas = bundleV4?.faturas ?? [];
+  const transferencias = bundleV4?.transferencias ?? [];
+  const extratosImportados = bundleV4?.extratosImportados ?? [];
+  const conciliacoes = bundleV4?.conciliacoes ?? [];
+  const ajustesSaldo = bundleV4?.ajustesSaldo ?? [];
 
-  useEffect(() => {
-    const handler = () => void recarregar();
-    window.addEventListener(EVENT_V4_UPDATED, handler);
-    return () => window.removeEventListener(EVENT_V4_UPDATED, handler);
-  }, [recarregar]);
+  const emitUpdate = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: ['contas_financeiras_v4'] });
+    window.dispatchEvent(new CustomEvent(EVENT_V4_UPDATED));
+  }, [queryClient]);
+
+  const recarregar = useCallback(async () => {
+    if (!user?.id) return;
+    await refetch();
+  }, [user?.id, refetch]);
 
   const contasAtivas = useMemo(() => contas.filter((c) => c.ativa), [contas]);
   const contasArquivadas = useMemo(() => contas.filter((c) => !c.ativa), [contas]);
@@ -869,6 +883,28 @@ export const useContasFinanceirasV4 = (transacoes: any[] = []) => {
     []
   );
 
+  const estornarTransferenciaInterna = useCallback(
+    async (transferenciaId: string, motivo = 'Estorno de transferência interna') => {
+      const sb = supabase as any;
+      const { data, error } = await sb.rpc('rpc_estornar_transferencia_contas', {
+        p_transferencia_id: transferenciaId,
+        p_motivo: motivo,
+      });
+      if (error) {
+        toast.error(`Erro ao estornar transferência: ${error.message}`);
+        return null;
+      }
+      toast.success(
+        data?.idempotente
+          ? 'Esta transferência já havia sido estornada anteriormente.'
+          : 'Transferência estornada atomicamente! Saldos de origem e destino revertidos.'
+      );
+      emitUpdate();
+      return data;
+    },
+    [emitUpdate]
+  );
+
   // ========================================================================
   // CONCILIAÇÃO BANCÁRIA: IMPORTAÇÃO OFX/CSV, MATCH E AJUSTE AUDITADO
   // ========================================================================
@@ -1004,35 +1040,48 @@ export const useContasFinanceirasV4 = (transacoes: any[] = []) => {
       tipoVinculo: 'exato' | 'parcial' | 'taxa' | 'estorno' | 'transferencia' | 'manual';
     }) => {
       const sb = supabase as any;
-      await sb
-        .from('extratos_importados')
-        .update({ status_match: 'conciliado', conciliacao_id: params.conciliacaoId || null })
-        .eq('id', params.extratoItemId);
-
-      await sb
-        .from('transacoes')
-        .update({
-          conciliado: true,
-          conciliado_em: new Date().toISOString(),
-          conciliacao_id: params.conciliacaoId || null,
-        })
-        .eq('id', params.transacaoId);
-
-      if (params.conciliacaoId) {
-        await sb.from('conciliacao_itens').insert({
-          conciliacao_id: params.conciliacaoId,
-          extrato_item_id: params.extratoItemId,
-          transacao_id: params.transacaoId,
-          valor_alocado_centavos: Math.trunc(params.valorAlocadoCentavos),
-          tipo_vinculo: params.tipoVinculo,
-        });
+      const { data, error } = await sb.rpc('rpc_conciliar_item_extrato', {
+        p_extrato_item_id: params.extratoItemId,
+        p_transacao_id: params.transacaoId,
+        p_conciliacao_id: params.conciliacaoId || null,
+        p_valor_alocado_centavos: Math.trunc(params.valorAlocadoCentavos),
+        p_tipo_vinculo: params.tipoVinculo,
+      });
+      if (error) {
+        toast.error(`Erro ao conciliar item: ${error.message}`);
+        return false;
       }
-
-      toast.success('Item do extrato conciliado com o lançamento!');
+      toast.success(
+        data?.idempotente
+          ? 'Item já estava conciliado.'
+          : 'Item do extrato conciliado atomicamente com o lançamento!'
+      );
       emitUpdate();
       return true;
     },
-    []
+    [emitUpdate]
+  );
+
+  const reverterConciliacaoItem = useCallback(
+    async (extratoItemId: string, motivo = 'Reversão manual de conciliação') => {
+      const sb = supabase as any;
+      const { data, error } = await sb.rpc('rpc_reverter_conciliacao_item', {
+        p_extrato_item_id: extratoItemId,
+        p_motivo: motivo,
+      });
+      if (error) {
+        toast.error(`Erro ao reverter conciliação: ${error.message}`);
+        return false;
+      }
+      toast.success(
+        data?.idempotente
+          ? 'Item já estava pendente.'
+          : 'Conciliação revertida com sucesso! Item e lançamento voltaram a pendentes.'
+      );
+      emitUpdate();
+      return true;
+    },
+    [emitUpdate]
   );
 
   // Assistente de classificação em lote para registros legados sem conta (não destrutivo)
@@ -1091,9 +1140,11 @@ export const useContasFinanceirasV4 = (transacoes: any[] = []) => {
     registrarCompraCartaoEmpresarial,
     pagarFaturaCartao,
     executarTransferenciaInterna,
+    estornarTransferenciaInterna,
     importarExtratoConta,
     registrarConciliacaoConta,
     conciliarItemExtratoComTransacao,
+    reverterConciliacaoItem,
     vincularTransacaoAConta,
   };
 };

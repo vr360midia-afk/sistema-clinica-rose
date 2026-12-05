@@ -581,25 +581,7 @@ export const ModalReceberPagamento = ({
             dadosCartao.valorParcela = mistoCalculoCartao.valorParcela;
           }
           await addTransacao(dadosCartao);
-
-          if (configMaquinas?.lancarTaxaComoDespesa !== false && mistoCalculoCartao && mistoCalculoCartao.taxaValor > 0) {
-            await addTransacao({
-              pacienteId: pId,
-              pacienteNome: pacienteObj?.nome,
-              valor: mistoCalculoCartao.taxaValor,
-              tipo: 'despesa' as const,
-              status: 'pago' as const,
-              metodoPagamento: 'cartao',
-              operadoraCartao: mistoOperadoraCartaoId,
-              data: dataObj,
-              vencimento: dataObj,
-              descricao: `Taxa da Máquina (${mistoCalculoCartao.operadora?.nome || 'Cartão'}) - ${descricao.trim() || 'Recebimento'}`,
-              categoria: configMaquinas?.categoriaDespesaPadrao || 'Taxas de Cartão',
-              orcamentoId: orcIdFinal,
-              contaBancaria: mistoCartaoContaId,
-              contaBancariaNome: getContaById(mistoCartaoContaId)?.nome,
-            });
-          }
+          // V4: Taxa da operadora já deduzida em dadosCartao.valorLiquido (evita desconto duplicado de taxa em caixa e DRE)
         }
 
         // Se havia uma transação pendente sendo substituída por este recebimento misto, deleta a pendência antiga
@@ -671,25 +653,7 @@ export const ModalReceberPagamento = ({
           updates.valorLiquido = calculoCartao.valorLiquido;
           updates.parcelas = calculoCartao.parcelas;
           updates.valorParcela = calculoCartao.valorParcela;
-
-          if (configMaquinas?.lancarTaxaComoDespesa !== false && calculoCartao.taxaValor > 0) {
-            await addTransacao({
-              pacienteId: pId,
-              pacienteNome: pacienteObj?.nome,
-              valor: calculoCartao.taxaValor,
-              tipo: 'despesa' as const,
-              status: 'pago' as const,
-              metodoPagamento: 'cartao',
-              operadoraCartao: selectedOperadoraId,
-              data: dataObj,
-              vencimento: dataObj,
-              descricao: `Taxa da Máquina (${calculoCartao.operadora?.nome || 'Cartão'}) - ${descricao.trim() || 'Recebimento'}`,
-              categoria: configMaquinas?.categoriaDespesaPadrao || 'Taxas de Cartão',
-              orcamentoId: orcIdFinal,
-              contaBancaria: contaId,
-              contaBancariaNome: getContaById(contaId)?.nome,
-            });
-          }
+          // V4: Taxa da operadora já deduzida em updates.valorLiquido (impede desconto duplicado em caixa e DRE)
         }
         await updateTransacao(transacaoPendente.id, updates);
         transacaoFinal = { ...transacaoPendente, ...updates };
@@ -725,24 +689,7 @@ export const ModalReceberPagamento = ({
           novaData.valorParcela = calculoCartao.valorParcela;
         }
         transacaoFinal = await addTransacao(novaData);
-        if (metodo === 'cartao' && calculoCartao && configMaquinas?.lancarTaxaComoDespesa !== false && calculoCartao.taxaValor > 0) {
-          await addTransacao({
-            pacienteId: pId,
-            pacienteNome: pacienteObj?.nome,
-            valor: calculoCartao.taxaValor,
-            tipo: 'despesa' as const,
-            status: 'pago' as const,
-            metodoPagamento: 'cartao',
-            operadoraCartao: selectedOperadoraId,
-            data: dataObj,
-            vencimento: dataObj,
-            descricao: `Taxa da Máquina (${calculoCartao.operadora?.nome || 'Cartão'}) - ${descricao.trim() || 'Recebimento'}`,
-            categoria: configMaquinas?.categoriaDespesaPadrao || 'Taxas de Cartão',
-            orcamentoId: orcIdFinal,
-            contaBancaria: contaId,
-            contaBancariaNome: getContaById(contaId)?.nome,
-          });
-        }
+        // V4: Taxa da operadora já deduzida em novaData.valorLiquido (impede desconto duplicado em caixa e DRE)
         toast.success(
           orcIdFinal
             ? `Recebimento de ${formatMoney(valNum)} abatido do orçamento!`

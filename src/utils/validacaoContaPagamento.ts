@@ -15,6 +15,14 @@ export interface ParamsValidacaoContaSimples {
 export function validarSelecaoContaPagamento(
   params: ParamsValidacaoContaSimples
 ): ResultadoValidacaoConta {
+  const metodoNorm = String(params.metodo || '').toLowerCase().trim();
+  const isReceita = (params.tipo || 'receita') === 'receita';
+
+  // Parceria é compensação não monetária e não exige conta bancária
+  if (isReceita && metodoNorm === 'parceria') {
+    return { valido: true };
+  }
+
   const contaLimpa = (params.contaId || '').trim();
   if (!contaLimpa) {
     return {
@@ -23,8 +31,7 @@ export function validarSelecaoContaPagamento(
     };
   }
 
-  const isReceita = (params.tipo || 'receita') === 'receita';
-  if (isReceita && params.metodo === 'cartao') {
+  if (isReceita && metodoNorm === 'cartao') {
     const opLimpa = (params.operadoraCartaoId || '').trim();
     if (!opLimpa) {
       return {
@@ -95,13 +102,17 @@ export function validarFormasSplitPagamento(
   for (let i = 0; i < formasAtivas.length; i += 1) {
     const forma = formasAtivas[i];
     const nomeForma = forma.rotulo?.trim() || `Forma ${i + 1}`;
+    const metodoNorm = String(forma.metodo || '').toLowerCase().trim();
+    if (tipo === 'receita' && metodoNorm === 'parceria') {
+      continue;
+    }
     if (!(forma.contaBancaria || '').trim()) {
       return {
         valido: false,
         erro: `Selecione a conta bancária ou cartão em "${nomeForma}".`,
       };
     }
-    if (tipo === 'receita' && forma.metodo === 'cartao' && !(forma.operadoraCartaoId || '').trim()) {
+    if (tipo === 'receita' && metodoNorm === 'cartao' && !(forma.operadoraCartaoId || '').trim()) {
       return {
         valido: false,
         erro: `Selecione a máquina / operadora do cartão em "${nomeForma}".`,
