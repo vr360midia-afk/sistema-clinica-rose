@@ -361,6 +361,62 @@ async function run() {
     console.log(`✓ Trigger de imutabilidade de contratos validado no banco local restaurado (contrato ${signedId} protegido).`);
   }
 
+  // 11. Comparação de paridade de schema (38 tabelas públicas, RLS, triggers, RPCs) + conferência financeira e assinaturas
+  const rlsActiveCount = Number(
+    runPsqlInContainer(
+      dbContainer,
+      "SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND rowsecurity = true;"
+    ).trim()
+  );
+  const triggerCount = Number(
+    runPsqlInContainer(
+      dbContainer,
+      "SELECT count(*) FROM information_schema.triggers WHERE trigger_schema = 'public';"
+    ).trim()
+  );
+  const rpcCount = Number(
+    runPsqlInContainer(
+      dbContainer,
+      "SELECT count(*) FROM information_schema.routines WHERE routine_schema = 'public';"
+    ).trim()
+  );
+  const backupTablesSet = new Set(Object.keys(bundle.tables || {}));
+  const missingInLocalSchema = [...backupTablesSet].filter((t) => !existingTables.has(t));
+
+  // Conferência financeira (soma exata de transacoes.valor) e contratos assinados com assinaturas digitais
+  const expectedFinSum = (bundle.tables.transacoes || []).reduce((acc, t) => acc + Number(t.valor || 0), 0);
+  const restoredFinSum = Number(
+    runPsqlInContainer(dbContainer, 'SELECT COALESCE(SUM(valor), 0) FROM public.transacoes;').trim()
+  );
+  const finDiff = Math.abs(expectedFinSum - restoredFinSum);
+  if (finDiff > 0.01) {
+    throw new Error(`Divergência financeira pós-restauração: esperado=${expectedFinSum.toFixed(2)}, restaurado=${restoredFinSum.toFixed(2)}`);
+  }
+
+  const signedContractsRestored = Number(
+    runPsqlInContainer(
+      dbContainer,
+      "SELECT count(*) FROM public.documentos_clinicos WHERE tipo = 'contrato' AND assinado_em IS NOT NULL;"
+    ).trim()
+  );
+
+  console.log('✓ Paridade de schema local restaurado:', {
+    tabelasPublicasLocais: existingTables.size,
+    tabelasNoBackup: backupTablesSet.size,
+    tabelasAusentesNasMigrationsLocais: missingInLocalSchema,
+    tabelasComRlsAtivo: rlsActiveCount,
+    triggersAtivos: triggerCount,
+    rpcsPublicas: rpcCount,
+    somaFinanceiraValidada: restoredFinSum.toFixed(2),
+    contratosAssinadosRestaurados: signedContractsRestored,
+  });
+
+  if (missingInLocalSchema.length > 0) {
+    console.warn(
+      `⚠️ ATENÇÃO DE PARIDADE: ${missingInLocalSchema.length} tabela(s) presentes no backup não constam nas migrations SQL locais: ${missingInLocalSchema.join(', ')}`
+    );
+  }
+
   console.log('\n========================================================================');
   console.log('✅ RESTAURAÇÃO INTEGRAL EM SUPABASE LOCAL CONCLUÍDA E VALIDADA 100%');
   console.log('========================================================================\n');

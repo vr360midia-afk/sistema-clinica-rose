@@ -1,0 +1,338 @@
+/**
+ * SINCRONIZADOR E RECUPERADOR DE BACKUPS CRIPTOGRAFADOS — CLOUDFLARE R2 (EXCLUSIVO BACKUP)
+ * Sistema Clínica Rose — V3.0.2 (Seção 2 e Seção 4)
+ *
+ * REGRAS DE SEGURANÇA E CUSTO ZERO:
+ * 1. Exclusivo para backups já criptografados em AES-256-GCM (nunca altera o Storage operacional do Supabase).
+ * 2. Compatível 100% com Cloudflare R2 Bucket Locks (WORM): verifica se o objeto já existe (HEAD)
+ *    antes do PUT — nunca tenta sobrescrever objetos imutáveis e NUNCA executa DELETE.
+ * 3. Preservação garantida contra lifecycle por idade: o prefixo `storage-pool-encrypted/` usa
+ *    endereçamento por conteúdo SHA-256 e NÃO deve possuir regra de exclusão automática por idade.
+ * 4. Permite restauração 100% independente de GitHub Artifacts e de GitHub Actions Cache:
+ *    basta possuir acesso ao bucket R2 (ou espelho local) + `BACKUP_ENCRYPTION_KEY` (armazenada separadamente).
+ * 5. Monitora o consumo acumulado contra a franquia gratuita permanente de 10 GB do R2.
+ *
+ * Modos de uso:
+ * - Upload para R2 real:
+ *     node scripts/sincronizar-backup-r2.cjs --action=upload --dir=backups/centralizado-producao
+ *     (exige R2_ENDPOINT, R2_BUCKET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY)
+ * - Recuperação integral de uma data específica direto do R2 (sem GitHub Artifacts / Cache):
+ *     node scripts/sincronizar-backup-r2.cjs --action=restore --snapshot=<id> --dest=backups/recuperado
+ * - Teste/simulação em espelho local isolado (zero billing / zero conta externa):
+ *     node scripts/sincronizar-backup-r2.cjs --action=upload --dir=<src> --mirror-dir=<mirror>
+ *     node scripts/sincronizar-backup-r2.cjs --action=restore --snapshot=<id> --dest=<dst> --mirror-dir=<mirror>
+ */
+
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const R2_FREE_STORAGE_BYTES = 10 * 1024 * 1024 * 1024; // 10 GB permanentes grátis
+
+function hmacSha256(key, data) {
+  return crypto.createHmac('sha256', key).update(data).digest();
+}
+
+function sha256Hex(buf) {
+  return crypto.createHash('sha256').update(buf).digest('hex');
+}
+
+function encodeS3Path(key) {
+  return key
+    .split('/')
+    .map((seg) => encodeURIComponent(seg).replace(/[!'()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase()))
+    .join('/');
+}
+
+/**
+ * Cliente AWS Signature Version 4 sem dependências externas para Cloudflare R2 (region=auto)
+ */
+async function r2Request({ method, endpoint, bucket, key = '', query = '', body = Buffer.alloc(0), accessKeyId, secretAccessKey }) {
+  const cleanEndpoint = endpoint.replace(/\/$/, '');
+  const u = new URL(`${cleanEndpoint}/${bucket}${key ? '/' + encodeS3Path(key) : ''}${query ? '?' + query : ''}`);
+  const now = new Date();
+  const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
+  const dateStamp = amzDate.slice(0, 8);
+  const region = 'auto';
+  const service = 's3';
+  const payloadHash = sha256Hex(body);
+
+  const canonicalHeaders =
+    `host:${u.host}\n` +
+    `x-amz-content-sha256:${payloadHash}\n` +
+    `x-amz-date:${amzDate}\n`;
+  const signedHeaders = 'host;x-amz-content-sha256;x-amz-date';
+
+  const canonicalQuery = query
+    ? query
+        .split('&')
+        .filter(Boolean)
+        .map((kv) => kv.split('='))
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .map(([k, v = '']) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+        .join('&')
+    : '';
+
+  const canonicalRequest = [
+    method,
+    u.pathname,
+    canonicalQuery,
+    canonicalHeaders,
+    signedHeaders,
+    payloadHash,
+  ].join('\n');
+
+  const credentialScope = `${dateStamp}/${region}/${service}/aws4_request`;
+  const stringToSign = [
+    'AWS4-HMAC-SHA256',
+    amzDate,
+    credentialScope,
+    sha256Hex(Buffer.from(canonicalRequest, 'utf8')),
+  ].join('\n');
+
+  const kDate = hmacSha256(`AWS4${secretAccessKey}`, dateStamp);
+  const kRegion = hmacSha256(kDate, region);
+  const kService = hmacSha256(kRegion, service);
+  const kSigning = hmacSha256(kService, 'aws4_request');
+  const signature = crypto.createHmac('sha256', kSigning).update(stringToSign).digest('hex');
+
+  const authHeader = `AWS4-HMAC-SHA256 Credential=${accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
+
+  const res = await fetch(u.toString(), {
+    method,
+    headers: {
+      'x-amz-content-sha256': payloadHash,
+      'x-amz-date': amzDate,
+      Authorization: authHeader,
+      ...(body.length > 0 ? { 'Content-Type': 'application/octet-stream' } : {}),
+    },
+    body: method === 'PUT' ? body : undefined,
+  });
+
+  return res;
+}
+
+function createBackend(mirrorDir) {
+  if (mirrorDir) {
+    const root = path.resolve(mirrorDir);
+    fs.mkdirSync(root, { recursive: true });
+    return {
+      mode: 'local-mirror',
+      label: root,
+      async exists(key) {
+        return fs.existsSync(path.join(root, key));
+      },
+      async putImmutable(key, buf) {
+        const dest = path.join(root, key);
+        if (fs.existsSync(dest)) return { skipped: true };
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.writeFileSync(dest, buf);
+        return { skipped: false };
+      },
+      async get(key) {
+        const src = path.join(root, key);
+        if (!fs.existsSync(src)) throw new Error(`Objeto ausente no espelho: ${key}`);
+        return fs.readFileSync(src);
+      },
+      async calcTotalBytes() {
+        let total = 0;
+        let count = 0;
+        const walk = (d) => {
+          for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+            const p = path.join(d, e.name);
+            if (e.isDirectory()) walk(p);
+            else {
+              total += fs.statSync(p).size;
+              count++;
+            }
+          }
+        };
+        walk(root);
+        return { totalBytes: total, objectCount: count };
+      },
+    };
+  }
+
+  const endpoint = process.env.R2_ENDPOINT || '';
+  const bucket = process.env.R2_BUCKET || '';
+  const accessKeyId = process.env.R2_ACCESS_KEY_ID || '';
+  const secretAccessKey = process.env.R2_SECRET_ACCESS_KEY || '';
+  if (!endpoint || !bucket || !accessKeyId || !secretAccessKey) {
+    throw new Error(
+      'Credenciais R2 incompletas (R2_ENDPOINT, R2_BUCKET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY). ' +
+        'Para simulação local sem conta externa, use --mirror-dir=<pasta>.'
+    );
+  }
+
+  return {
+    mode: 'cloudflare-r2',
+    label: `${endpoint}/${bucket}`,
+    async exists(key) {
+      const res = await r2Request({ method: 'HEAD', endpoint, bucket, key, accessKeyId, secretAccessKey });
+      return res.status === 200;
+    },
+    async putImmutable(key, buf) {
+      // Compatibilidade WORM / Bucket Lock: nunca sobrescreve objeto já existente
+      const already = await this.exists(key);
+      if (already) return { skipped: true };
+      const res = await r2Request({ method: 'PUT', endpoint, bucket, key, body: buf, accessKeyId, secretAccessKey });
+      if (!res.ok) {
+        const txt = await res.text().catch(() => '');
+        throw new Error(`Falha PUT R2 em ${key}: HTTP ${res.status} ${txt.slice(0, 200)}`);
+      }
+      return { skipped: false };
+    },
+    async get(key) {
+      const res = await r2Request({ method: 'GET', endpoint, bucket, key, accessKeyId, secretAccessKey });
+      if (!res.ok) throw new Error(`Falha GET R2 em ${key}: HTTP ${res.status}`);
+      return Buffer.from(await res.arrayBuffer());
+    },
+    async calcTotalBytes() {
+      let total = 0;
+      let count = 0;
+      let token = '';
+      while (true) {
+        const q = `list-type=2&max-keys=1000${token ? '&continuation-token=' + encodeURIComponent(token) : ''}`;
+        const res = await r2Request({ method: 'GET', endpoint, bucket, query: q, accessKeyId, secretAccessKey });
+        if (!res.ok) break;
+        const xml = await res.text();
+        const sizes = [...xml.matchAll(/<Size>(\d+)<\/Size>/g)].map((m) => Number(m[1]));
+        for (const s of sizes) {
+          total += s;
+          count++;
+        }
+        const nextMatch = xml.match(/<NextContinuationToken>([^<]+)<\/NextContinuationToken>/);
+        if (!nextMatch) break;
+        token = nextMatch[1];
+      }
+      return { totalBytes: total, objectCount: count };
+    },
+  };
+}
+
+function parseArgs() {
+  const args = process.argv.slice(2);
+  const getVal = (prefix) => {
+    const found = args.find((a) => a.startsWith(prefix));
+    return found ? found.slice(prefix.length) : '';
+  };
+  return {
+    action: getVal('--action=') || 'upload',
+    dir: getVal('--dir='),
+    dest: getVal('--dest='),
+    snapshot: getVal('--snapshot='),
+    mirrorDir: getVal('--mirror-dir='),
+  };
+}
+
+async function run() {
+  const { action, dir, dest, snapshot, mirrorDir } = parseArgs();
+  const backend = createBackend(mirrorDir);
+
+  if (action === 'upload') {
+    const baseDir = path.resolve(dir || 'backups/centralizado-homologacao');
+    const latest = JSON.parse(fs.readFileSync(path.join(baseDir, 'latest-snapshot.json'), 'utf8'));
+    const snapRel = latest.snapshotSubdir || `snapshots/${path.basename(latest.snapshotDir)}`;
+    const snapId = path.basename(snapRel);
+    const snapDir = path.resolve(baseDir, snapRel);
+    const manifestPath = path.join(snapDir, 'manifest-backup.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+
+    console.log(`\n=== SINCRONIZAÇÃO IMUTÁVEL DE BACKUP [${backend.mode}] ===`);
+    console.log(`Destino: ${backend.label} | Snapshot: ${snapId}`);
+
+    let uploadedCount = 0;
+    let skippedCount = 0;
+    let uploadedBytes = 0;
+
+    // 1. Enviar pool SHA-256 criptografado referenciado pelo manifesto (append-only, zero overwrite, zero delete)
+    const poolDir = path.join(baseDir, 'storage-pool-encrypted');
+    for (const f of manifest.storage?.files || []) {
+      const localFile = path.join(poolDir, f.encryptedFile);
+      if (!fs.existsSync(localFile)) {
+        throw new Error(`Inconsistência antes do envio: arquivo ${f.encryptedFile} ausente no pool local!`);
+      }
+      const key = `storage-pool-encrypted/${f.encryptedFile}`;
+      const buf = fs.readFileSync(localFile);
+      const r = await backend.putImmutable(key, buf);
+      if (r.skipped) skippedCount++;
+      else {
+        uploadedCount++;
+        uploadedBytes += buf.length;
+      }
+    }
+
+    // 2. Enviar bundle DB/Auth/RLS criptografado e manifesto diário (somente após 100% dos blobs existirem no destino!)
+    for (const fname of ['database-auth-rls.enc', 'manifest-backup.json']) {
+      const localFile = path.join(snapDir, fname);
+      const buf = fs.readFileSync(localFile);
+      const key = `snapshots/${snapId}/${fname}`;
+      const r = await backend.putImmutable(key, buf);
+      if (r.skipped) skippedCount++;
+      else {
+        uploadedCount++;
+        uploadedBytes += buf.length;
+      }
+    }
+
+    // 3. Monitoramento de cota gratuita (10 GB permanentes no R2)
+    const usage = await backend.calcTotalBytes();
+    const pctFree = (usage.totalBytes / R2_FREE_STORAGE_BYTES) * 100;
+    console.log(
+      `✓ Envio concluído: ${uploadedCount} novos objetos (${(uploadedBytes / 1024).toFixed(1)} KB) | ` +
+        `${skippedCount} objetos já imutáveis reaproveitados (0 overwrite, 0 delete).`
+    );
+    console.log(
+      `📊 Uso total no destino: ${(usage.totalBytes / (1024 * 1024)).toFixed(2)} MB (${usage.objectCount} objetos) ` +
+        `= ${pctFree.toFixed(2)}% da franquia gratuita permanente R2 (10 GB) | Custo estimado: US$ 0,00.`
+    );
+    if (pctFree >= 75) {
+      console.warn('⚠️ ALERTA PREVENTIVO DE COTA: uso acima de 75% dos 10 GB gratuitos do R2!');
+    }
+    return;
+  }
+
+  if (action === 'restore') {
+    if (!snapshot) throw new Error('Informe --snapshot=<id-da-data> para recuperação.');
+    const destDir = path.resolve(dest || `backups/recuperado-${snapshot}`);
+    const snapDestDir = path.join(destDir, 'snapshots', snapshot);
+    const poolDestDir = path.join(destDir, 'storage-pool-encrypted');
+    fs.mkdirSync(snapDestDir, { recursive: true });
+    fs.mkdirSync(poolDestDir, { recursive: true });
+
+    console.log(`\n=== RECUPERAÇÃO INDEPENDENTE POR DATA [${backend.mode}] ===`);
+    console.log(`Origem: ${backend.label} | Snapshot: ${snapshot} -> ${destDir}`);
+
+    const manifestBuf = await backend.get(`snapshots/${snapshot}/manifest-backup.json`);
+    fs.writeFileSync(path.join(snapDestDir, 'manifest-backup.json'), manifestBuf);
+    const manifest = JSON.parse(manifestBuf.toString('utf8'));
+
+    const dbBuf = await backend.get(`snapshots/${snapshot}/database-auth-rls.enc`);
+    fs.writeFileSync(path.join(snapDestDir, 'database-auth-rls.enc'), dbBuf);
+
+    let restoredPool = 0;
+    for (const f of manifest.storage?.files || []) {
+      const blobBuf = await backend.get(`storage-pool-encrypted/${f.encryptedFile}`);
+      fs.writeFileSync(path.join(poolDestDir, f.encryptedFile), blobBuf);
+      restoredPool++;
+    }
+
+    fs.writeFileSync(
+      path.join(destDir, 'latest-snapshot.json'),
+      JSON.stringify({ snapshotSubdir: `snapshots/${snapshot}`, restoredFrom: backend.mode }, null, 2)
+    );
+
+    console.log(
+      `✓ Snapshot ${snapshot} recuperado integralmente SEM depender de GitHub Artifacts nem Cache: ` +
+        `manifesto + DB/Auth/RLS + ${restoredPool} binários criptografados.`
+    );
+    return;
+  }
+
+  throw new Error(`Ação desconhecida: ${action}. Use --action=upload ou --action=restore.`);
+}
+
+run().catch((err) => {
+  console.error('❌ ERRO NA SINCRONIZAÇÃO/RECUPERAÇÃO R2:', err.message);
+  process.exit(1);
+});

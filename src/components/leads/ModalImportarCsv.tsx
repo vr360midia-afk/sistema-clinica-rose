@@ -30,17 +30,28 @@ import {
 } from '@/services/novosLeadsService';
 import { toast } from 'sonner';
 
+// Limites de segurança contra DoS / memória excessiva na importação de planilhas
+export const MAX_PLANILHA_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
+export const MAX_PLANILHA_ROWS = 5000; // Máximo de 5.000 registros por importação
+export const MAX_PLANILHA_COLS = 100; // Máximo de 100 colunas
+export const MAX_PLANILHA_CELL_LENGTH = 2000; // Máximo de 2.000 caracteres por célula
+
 // Utilitário para carregar leitor seguro de Excel (.xlsx) sob demanda (substitui SheetJS/xlsx vulnerável)
 const lerLinhasExcelSeguro = async (file: File): Promise<unknown[][]> => {
   const { readSheet } = await import('read-excel-file/browser');
   const parsedRows = await readSheet(file);
   if (!Array.isArray(parsedRows)) return [];
+  if (parsedRows.length > MAX_PLANILHA_ROWS + 1) {
+    throw new Error(
+      `A planilha excede o limite de segurança de ${MAX_PLANILHA_ROWS} registros (${parsedRows.length - 1} encontrados). Divida o arquivo em lotes menores.`
+    );
+  }
   return parsedRows.map((row: unknown[]) =>
     Array.isArray(row)
-      ? row.map((cell) => {
+      ? row.slice(0, MAX_PLANILHA_COLS).map((cell) => {
           if (cell === null || cell === undefined) return '';
           if (cell instanceof Date) return cell.toISOString();
-          return String(cell);
+          return String(cell).slice(0, MAX_PLANILHA_CELL_LENGTH);
         })
       : []
   );
@@ -156,6 +167,17 @@ export default function ModalImportarCsv({
 
   const processarArquivoPlanilha = async (file: File) => {
     try {
+      // Validação prévia de tamanho (antes de carregar em memória)
+      if (file.size > MAX_PLANILHA_SIZE_BYTES) {
+        toast.error(
+          `Arquivo muito grande (${(file.size / (1024 * 1024)).toFixed(2)} MB). O limite máximo permitido é ${(
+            MAX_PLANILHA_SIZE_BYTES /
+            (1024 * 1024)
+          ).toFixed(0)} MB.`
+        );
+        return;
+      }
+
       let rows: unknown[][] = [];
       const fileNameLower = file.name.toLowerCase();
       const isExcelFile = fileNameLower.endsWith('.xlsx') || fileNameLower.endsWith('.xls');
@@ -167,13 +189,18 @@ export default function ModalImportarCsv({
             rows = await lerLinhasExcelSeguro(file);
           } else {
             toast.info('Arquivos .xls legados devem ser salvos como .xlsx ou .csv antes da importação.');
+            return;
           }
-        } catch (excelErr) {
+        } catch (excelErr: any) {
+          if (excelErr?.message && String(excelErr.message).includes('limite de segurança')) {
+            toast.error(excelErr.message);
+            return;
+          }
           console.warn('Leitor Excel falhou ao ler arquivo, tentando fallback de texto:', excelErr);
         }
       }
 
-      // 2. Se for CSV/TSV/TXT ou se o SheetJS não tiver extraído linhas
+      // 2. Se for CSV/TSV/TXT ou se não tiver extraído linhas
       if (rows.length === 0) {
         let text = '';
         try {
@@ -198,7 +225,16 @@ export default function ModalImportarCsv({
         return;
       }
 
-      const headers = (rows[0] || []).map((h: unknown) => String(h || '').trim());
+      if (rows.length > MAX_PLANILHA_ROWS + 1) {
+        toast.error(
+          `O arquivo possui ${rows.length - 1} registros e excede o limite de segurança de ${MAX_PLANILHA_ROWS} registros por importação.`
+        );
+        return;
+      }
+
+      const headers = (rows[0] || [])
+        .slice(0, MAX_PLANILHA_COLS)
+        .map((h: unknown) => String(h || '').trim().slice(0, MAX_PLANILHA_CELL_LENGTH));
       const lowerHeaders = headers.map((h) => h.toLowerCase());
 
       const getColIndex = (keywords: string[]) => {

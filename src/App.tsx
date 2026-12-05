@@ -81,6 +81,32 @@ const AdminAuthenticatedShell = () => (
 );
 
 /**
+ * Sanitiza rotas de redirecionamento SPA garantindo que sejam estritamente caminhos
+ * internos da mesma origem (bloqueia open-redirect via //, \, \t, esquemas externos etc. — mitigação GHSA-wrjc-x8rr-h8h6).
+ */
+function sanitizeInternalSpaPath(raw: string | null | undefined): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  // Rejeita barra invertida, caracteres de controle/tab, protocolo-relativo (//) ou esquema (http:, javascript:)
+  if (
+    !trimmed.startsWith('/') ||
+    trimmed.startsWith('//') ||
+    trimmed.includes('\\') ||
+    /[\u0000-\u001f\u007f]/.test(trimmed) ||
+    /^\/[^?#]*:/.test(trimmed)
+  ) {
+    return null;
+  }
+  try {
+    const resolved = new URL(trimmed, window.location.origin);
+    if (resolved.origin !== window.location.origin) return null;
+    return `${resolved.pathname}${resolved.search}${resolved.hash}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Recuperador inteligente de rotas profundas para compatibilidade total com
  * Cloudflare Pages, GitHub Pages, Safari iOS/macOS e abas anônimas.
  */
@@ -92,11 +118,21 @@ const SpaRedirectHandler = () => {
   useEffect(() => {
     const spaParam = searchParams.get('_spa');
     if (spaParam) {
-      const decoded = decodeURIComponent(spaParam);
+      let decoded = '';
+      try {
+        decoded = decodeURIComponent(spaParam);
+      } catch {
+        decoded = '';
+      }
       const cleanParams = new URLSearchParams(searchParams);
       cleanParams.delete('_spa');
       const searchStr = cleanParams.toString() ? `?${cleanParams.toString()}` : '';
-      navigate(`${decoded}${searchStr}`, { replace: true });
+      const safePath = sanitizeInternalSpaPath(`${decoded}${searchStr}`);
+      if (safePath) {
+        navigate(safePath, { replace: true });
+      } else {
+        navigate('/', { replace: true });
+      }
       return;
     }
 
@@ -104,7 +140,10 @@ const SpaRedirectHandler = () => {
       const stored = sessionStorage.getItem('spa_redirect');
       if (stored) {
         sessionStorage.removeItem('spa_redirect');
-        navigate(stored, { replace: true });
+        const safeStored = sanitizeInternalSpaPath(stored);
+        if (safeStored) {
+          navigate(safeStored, { replace: true });
+        }
       }
     } catch (_) {}
   }, [searchParams, location.pathname, navigate]);

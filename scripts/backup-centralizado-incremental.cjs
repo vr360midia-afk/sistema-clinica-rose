@@ -137,6 +137,7 @@ function encryptBuffer(plainBuffer, passphrase) {
 async function fetchAllRows(baseUrl, serviceKey, table) {
   const pageSize = 1000;
   let offset = 0;
+  let expectedTotal = null;
   const all = [];
   while (true) {
     const url = `${baseUrl}/rest/v1/${table}?select=*`;
@@ -155,13 +156,27 @@ async function fetchAllRows(baseUrl, serviceKey, table) {
       const txt = await res.text().catch(() => '');
       return { skipped: true, status: res.status, error: txt.slice(0, 200), rows: [] };
     }
+    const contentRange = res.headers.get('content-range') || '';
+    const totalMatch = contentRange.match(/\/(\d+)$/);
+    if (totalMatch) {
+      expectedTotal = Number(totalMatch[1]);
+    }
     const batch = await res.json();
     if (!Array.isArray(batch) || batch.length === 0) break;
     all.push(...batch);
-    if (batch.length < pageSize) break;
-    offset += pageSize;
+    offset += batch.length;
+    if (expectedTotal !== null) {
+      if (all.length >= expectedTotal) break;
+    } else if (batch.length < pageSize) {
+      break;
+    }
   }
-  return { skipped: false, rows: all };
+  if (expectedTotal !== null && all.length !== expectedTotal) {
+    throw new Error(
+      `TRUNCAMENTO DETECTADO na tabela ${table}: servidor informou ${expectedTotal} registros, mas backup coletou ${all.length}.`
+    );
+  }
+  return { skipped: false, rows: all, expectedTotal };
 }
 
 async function fetchAllAuthUsers(baseUrl, serviceKey) {
@@ -213,6 +228,8 @@ async function listStorageRecursive(baseUrl, serviceKey, prefix = '') {
           path: fullPath,
           id: item.id,
           updated_at: item.updated_at || item.created_at || null,
+          lastModified: item.metadata?.lastModified || null,
+          etag: item.metadata?.eTag || item.metadata?.etag || null,
           size: Number(item.metadata?.size || 0),
           mimetype: item.metadata?.mimetype || 'application/octet-stream',
         });
@@ -222,7 +239,7 @@ async function listStorageRecursive(baseUrl, serviceKey, prefix = '') {
       }
     }
     if (items.length < 1000) break;
-    offset += 1000;
+    offset += items.length;
   }
   return files;
 }
@@ -361,6 +378,8 @@ async function run() {
     const unchanged =
       prev &&
       prev.updated_at === rf.updated_at &&
+      prev.lastModified === rf.lastModified &&
+      prev.etag === rf.etag &&
       prev.size === rf.size &&
       prev.keyFingerprint === keyFingerprint &&
       prevEncFullPath &&
@@ -372,6 +391,8 @@ async function run() {
       storageManifestEntries.push({
         path: rf.path,
         updated_at: rf.updated_at,
+        lastModified: rf.lastModified,
+        etag: rf.etag,
         size: rf.size,
         plainBytes: prev.plainBytes,
         sha256: prev.sha256,
@@ -384,17 +405,31 @@ async function run() {
     }
 
     const encodedPath = rf.path.split('/').map(encodeURIComponent).join('/');
-    const dlRes = await fetch(`${baseUrl}/storage/v1/object/${BUCKET}/${encodedPath}`, {
-      headers: {
-        apikey: serviceKey,
-        Authorization: `Bearer ${serviceKey}`,
-      },
-    });
+    // Cache-buster + no-cache garantem que um arquivo sobrescrito nunca retorne versão antiga do CDN edge
+    const cacheBust = encodeURIComponent(rf.etag || rf.updated_at || String(Date.now()));
+    const fetchFreshObject = async (nonce) =>
+      fetch(`${baseUrl}/storage/v1/object/${BUCKET}/${encodedPath}?v=${cacheBust}&n=${nonce}`, {
+        headers: {
+          apikey: serviceKey,
+          Authorization: `Bearer ${serviceKey}`,
+          'Cache-Control': 'no-cache, no-store',
+          Pragma: 'no-cache',
+        },
+      });
+
+    let dlRes = await fetchFreshObject(Date.now());
     if (!dlRes.ok) {
       console.warn(`  [AVISO] Falha ao baixar ${rf.path} (${dlRes.status})`);
       continue;
     }
-    const plainBuf = Buffer.from(await dlRes.arrayBuffer());
+    let plainBuf = Buffer.from(await dlRes.arrayBuffer());
+    if (rf.size > 0 && plainBuf.length !== rf.size) {
+      await new Promise((r) => setTimeout(r, 400));
+      dlRes = await fetchFreshObject(`${Date.now()}-retry`);
+      if (dlRes.ok) {
+        plainBuf = Buffer.from(await dlRes.arrayBuffer());
+      }
+    }
     const fileHash = sha256(plainBuf);
     // Deduplicação por conteúdo SHA-256 + fingerprint da chave: arquivos idênticos ocupam 1 único objeto criptografado
     const encFileName = `sha256-${fileHash}-${keyFingerprint}.enc`;
@@ -410,6 +445,8 @@ async function run() {
     const entry = {
       path: rf.path,
       updated_at: rf.updated_at,
+      lastModified: rf.lastModified,
+      etag: rf.etag,
       size: rf.size || plainBuf.length,
       plainBytes: plainBuf.length,
       sha256: fileHash,
