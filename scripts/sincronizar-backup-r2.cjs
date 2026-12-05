@@ -134,6 +134,25 @@ function createBackend(mirrorDir) {
         if (!fs.existsSync(src)) throw new Error(`Objeto ausente no espelho: ${key}`);
         return fs.readFileSync(src);
       },
+      async listKeys(prefix = '') {
+        const keys = [];
+        const walk = (d, rel = '') => {
+          if (!fs.existsSync(d)) return;
+          for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+            const nextRel = rel ? `${rel}/${e.name}` : e.name;
+            const p = path.join(d, e.name);
+            if (e.isDirectory()) walk(p, nextRel);
+            else if (!prefix || nextRel.startsWith(prefix)) keys.push(nextRel);
+          }
+        };
+        walk(root);
+        return keys.sort();
+      },
+      async deleteObject(key) {
+        const dest = path.join(root, key);
+        if (fs.existsSync(dest)) fs.unlinkSync(dest);
+        return { status: 204 };
+      },
       async calcTotalBytes() {
         let total = 0;
         let count = 0;
@@ -187,6 +206,26 @@ function createBackend(mirrorDir) {
       if (!res.ok) throw new Error(`Falha GET R2 em ${key}: HTTP ${res.status}`);
       return Buffer.from(await res.arrayBuffer());
     },
+    async listKeys(prefix = '') {
+      const keys = [];
+      let token = '';
+      while (true) {
+        const q = `list-type=2&max-keys=1000${prefix ? '&prefix=' + encodeURIComponent(prefix) : ''}${token ? '&continuation-token=' + encodeURIComponent(token) : ''}`;
+        const res = await r2Request({ method: 'GET', endpoint, bucket, query: q, accessKeyId, secretAccessKey });
+        if (!res.ok) break;
+        const xml = await res.text();
+        for (const m of xml.matchAll(/<Key>([^<]+)<\/Key>/g)) keys.push(m[1]);
+        const nextMatch = xml.match(/<NextContinuationToken>([^<]+)<\/NextContinuationToken>/);
+        if (!nextMatch) break;
+        token = nextMatch[1];
+      }
+      return keys.sort();
+    },
+    async deleteObject(key) {
+      const res = await r2Request({ method: 'DELETE', endpoint, bucket, key, accessKeyId, secretAccessKey });
+      const text = await res.text().catch(() => '');
+      return { status: res.status, text };
+    },
     async calcTotalBytes() {
       let total = 0;
       let count = 0;
@@ -229,6 +268,82 @@ async function run() {
   const { action, dir, dest, snapshot, mirrorDir } = parseArgs();
   const backend = createBackend(mirrorDir);
 
+  if (action === 'pull-index') {
+    const baseDir = path.resolve(dir || 'backups/centralizado-homologacao');
+    fs.mkdirSync(baseDir, { recursive: true });
+    const snapManifestKeys = (await backend.listKeys('snapshots/'))
+      .filter((k) => k.endsWith('/manifest-backup.json'))
+      .sort();
+
+    if (snapManifestKeys.length === 0) {
+      console.log(`ℹ️ Nenhum manifesto prévio encontrado em ${backend.mode} (primeira execução).`);
+      return;
+    }
+
+    const latestKey = snapManifestKeys[snapManifestKeys.length - 1];
+    const manifest = JSON.parse((await backend.get(latestKey)).toString('utf8'));
+    const remoteIndex = {};
+    let verifiedRemote = 0;
+
+    for (const f of manifest.storage?.files || []) {
+      const blobKey = `storage-pool-encrypted/${f.encryptedFile}`;
+      if (await backend.exists(blobKey)) {
+        remoteIndex[f.path] = {
+          ...f,
+          remoteVerified: true,
+        };
+        verifiedRemote++;
+      }
+    }
+
+    fs.writeFileSync(path.join(baseDir, 'storage-index.json'), JSON.stringify(remoteIndex, null, 2), 'utf8');
+    console.log(
+      `✓ Índice remoto hidratado de ${latestKey} (${backend.mode}): ${verifiedRemote} arquivos confirmados via HEAD — ` +
+        `deduplicação ativa SEM depender do GitHub Actions Cache!`
+    );
+    return;
+  }
+
+  if (action === 'verify-snapshot') {
+    if (!snapshot) throw new Error('Informe --snapshot=<id> para --action=verify-snapshot.');
+    const manifestKey = `snapshots/${snapshot}/manifest-backup.json`;
+    const dbKey = `snapshots/${snapshot}/database-auth-rls.enc`;
+    if (!(await backend.exists(manifestKey)) || !(await backend.exists(dbKey))) {
+      throw new Error(`INCONSISTÊNCIA CRÍTICA: manifesto ou bundle DB ausente no destino para ${snapshot}`);
+    }
+    const manifest = JSON.parse((await backend.get(manifestKey)).toString('utf8'));
+    let missingBlobs = 0;
+    for (const f of manifest.storage?.files || []) {
+      if (!(await backend.exists(`storage-pool-encrypted/${f.encryptedFile}`))) {
+        missingBlobs++;
+        console.error(`  ❌ Blob ausente no destino: storage-pool-encrypted/${f.encryptedFile} (${f.path})`);
+      }
+    }
+    if (missingBlobs > 0) {
+      throw new Error(`INCONSISTÊNCIA CRÍTICA: ${missingBlobs} blob(s) referenciados pelo snapshot ${snapshot} não existem no destino!`);
+    }
+    console.log(
+      `✅ Snapshot ${snapshot} verificado integralmente no destino (${backend.mode}): manifesto + DB/Auth/RLS + ` +
+        `${(manifest.storage?.files || []).length} blobs confirmados via HEAD.`
+    );
+    return;
+  }
+
+  if (action === 'test-bucket-lock') {
+    const probePrefix = process.env.R2_LOCK_TEST_PREFIX || 'snapshots';
+    const probeKey = `${probePrefix}/bucket-lock-probe-${Date.now()}.txt`;
+    const probeBody = Buffer.from(`PROBE WORM BUCKET LOCK ${new Date().toISOString()}\n`, 'utf8');
+    await backend.putImmutable(probeKey, probeBody);
+    const delRes = await backend.deleteObject(probeKey);
+    const locked = delRes.status === 403 || delRes.status === 405;
+    console.log(`Teste real de Bucket Lock em ${probeKey}: DELETE retornou HTTP ${delRes.status} (bloqueado=${locked})`);
+    if (!locked) {
+      throw new Error(`ALERTA: Bucket Lock NÃO bloqueou exclusão em ${probeKey} (HTTP ${delRes.status}).`);
+    }
+    console.log('✅ Bucket Lock (WORM) comprovado no servidor: exclusão bloqueada com HTTP 403!');
+    return;
+  }
+
   if (action === 'upload') {
     const baseDir = path.resolve(dir || 'backups/centralizado-homologacao');
     const latest = JSON.parse(fs.readFileSync(path.join(baseDir, 'latest-snapshot.json'), 'utf8'));
@@ -248,11 +363,17 @@ async function run() {
     // 1. Enviar pool SHA-256 criptografado referenciado pelo manifesto (append-only, zero overwrite, zero delete)
     const poolDir = path.join(baseDir, 'storage-pool-encrypted');
     for (const f of manifest.storage?.files || []) {
+      const key = `storage-pool-encrypted/${f.encryptedFile}`;
+      if (await backend.exists(key)) {
+        skippedCount++;
+        continue;
+      }
       const localFile = path.join(poolDir, f.encryptedFile);
       if (!fs.existsSync(localFile)) {
-        throw new Error(`Inconsistência antes do envio: arquivo ${f.encryptedFile} ausente no pool local!`);
+        throw new Error(
+          `INCONSISTÊNCIA CRÍTICA antes da publicação: arquivo ${f.encryptedFile} (${f.path}) ausente no pool local E no destino remoto!`
+        );
       }
-      const key = `storage-pool-encrypted/${f.encryptedFile}`;
       const buf = fs.readFileSync(localFile);
       const r = await backend.putImmutable(key, buf);
       if (r.skipped) skippedCount++;
@@ -262,7 +383,7 @@ async function run() {
       }
     }
 
-    // 2. Enviar bundle DB/Auth/RLS criptografado e manifesto diário (somente após 100% dos blobs existirem no destino!)
+    // 2. Enviar bundle DB/Auth/RLS criptografado e manifesto diário (SOMENTE após 100% dos blobs confirmados no destino!)
     for (const fname of ['database-auth-rls.enc', 'manifest-backup.json']) {
       const localFile = path.join(snapDir, fname);
       const buf = fs.readFileSync(localFile);
@@ -275,19 +396,30 @@ async function run() {
       }
     }
 
-    // 3. Monitoramento de cota gratuita (10 GB permanentes no R2)
+    // 3. Verificação pós-publicação obrigatória (HEAD de 100% dos arquivos necessários à restauração)
+    for (const f of manifest.storage?.files || []) {
+      if (!(await backend.exists(`storage-pool-encrypted/${f.encryptedFile}`))) {
+        throw new Error(`FALHA PÓS-PUBLICAÇÃO: blob ${f.encryptedFile} não confirmado no destino!`);
+      }
+    }
+
+    // 4. Monitoramento graduado de cota gratuita (50%, 75%, 90% dos 10 GB permanentes no R2)
     const usage = await backend.calcTotalBytes();
     const pctFree = (usage.totalBytes / R2_FREE_STORAGE_BYTES) * 100;
     console.log(
-      `✓ Envio concluído: ${uploadedCount} novos objetos (${(uploadedBytes / 1024).toFixed(1)} KB) | ` +
+      `✓ Envio concluído e verificado: ${uploadedCount} novos objetos (${(uploadedBytes / 1024).toFixed(1)} KB) | ` +
         `${skippedCount} objetos já imutáveis reaproveitados (0 overwrite, 0 delete).`
     );
     console.log(
       `📊 Uso total no destino: ${(usage.totalBytes / (1024 * 1024)).toFixed(2)} MB (${usage.objectCount} objetos) ` +
         `= ${pctFree.toFixed(2)}% da franquia gratuita permanente R2 (10 GB) | Custo estimado: US$ 0,00.`
     );
-    if (pctFree >= 75) {
-      console.warn('⚠️ ALERTA PREVENTIVO DE COTA: uso acima de 75% dos 10 GB gratuitos do R2!');
+    if (pctFree >= 90) {
+      console.error('🚨 ALERTA CRÍTICO 90%: uso de armazenamento R2 atingiu >= 90% da franquia gratuita de 10 GB!');
+    } else if (pctFree >= 75) {
+      console.warn('⚠️ ALERTA ALTO 75%: uso de armazenamento R2 atingiu >= 75% da franquia gratuita de 10 GB!');
+    } else if (pctFree >= 50) {
+      console.warn('⚠️ ALERTA PREVENTIVO 50%: uso de armazenamento R2 atingiu >= 50% da franquia gratuita de 10 GB!');
     }
     return;
   }

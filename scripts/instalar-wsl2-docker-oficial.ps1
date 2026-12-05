@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   Instalação oficial e gratuita do WSL2 + Docker Desktop (Docker Personal) para restauração integral local.
   Sistema Clínica Rose — V3.0.2 (Bloqueador B2)

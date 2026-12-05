@@ -368,12 +368,17 @@ async function run() {
   let downloadedBytes = 0;
   let skippedIncrementalCount = 0;
   let skippedIncrementalBytes = 0;
+  let failedDownloadCount = 0;
+  const failedDownloads = [];
 
   const storageManifestEntries = [];
 
   for (const rf of remoteFiles) {
     const prev = prevStorageIndex[rf.path];
     const prevEncFullPath = prev?.encryptedFile ? path.join(storagePoolDir, prev.encryptedFile) : null;
+    const existsLocallyOrRemote = Boolean(
+      (prevEncFullPath && fs.existsSync(prevEncFullPath)) || prev?.remoteVerified === true
+    );
 
     const unchanged =
       prev &&
@@ -382,8 +387,7 @@ async function run() {
       prev.etag === rf.etag &&
       prev.size === rf.size &&
       prev.keyFingerprint === keyFingerprint &&
-      prevEncFullPath &&
-      fs.existsSync(prevEncFullPath);
+      existsLocallyOrRemote;
 
     if (unchanged) {
       skippedIncrementalCount++;
@@ -399,7 +403,8 @@ async function run() {
         encryptedFile: prev.encryptedFile,
         keyFingerprint,
         deduplicated: true,
-        mode: 'incremental_reused',
+        remoteVerified: Boolean(prev.remoteVerified),
+        mode: prev.remoteVerified ? 'incremental_reused_remote_r2' : 'incremental_reused',
       });
       continue;
     }
@@ -419,7 +424,9 @@ async function run() {
 
     let dlRes = await fetchFreshObject(Date.now());
     if (!dlRes.ok) {
-      console.warn(`  [AVISO] Falha ao baixar ${rf.path} (${dlRes.status})`);
+      failedDownloadCount++;
+      failedDownloads.push({ path: rf.path, status: dlRes.status });
+      console.error(`  ❌ [INCONSISTÊNCIA] Falha ao baixar ${rf.path} (HTTP ${dlRes.status})`);
       continue;
     }
     let plainBuf = Buffer.from(await dlRes.arrayBuffer());
@@ -457,6 +464,30 @@ async function run() {
     };
     nextStorageIndex[rf.path] = entry;
     storageManifestEntries.push(entry);
+  }
+
+  // 5. Trava estrita de consistência Banco <-> Storage (interrompe publicação em caso de inconsistência/alteração concorrente)
+  if (failedDownloadCount > 0) {
+    fs.rmSync(snapshotDir, { recursive: true, force: true });
+    throw new Error(
+      `PUBLICAÇÃO DO SNAPSHOT INTERROMPIDA POR INCONSISTÊNCIA: ${failedDownloadCount} arquivo(s) do Storage falharam durante o backup ` +
+        `(${failedDownloads.map((x) => `${x.path}:HTTP${x.status}`).join(', ')}). Snapshot incompleto removido.`
+    );
+  }
+
+  const backedUpPaths = new Set(storageManifestEntries.map((e) => e.path));
+  const signedDocsMissingStorage = [];
+  for (const doc of dbTables.documentos_clinicos || []) {
+    const pdfPath = doc?.itens?.pdfPath;
+    if (doc?.assinado_em && typeof pdfPath === 'string' && pdfPath.trim() && !backedUpPaths.has(pdfPath.trim())) {
+      signedDocsMissingStorage.push({ id: doc.identificador || doc.id, pdfPath });
+    }
+  }
+  if (signedDocsMissingStorage.length > 0) {
+    console.warn(
+      `⚠️ [CONSISTÊNCIA DB<->STORAGE] ${signedDocsMissingStorage.length} contrato(s) assinado(s) referenciam pdfPath ausente no Storage (legado/pendente):`,
+      signedDocsMissingStorage.slice(0, 5)
+    );
   }
 
   fs.writeFileSync(storageIndexFile, JSON.stringify(nextStorageIndex, null, 2), 'utf8');

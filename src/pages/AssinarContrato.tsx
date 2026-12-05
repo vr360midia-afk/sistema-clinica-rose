@@ -275,19 +275,51 @@ export default function AssinarContrato() {
     return `${cid}:${signedPdfPath || (signedPdfUrl ? 'signed' : 'none')}`;
   }, [snapshot?.contratoId, docDbId, targetId, signedPdfPath, signedPdfUrl]);
 
+  // Limpa imediatamente o visualizador e o cache em RAM caso o token público seja revogado durante sessão aberta
+  const limparSessaoPorRevogacao = useCallback((mensagem?: string) => {
+    clearOfficialPdfSessionCache();
+    setSnapshot(null);
+    setSignedPdfUrl(null);
+    setSignedPdfPath(null);
+    setPdfOficialCached(null);
+    setPdfOficialStatus('idle');
+    setIsFullScreen(false);
+    setModalVisualizarAssinado(false);
+    setErroSeguranca(
+      mensagem || 'O acesso a este documento foi revogado ou substituído por uma versão mais recente. Solicite um novo link à clínica.'
+    );
+  }, []);
+
   // Solicita URL temporária atualizada ao servidor autorizado (preserva segurança de token e 300s TTL)
+  // Se o token tiver sido revogado durante a sessão aberta (HTTP 403), limpa imediatamente o visualizador e bloqueia novas ações
   const refreshSignedPdfUrl = useCallback(async (): Promise<string | null> => {
     const activeId = docDbId || snapshot?.contratoId || targetId;
     const activeToken = token || snapshot?.token || (snapshot as any)?.contratoToken || '';
     if (!activeId || !activeToken) return null;
     try {
-      const { data: edgeRes } = await supabase.functions.invoke('contrato-publico', {
+      const { data: edgeRes, error: edgeErr } = await supabase.functions.invoke('contrato-publico', {
         body: {
           action: 'get_pdf_signed_url',
           id: activeId,
+          contratoId: snapshot?.contratoId || activeId,
           token: activeToken,
         },
       });
+      if (edgeErr) {
+        const status = (edgeErr as any)?.context?.status;
+        if (status === 403 || status === 401) {
+          let msg = '';
+          try {
+            const ctx = (edgeErr as any)?.context;
+            if (ctx && typeof ctx.json === 'function') {
+              const j = await ctx.json();
+              if (j?.error) msg = j.error;
+            }
+          } catch (_) {}
+          limparSessaoPorRevogacao(msg || undefined);
+          return null;
+        }
+      }
       if (edgeRes?.ok && edgeRes.signedUrl) {
         setSignedPdfUrl(edgeRes.signedUrl);
         if (edgeRes.pdfPath) setSignedPdfPath(edgeRes.pdfPath);
@@ -296,7 +328,7 @@ export default function AssinarContrato() {
       }
     } catch (_) {}
     return null;
-  }, [docDbId, snapshot, targetId, token]);
+  }, [docDbId, snapshot, targetId, token, limparSessaoPorRevogacao]);
 
   // Aguarda/consulta de forma controlada a disponibilização do PDF recém-arquivado após assinatura bilateral
   const aguardarPdfOficialDefinitivo = useCallback(async (docIdAlvo: string, tokAlvo: string) => {
@@ -304,9 +336,13 @@ export default function AssinarContrato() {
     for (let i = 0; i < atrasos.length; i++) {
       await new Promise((r) => setTimeout(r, atrasos[i]));
       try {
-        const { data: edgeRes } = await supabase.functions.invoke('contrato-publico', {
+        const { data: edgeRes, error: edgeErr } = await supabase.functions.invoke('contrato-publico', {
           body: { action: 'get_pdf_signed_url', id: docIdAlvo, token: tokAlvo },
         });
+        if ((edgeErr as any)?.context?.status === 403) {
+          limparSessaoPorRevogacao();
+          return false;
+        }
         if (edgeRes?.ok && edgeRes.signedUrl) {
           setSignedPdfUrl(edgeRes.signedUrl);
           if (edgeRes.pdfPath) setSignedPdfPath(edgeRes.pdfPath);
@@ -316,7 +352,7 @@ export default function AssinarContrato() {
       } catch (_) {}
     }
     return false;
-  }, []);
+  }, [limparSessaoPorRevogacao]);
 
   // Sincroniza o upload do PDF assinado para o Supabase Storage privado SOMENTE quando o servidor ainda não o arquivou
   const sincronizarArmazenamentoPdf = async (snap: ContratoSnapshot, docId: string, tok: string) => {
@@ -1562,7 +1598,31 @@ export default function AssinarContrato() {
         (snapshot.assinaturaPaciente?.assinaturaData && snapshot.assinaturaDentista?.assinaturaData)
       );
 
-      // 1. Reutilização instantânea dos bytes já carregados pelo visualizador oficial (0 requisições extras, SHA-256 100% idêntico)
+      // 0. Validação rápida de revogação no servidor antes de liberar download (0 bytes de Storage; bloqueia e limpa visualizador se token foi revogado em sessão aberta)
+      const activeIdForRevCheck = docDbId || snapshot.contratoId || targetId;
+      const activeTokenForRevCheck = token || snapshot.token || (snapshot as any)?.contratoToken || '';
+      if (isFormalizado && activeIdForRevCheck && activeTokenForRevCheck) {
+        try {
+          const { error: revErr } = await supabase.functions.invoke('contrato-publico', {
+            body: {
+              action: 'get_pdf_signed_url',
+              id: activeIdForRevCheck,
+              contratoId: snapshot.contratoId || activeIdForRevCheck,
+              token: activeTokenForRevCheck,
+            },
+          });
+          const status = (revErr as any)?.context?.status;
+          if (status === 403 || status === 401) {
+            limparSessaoPorRevogacao();
+            toast.error('O acesso a este contrato foi revogado. Download bloqueado.');
+            return;
+          }
+        } catch (_) {
+          // Mantém comportamento offline/fallback controlado somente em erro de rede transitório
+        }
+      }
+
+      // 1. Reutilização instantânea dos bytes já carregados pelo visualizador oficial (0 downloads extras do Storage, SHA-256 100% idêntico)
       const cached = pdfOficialCached || getCachedOfficialPdf(pdfCacheKey);
       if (cached && cached.bytes.byteLength > 1000) {
         const ok = downloadOfficialPdfBytes(cached.bytes, canonicalName);

@@ -1,9 +1,10 @@
-name: Monitor Preventivo HTTP 402 (Supabase Free)
+name: Monitor Preventivo HTTP 402 (Supabase Free — 1h/72h -> 6h)
 
 on:
   schedule:
-    # A cada 6 horas (0,14 KB por execução = ~17 KB/mês; sem consultas pesadas nem dados clínicos)
-    - cron: '15 */6 * * *'
+    # Janela crítica de 72h após o encerramento da carência (06/12/2026): a cada 1 hora (0,14 KB/run = ~10 KB nas 72h).
+    # Após 09/12/2026, reduzir para '15 */6 * * *' (a cada 6 horas).
+    - cron: '10 * * * *'
   workflow_dispatch:
     inputs:
       ambiente:
@@ -32,7 +33,7 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Executar sonda ultraleve HTTP 402 (somente leitura, 0.14 KB)
+      - name: Executar sonda ultraleve HTTP 402 (somente leitura, 0.14 KB, zero PII)
         id: probe
         continue-on-error: true
         run: |
@@ -41,14 +42,19 @@ jobs:
           else
             node scripts/monitor-saude-producao-402.cjs --prod
           fi
-          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
 
-      - name: Abrir alerta imediato em caso de HTTP 402 ou falha (sem contratar plano automaticamente)
+      - name: Notificar proprietário imediatamente em caso de HTTP 402 ou falha (sem contratar Pro)
         if: steps.probe.outcome != 'success'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
         run: |
+          MSG="🚨 ALERTA URGENTE HTTP 402 / SAÚDE SUPABASE (@vr360midia-afk) — $(date -u +%Y-%m-%dT%H:%MZ). Restrição ou erro 5xx detectado. Verifique imediatamente a Organização Sistema Clinica antes de qualquer contratação. Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           gh issue create \
-            --title "🚨 ALERTA URGENTE: Verificação HTTP 402 / Saúde Supabase falhou ($(date -u +%Y-%m-%dT%H:%MZ))" \
-            --body "O monitor preventivo ultraleve (0,14 KB) detectou resposta HTTP 402 (restrição de cota) ou erro 5xx no Supabase. Verifique imediatamente o painel da Organização Sistema Clinica antes de qualquer contratação ou alteração de plano. Execução: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            --assignee vr360midia-afk \
+            --title "🚨 ALERTA URGENTE HTTP 402 / Saúde Supabase ($(date -u +%Y-%m-%dT%H:%MZ))" \
+            --body "$MSG"
+          if [ -n "$ALERT_WEBHOOK_URL" ]; then
+            curl -fsS -X POST -H "Content-Type: application/json" -d "{\"text\":\"$MSG\",\"content\":\"$MSG\"}" "$ALERT_WEBHOOK_URL" || true
+          fi
           exit 1

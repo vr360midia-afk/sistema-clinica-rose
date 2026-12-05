@@ -30,14 +30,108 @@ import {
 } from '@/services/novosLeadsService';
 import { toast } from 'sonner';
 
-// Limites de segurança contra DoS / memória excessiva na importação de planilhas
-export const MAX_PLANILHA_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
+// Limites de segurança contra DoS / ZIP bomb / memória excessiva na importação de planilhas
+export const MAX_PLANILHA_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB comprimido
+export const MAX_XLSX_UNCOMPRESSED_BYTES = 25 * 1024 * 1024; // 25 MB descomprimido (proteção contra ZIP bomb)
+export const MAX_XLSX_COMPRESSION_RATIO = 100; // Razão máxima de descompressão 100:1
+export const MAX_XLSX_ZIP_ENTRIES = 200; // Máximo de entradas XML dentro do pacote .xlsx
 export const MAX_PLANILHA_ROWS = 5000; // Máximo de 5.000 registros por importação
 export const MAX_PLANILHA_COLS = 100; // Máximo de 100 colunas
 export const MAX_PLANILHA_CELL_LENGTH = 2000; // Máximo de 2.000 caracteres por célula
 
+/**
+ * Inspeciona cabeçalhos ZIP (End-of-Central-Directory e Central Directory) SEM descomprimir
+ * nenhum byte, bloqueando ZIP bombs (arquivos altamente comprimidos) e binários malformados.
+ */
+export function validarSegurancaZipXlsx(buffer: ArrayBuffer): { ok: true } | { ok: false; reason: string } {
+  const bytes = new Uint8Array(buffer);
+  const view = new DataView(buffer);
+  if (bytes.length < 22) {
+    return { ok: false, reason: 'Arquivo .xlsx corrompido ou truncado (menor que o cabeçalho ZIP mínimo).' };
+  }
+  // Verifica assinatura Local File Header PK\x03\x04
+  if (bytes[0] !== 0x50 || bytes[1] !== 0x4b || bytes[2] !== 0x03 || bytes[3] !== 0x04) {
+    return { ok: false, reason: 'Arquivo .xlsx inválido ou malformado (assinatura ZIP ausente).' };
+  }
+  // Localiza EOCD (0x06054b50) nos últimos 65.557 bytes
+  const searchStart = Math.max(0, bytes.length - 65557);
+  let eocdOffset = -1;
+  for (let i = bytes.length - 22; i >= searchStart; i--) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset === -1) {
+    return { ok: false, reason: 'Arquivo .xlsx malformado (diretório central ZIP não encontrado).' };
+  }
+
+  const totalEntries = view.getUint16(eocdOffset + 10, true);
+  const cdSize = view.getUint32(eocdOffset + 12, true);
+  const cdOffset = view.getUint32(eocdOffset + 16, true);
+
+  if (totalEntries === 0 || totalEntries > MAX_XLSX_ZIP_ENTRIES) {
+    return {
+      ok: false,
+      reason: `Arquivo .xlsx rejeitado por segurança (${totalEntries} entradas internas; limite=${MAX_XLSX_ZIP_ENTRIES}).`,
+    };
+  }
+  if (cdOffset + cdSize > bytes.length) {
+    return { ok: false, reason: 'Arquivo .xlsx corrompido (estrutura do diretório central excede o tamanho do arquivo).' };
+  }
+
+  let cursor = cdOffset;
+  let totalCompressed = 0;
+  let totalUncompressed = 0;
+  let parsedEntries = 0;
+
+  while (cursor + 46 <= cdOffset + cdSize && parsedEntries < totalEntries) {
+    if (view.getUint32(cursor, true) !== 0x02014b50) {
+      return { ok: false, reason: 'Arquivo .xlsx malformado (entrada de diretório central inválida).' };
+    }
+    const compSize = view.getUint32(cursor + 20, true);
+    const uncompSize = view.getUint32(cursor + 24, true);
+    const nameLen = view.getUint16(cursor + 28, true);
+    const extraLen = view.getUint16(cursor + 30, true);
+    const commentLen = view.getUint16(cursor + 32, true);
+
+    // Rejeita ZIP64 anômalo (0xffffffff) ou expansão excessiva
+    if (uncompSize === 0xffffffff || compSize === 0xffffffff) {
+      return { ok: false, reason: 'Arquivo .xlsx rejeitado por segurança (extensão ZIP64 não permitida em importações).' };
+    }
+    totalCompressed += compSize;
+    totalUncompressed += uncompSize;
+    if (totalUncompressed > MAX_XLSX_UNCOMPRESSED_BYTES) {
+      return {
+        ok: false,
+        reason: `Arquivo .xlsx excede o limite seguro descomprimido de ${Math.round(
+          MAX_XLSX_UNCOMPRESSED_BYTES / (1024 * 1024)
+        )} MB (proteção contra arquivo altamente comprimido / ZIP bomb).`,
+      };
+    }
+    cursor += 46 + nameLen + extraLen + commentLen;
+    parsedEntries++;
+  }
+
+  const effectiveCompressed = Math.max(totalCompressed, bytes.length, 1);
+  const ratio = totalUncompressed / effectiveCompressed;
+  if (totalUncompressed > 1024 * 1024 && ratio > MAX_XLSX_COMPRESSION_RATIO) {
+    return {
+      ok: false,
+      reason: `Arquivo .xlsx rejeitado por taxa de compressão anômala (${ratio.toFixed(0)}:1 > ${MAX_XLSX_COMPRESSION_RATIO}:1 — proteção contra ZIP bomb).`,
+    };
+  }
+
+  return { ok: true };
+}
+
 // Utilitário para carregar leitor seguro de Excel (.xlsx) sob demanda (substitui SheetJS/xlsx vulnerável)
 const lerLinhasExcelSeguro = async (file: File): Promise<unknown[][]> => {
+  const rawBuf = await file.arrayBuffer();
+  const zipCheck = validarSegurancaZipXlsx(rawBuf);
+  if (!zipCheck.ok) {
+    throw new Error(`limite de segurança: ${zipCheck.reason}`);
+  }
   const { readSheet } = await import('read-excel-file/browser');
   const parsedRows = await readSheet(file);
   if (!Array.isArray(parsedRows)) return [];

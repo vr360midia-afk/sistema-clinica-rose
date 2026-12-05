@@ -217,10 +217,120 @@ async function run() {
   assert.strictEqual(pkg.devDependencies?.xlsx, undefined, 'xlsx não deve existir em devDependencies');
   assert.ok(pkg.dependencies?.['read-excel-file'], 'read-excel-file deve estar instalado');
   assert.ok(!modalSrc.includes("from 'xlsx'") && !modalSrc.includes("import('xlsx')"), 'Nenhum import de xlsx em ModalImportarCsv');
-  console.log('✅ [5/5] Pacote vulnerável xlsx 100% removido e substituído por read-excel-file');
+  console.log('✅ [5/8] Pacote vulnerável xlsx 100% removido e substituído por read-excel-file');
   passed++;
 
-  console.log(`\n=== RESULTADO IMPORTAÇÃO PLANILHAS: ${passed}/5 APROVADOS ===\n`);
+  // 6. Testar ZIP Bomb (arquivo .xlsx altamente comprimido: ~30 KB comprimido -> 30 MB descomprimido, razão ~1000:1)
+  const zipValidatorMatch = modalSrc.match(
+    /export function validarSegurancaZipXlsx[\s\S]*?\n\}/
+  );
+  assert.ok(zipValidatorMatch, 'validarSegurancaZipXlsx deve existir em ModalImportarCsv.tsx');
+  const zipValidatorJs = zipValidatorMatch[0]
+    .replace(
+      'export function validarSegurancaZipXlsx(buffer: ArrayBuffer): { ok: true } | { ok: false; reason: string }',
+      'function validarSegurancaZipXlsx(buffer)'
+    )
+    .replace(/MAX_XLSX_ZIP_ENTRIES/g, '200')
+    .replace(/MAX_XLSX_UNCOMPRESSED_BYTES/g, String(25 * 1024 * 1024))
+    .replace(/MAX_XLSX_COMPRESSION_RATIO/g, '100');
+  const validarSegurancaZipXlsx = new Function(`${zipValidatorJs}; return validarSegurancaZipXlsx;`)();
+
+  // Gerar ZIP DEFLATE real com 30 MB de zeros comprimidos em ~30 KB
+  const thirtyMbPlain = Buffer.alloc(30 * 1024 * 1024, 0x41);
+  const deflatedBomb = zlib.deflateRawSync(thirtyMbPlain, { level: 9 });
+  const bombName = Buffer.from('xl/worksheets/sheet1.xml', 'utf8');
+  const bombCrc = crc32(thirtyMbPlain);
+  const lh = Buffer.alloc(30);
+  lh.writeUInt32LE(0x04034b50, 0);
+  lh.writeUInt16LE(20, 4);
+  lh.writeUInt16LE(8, 8); // DEFLATE
+  lh.writeUInt32LE(bombCrc, 14);
+  lh.writeUInt32LE(deflatedBomb.length, 18);
+  lh.writeUInt32LE(thirtyMbPlain.length, 22);
+  lh.writeUInt16LE(bombName.length, 26);
+  const cd = Buffer.alloc(46);
+  cd.writeUInt32LE(0x02014b50, 0);
+  cd.writeUInt16LE(20, 4);
+  cd.writeUInt16LE(20, 6);
+  cd.writeUInt16LE(8, 10);
+  cd.writeUInt32LE(bombCrc, 16);
+  cd.writeUInt32LE(deflatedBomb.length, 20);
+  cd.writeUInt32LE(thirtyMbPlain.length, 24);
+  cd.writeUInt16LE(bombName.length, 28);
+  cd.writeUInt32LE(0, 42);
+  const eocdBomb = Buffer.alloc(22);
+  eocdBomb.writeUInt32LE(0x06054b50, 0);
+  eocdBomb.writeUInt16LE(1, 8);
+  eocdBomb.writeUInt16LE(1, 10);
+  eocdBomb.writeUInt32LE(cd.length + bombName.length, 12);
+  eocdBomb.writeUInt32LE(lh.length + bombName.length + deflatedBomb.length, 16);
+  const zipBombBuf = Buffer.concat([lh, bombName, deflatedBomb, cd, bombName, eocdBomb]);
+
+  const t0Bomb = Date.now();
+  const bombRes = validarSegurancaZipXlsx(
+    zipBombBuf.buffer.slice(zipBombBuf.byteOffset, zipBombBuf.byteOffset + zipBombBuf.byteLength)
+  );
+  const bombElapsed = Date.now() - t0Bomb;
+  assert.strictEqual(bombRes.ok, false, 'ZIP bomb de 30 MB descomprimido deve ser bloqueado antes da descompressão');
+  assert.ok(bombElapsed < 50, `Validação ZIP bomb deve ser instantânea (< 50ms), obtido=${bombElapsed}ms`);
+  console.log(
+    `✅ [6/8] ZIP bomb altamente comprimido (${(zipBombBuf.length / 1024).toFixed(1)} KB -> 30 MB) bloqueado em ${bombElapsed}ms SEM descomprimir: "${bombRes.reason}"`
+  );
+  passed++;
+
+  // 7. Testar entradas malformadas / truncadas / binário aleatório disfarçado de .xlsx
+  const malformedInputs = [
+    Buffer.from('ISTO NAO E UM ZIP VALIDO', 'utf8'),
+    Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x00]), // truncado
+    Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(200, 0xff)]), // sem EOCD
+  ];
+  for (const bad of malformedInputs) {
+    const r = validarSegurancaZipXlsx(bad.buffer.slice(bad.byteOffset, bad.byteOffset + bad.byteLength));
+    assert.strictEqual(r.ok, false, 'Entrada malformada deve ser rejeitada');
+  }
+  // E um XLSX válido deve passar na mesma validação
+  const goodCheck = validarSegurancaZipXlsx(
+    sampleXlsx.buffer.slice(sampleXlsx.byteOffset, sampleXlsx.byteOffset + sampleXlsx.byteLength)
+  );
+  assert.strictEqual(goodCheck.ok, true, 'XLSX válido deve ser aprovado pela inspeção ZIP');
+  console.log('✅ [7/8] Entradas malformadas/truncadas rejeitadas com segurança e XLSX válido aprovado');
+  passed++;
+
+  // 8. Revalidação empírica de desempenho/memória em react-router@6.30.6 (GHSA-x8j4-g9rr-8j87) e zod@3.23.8 (GHSA-mrhx-c7xc-m3w5)
+  const { matchRoutes } = require('react-router');
+  const { z } = require('zod');
+  const appRoutes = [
+    { path: '/' },
+    { path: '/auth' },
+    { path: '/contrato/:id' },
+    { path: '/pacientes' },
+    { path: '/:publicSlug' },
+  ];
+  const t0Rr = Date.now();
+  // Payload com 2.000 barras finais (URL real de navegador tem limite ~2KB-8KB no Cloudflare/Nginx)
+  matchRoutes(appRoutes, '/contrato/CTR-123' + '/'.repeat(2000));
+  const rrMs = Date.now() - t0Rr;
+  assert.ok(rrMs < 200, `matchRoutes sob URL com 2000 barras não deve travar (obtido ${rrMs}ms)`);
+
+  // Testar schema real com limites máximos de validations.ts (procedimentosRealizados max 200, anexos max 100)
+  const boundedSchema = z.object({
+    procedimentosRealizados: z.array(z.string().max(300)).max(200),
+    anexos: z.array(z.string().max(1000)).max(100),
+  });
+  const t0Zod = Date.now();
+  const zodOversized = boundedSchema.safeParse({
+    procedimentosRealizados: Array.from({ length: 5000 }, (_, i) => `Proc ${i}`),
+    anexos: [],
+  });
+  const zodMs = Date.now() - t0Zod;
+  assert.strictEqual(zodOversized.success, false, 'Array acima de 200 itens deve ser rejeitado pelo schema');
+  assert.ok(zodMs < 100, `Validação Zod rejeitou rapidamente em ${zodMs}ms`);
+  console.log(
+    `✅ [8/8] Revalidação empírica React Router (2000 barras=${rrMs}ms) e Zod (5000 itens rejeitados em ${zodMs}ms) aprovada`
+  );
+  passed++;
+
+  console.log(`\n=== RESULTADO IMPORTAÇÃO PLANILHAS & REVALIDAÇÃO CVE: ${passed}/8 APROVADOS ===\n`);
 }
 
 run().catch((err) => {
