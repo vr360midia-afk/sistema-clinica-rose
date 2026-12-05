@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/hooks/use-toast';
 import { Procedimento, CategoriaProcedimento, ComplexidadeProcedimento } from '@/types/procedimentos';
+import { broadcastTableChange } from '@/lib/queryClient';
 
 export interface Pacote {
   id: string;
@@ -64,35 +66,39 @@ const rowToPacote = (row: any): Pacote => ({
 export const useProcedimentos = () => {
   const { clinicaId, loading: authLoading } = useAuth();
   const { toast } = useToast();
-  const [procedimentos, setProcedimentos] = useState<Procedimento[]>([]);
-  const [pacotes, setPacotes] = useState<Pacote[]>([]);
-  const [loading, setLoading] = useState(true);
+  const qc = useQueryClient();
+
+  const queryKey = ['procedimentos', clinicaId] as const;
+
+  const { data, isLoading } = useQuery<{ procedimentos: Procedimento[]; pacotes: Pacote[] }>({
+    queryKey,
+    enabled: !authLoading && Boolean(clinicaId),
+    staleTime: 10 * 60 * 1000,
+    gcTime: 15 * 60 * 1000,
+    queryFn: async () => {
+      const [procRes, pacRes] = await Promise.all([
+        supabase.from('procedimentos').select('*').eq('user_id', clinicaId!).order('nome'),
+        supabase.from('pacotes_procedimentos').select('*').eq('user_id', clinicaId!).order('nome'),
+      ]);
+      if (procRes.error) {
+        toast({ title: 'Erro ao carregar procedimentos', description: procRes.error.message, variant: 'destructive' });
+      }
+      return {
+        procedimentos: procRes.error ? [] : (procRes.data || []).map(rowToProcedimento),
+        pacotes: pacRes.error ? [] : (pacRes.data || []).map(rowToPacote),
+      };
+    },
+  });
+
+  const procedimentos = data?.procedimentos ?? [];
+  const pacotes = data?.pacotes ?? [];
+  const loading = authLoading || (Boolean(clinicaId) && isLoading);
 
   const fetchAll = useCallback(async () => {
-    if (authLoading) return;
-    if (!clinicaId) {
-      setProcedimentos([]);
-      setPacotes([]);
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    const [procRes, pacRes] = await Promise.all([
-      supabase.from('procedimentos').select('*').eq('user_id', clinicaId).order('nome'),
-      supabase.from('pacotes_procedimentos').select('*').eq('user_id', clinicaId).order('nome'),
-    ]);
-    if (procRes.error) {
-      toast({ title: 'Erro ao carregar procedimentos', description: procRes.error.message, variant: 'destructive' });
-    } else {
-      setProcedimentos((procRes.data || []).map(rowToProcedimento));
-    }
-    if (!pacRes.error) setPacotes((pacRes.data || []).map(rowToPacote));
-    setLoading(false);
-  }, [clinicaId, authLoading, toast]);
-
-  useEffect(() => {
-    fetchAll();
-  }, [fetchAll]);
+    if (!clinicaId) return;
+    await qc.invalidateQueries({ queryKey });
+    broadcastTableChange('procedimentos', clinicaId);
+  }, [qc, clinicaId]);
 
   const addProcedimento = async (p: Omit<Procedimento, 'id' | 'criadoEm' | 'atualizadoEm'>) => {
     if (!clinicaId) return;

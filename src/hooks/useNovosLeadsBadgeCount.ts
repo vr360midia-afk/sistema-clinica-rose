@@ -1,37 +1,29 @@
-import { useState, useEffect } from 'react';
-import { supabase } from '@/integrations/supabase/client';
+import { useQuery } from '@tanstack/react-query';
+import { useAuth } from '@/context/AuthContext';
 import { novosLeadsService } from '@/services/novosLeadsService';
 
+/**
+ * Contagem compartilhada de leads não revisados.
+ * Usa cache TanStack Query (invalidado automaticamente pelo canal Realtime consolidado
+ * useClinicRealtimeSync) — eliminando canais WebSocket duplicados e refetch a cada rota.
+ */
 export function useNovosLeadsBadgeCount() {
-  const [count, setCount] = useState<number>(0);
+  const { user, clinicaId } = useAuth();
+  const scopeId = clinicaId || user?.id || null;
 
-  const atualizarContagem = async () => {
-    try {
-      const total = await novosLeadsService.contarNaoRevisados();
-      setCount(total);
-    } catch {
-      // silencioso
-    }
-  };
-
-  useEffect(() => {
-    atualizarContagem();
-
-    const canal = supabase
-      .channel('novos_leads_badge_counter')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'crm_leads' },
-        () => {
-          atualizarContagem();
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(canal);
-    };
-  }, []);
+  const { data: count = 0 } = useQuery<number>({
+    queryKey: ['crm_leads_badge', scopeId],
+    enabled: Boolean(user && scopeId),
+    staleTime: 3 * 60 * 1000,
+    gcTime: 10 * 60 * 1000,
+    queryFn: async () => {
+      try {
+        return await novosLeadsService.contarNaoRevisados();
+      } catch {
+        return 0;
+      }
+    },
+  });
 
   return count;
 }

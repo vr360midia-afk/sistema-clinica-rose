@@ -2372,7 +2372,8 @@ async function executarArquivamentoPdfServidor(
       await supabase.storage.createBucket("documentos-pacientes", { public: false });
     } catch (_) {}
 
-    // 4. Armazenar o PDF em bucket privado tanto no nome canônico quanto em contrato_formalizado.pdf
+    // 4. Armazenar o PDF em bucket privado exclusivamente no caminho canônico (sem duplicação em novos arquivos;
+    // leitura de caminhos históricos contrato_formalizado.pdf permanece integralmente preservada)
     const { error: uploadErr } = await supabase.storage
       .from("documentos-pacientes")
       .upload(canonicalPath, pdfBytes, {
@@ -2381,15 +2382,6 @@ async function executarArquivamentoPdfServidor(
       });
 
     if (uploadErr) throw uploadErr;
-
-    try {
-      await supabase.storage
-        .from("documentos-pacientes")
-        .upload(formalizadoPath, pdfBytes, {
-          contentType: "application/pdf",
-          upsert: true,
-        });
-    } catch (_) {}
 
     // 5. Confirmar a existência do arquivo gerando URL assinada
     const { data: signedData, error: signErr } = await supabase.storage
@@ -2907,18 +2899,40 @@ Deno.serve(async (req) => {
       else if (isAssinadoPaciente) statusTexto = "assinado_paciente";
       else if (isAssinadoDentista) statusTexto = "aguardando_assinatura_paciente";
 
-      const pdfPath = doc.pdf_path || doc.itens?.pdfPath || null;
-      let signedPdfUrl = null;
+      const identificadorPdfGet = String(doc.itens?.contratoId || doc.identificador || doc.id || "").trim();
+      let pdfPath: string | null = doc.pdf_path || doc.itens?.pdfPath || null;
+      let signedPdfUrl: string | null = null;
 
-      if (pdfPath) {
-        try {
-          const { data: signUrlData } = await supabase.storage
-            .from("documentos-pacientes")
-            .createSignedUrl(pdfPath, 300);
-          if (signUrlData?.signedUrl) {
-            signedPdfUrl = signUrlData.signedUrl;
-          }
-        } catch (_) {}
+      // Para contratos já assinados/formalizados (inclusive históricos), localiza em modo somente leitura
+      // o PDF oficial arquivado (caminho canônico V3.0.2 ou legado contrato_formalizado.pdf),
+      // validando existência real via HEAD sem regenerar nem modificar arquivos históricos.
+      if (isFormalizadoTotal || isAssinadoPaciente || pdfPath) {
+        const rawGetPaths = [
+          doc.pdf_path,
+          doc.itens?.pdfPath,
+          identificadorPdfGet ? `contratos/${identificadorPdfGet}/Contrato_Assinado_${identificadorPdfGet}.pdf` : null,
+          identificadorPdfGet ? `contratos/${identificadorPdfGet}/contrato_formalizado.pdf` : null,
+        ].filter((p): p is string => Boolean(p && typeof p === "string" && p.trim()));
+        const uniqueGetPaths = Array.from(
+          new Set(rawGetPaths.map((p) => p.replace(/^.*?documentos-pacientes\//, "").replace(/^\/+/, "").trim()))
+        );
+
+        pdfPath = null;
+        for (const candPath of uniqueGetPaths) {
+          try {
+            const { data: signUrlData, error: signErr } = await supabase.storage
+              .from("documentos-pacientes")
+              .createSignedUrl(candPath, 300);
+            if (!signErr && signUrlData?.signedUrl) {
+              const headRes = await fetch(signUrlData.signedUrl, { method: "HEAD" }).catch(() => null);
+              if (headRes && headRes.ok) {
+                pdfPath = candPath;
+                signedPdfUrl = signUrlData.signedUrl;
+                break;
+              }
+            }
+          } catch (_) {}
+        }
       }
 
       const hidGetRes = await hidratarPacienteContratoServidor(
@@ -2945,6 +2959,7 @@ Deno.serve(async (req) => {
         isFormalizadoTotal,
         pdfPath,
         signedPdfUrl,
+        pdfDisponivel: Boolean(signedPdfUrl),
         assinadoEm: doc.assinado_em,
         assinanteNome: doc.assinante_nome,
         versao: Number(doc.itens?.versao) || 1,
@@ -3872,10 +3887,11 @@ Deno.serve(async (req) => {
         }
       }
 
-      // Upload do arquivo para o bucket privado (versão sufixo e canônica)
+      // Upload único do arquivo no caminho canônico do bucket privado (elimina duplicidade em novos uploads;
+      // caminhos legados continuam suportados na leitura)
       const { error: uploadErr } = await supabase.storage
         .from("documentos-pacientes")
-        .upload(filePath, pdfBytes, {
+        .upload(canonicalPath, pdfBytes, {
           contentType: "application/pdf",
           upsert: true,
         });
@@ -3883,15 +3899,6 @@ Deno.serve(async (req) => {
       if (uploadErr) {
         throw uploadErr;
       }
-
-      try {
-        await supabase.storage
-          .from("documentos-pacientes")
-          .upload(canonicalPath, pdfBytes, {
-            contentType: "application/pdf",
-            upsert: true,
-          });
-      } catch (_) {}
 
       // Gera URL assinada de curta duração (300 segundos = 5 minutos)
       const { data: signedData } = await supabase.storage

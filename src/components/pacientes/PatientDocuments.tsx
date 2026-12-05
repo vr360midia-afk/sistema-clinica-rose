@@ -9,7 +9,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Plus, FileText, FilePlus, Image, Download, Eye, Trash2, Loader2, UploadCloud, Sparkles, FileCheck, CheckCircle2 } from 'lucide-react';
+import { Plus, FileText, FilePlus, Image, Download, Eye, Trash2, Loader2, UploadCloud, Sparkles, FileCheck, CheckCircle2, Search } from 'lucide-react';
+import { Input } from '@/components/ui/input';
 import EmptyState from '@/components/common/EmptyState';
 import { useDentalSystem } from '@/context/DentalSystemContext';
 import { useSecurityGate } from '@/context/SecurityContext';
@@ -53,7 +54,19 @@ const PatientDocuments = ({ patient }: PatientDocumentsProps) => {
   const [tipo, setTipo] = useState<TipoDocumento>('exame');
   const [analisando, setAnalisando] = useState<string[]>([]);
 
-  const patientDocuments = documentos.filter((d) => d.pacienteId === patient?.id);
+  const [showAllDocs, setShowAllDocs] = useState(false);
+  const [visibleDocs, setVisibleDocs] = useState(20);
+  const [docSearch, setDocSearch] = useState('');
+  const allPatientDocuments = documentos.filter((d) => d.pacienteId === patient?.id);
+  const patientDocuments = docSearch.trim()
+    ? allPatientDocuments.filter((d) => {
+        const q = docSearch.trim().toLowerCase();
+        return (
+          String(d.nome || '').toLowerCase().includes(q) ||
+          String(d.tipo || '').toLowerCase().includes(q)
+        );
+      })
+    : allPatientDocuments;
 
   const handleNewDocument = () => inputRef.current?.click();
 
@@ -443,6 +456,21 @@ const PatientDocuments = ({ patient }: PatientDocumentsProps) => {
 
       {uploader}
 
+      {allPatientDocuments.length > 5 && (
+        <div className="relative">
+          <Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={docSearch}
+            onChange={(e) => {
+              setDocSearch(e.target.value);
+              setVisibleDocs(20);
+            }}
+            placeholder="Buscar documento arquivado por nome ou tipo..."
+            className="pl-9"
+          />
+        </div>
+      )}
+
       {patientDocuments.length === 0 ? (
         <EmptyState
           icon={FileText}
@@ -451,7 +479,7 @@ const PatientDocuments = ({ patient }: PatientDocumentsProps) => {
         />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {patientDocuments.map((documento: any) => (
+          {(showAllDocs ? patientDocuments : patientDocuments.slice(0, visibleDocs)).map((documento: any) => (
             <Card key={documento.id} className="hover:shadow-md transition-shadow">
               <CardContent className="p-4">
                 <div className="flex items-start justify-between mb-3">
@@ -555,6 +583,13 @@ const PatientDocuments = ({ patient }: PatientDocumentsProps) => {
               </CardContent>
             </Card>
           ))}
+          {!showAllDocs && patientDocuments.length > visibleDocs && (
+            <div className="col-span-full flex justify-center pt-2">
+              <Button variant="outline" size="sm" onClick={() => setVisibleDocs((v) => v + 20)}>
+                Carregar mais documentos ({visibleDocs} de {patientDocuments.length})
+              </Button>
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -75,9 +75,9 @@ export const prontuarioSchema = z.object({
   exameClinico: z.string().min(1, 'Exame clínico é obrigatório'),
   diagnostico: z.string().optional(),
   planoTratamento: z.string().optional(),
-  procedimentosRealizados: z.array(z.string()).default([]),
-  observacoes: z.string().optional(),
-  anexos: z.array(z.string()).default([]),
+  procedimentosRealizados: z.array(z.string().max(300)).max(200).default([]),
+  observacoes: z.string().max(5000).optional(),
+  anexos: z.array(z.string().max(1000)).max(100).default([]),
   criadoEm: z.date().default(() => new Date()),
   atualizadoEm: z.date().default(() => new Date())
 });

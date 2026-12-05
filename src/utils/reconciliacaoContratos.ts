@@ -23,10 +23,10 @@ export async function reconciliarContratosEOrcamentos(pacienteId?: string): Prom
   try {
     const nowIso = new Date().toISOString();
 
-    // 1. Busca todos os contratos clínicos do paciente (ou globais se não informado)
+    // 1. Busca apenas metadados leves dos contratos clínicos (exclui coluna pesada `conteudo` HTML)
     let queryDocs = supabase
       .from('documentos_clinicos')
-      .select('*')
+      .select('id, paciente_id, identificador, assinado_em, criado_em, atualizado_em, itens')
       .eq('tipo', 'contrato');
 
     if (pacienteId) {
@@ -39,28 +39,32 @@ export async function reconciliarContratosEOrcamentos(pacienteId?: string): Prom
       return { sucesso: false, orcamentosAtualizados, documentosArquivados, detalhes: [errContratos.message] };
     }
 
-    // 2. Busca orçamentos
-    let queryOrcs = supabase.from('orcamentos').select('*');
+    // 2. Busca apenas colunas necessárias dos orçamentos
+    let queryOrcs = supabase
+      .from('orcamentos')
+      .select('id, paciente_id, status, contrato_id, contrato_status, pdf_path, assinatura_paciente');
     if (pacienteId) {
       queryOrcs = queryOrcs.eq('paciente_id', pacienteId);
     }
     const { data: orcamentos } = await queryOrcs;
 
-    for (const doc of (contratos || [])) {
+    for (const doc of (contratos || []) as any[]) {
       const snap = (typeof doc.itens === 'object' && doc.itens) ? doc.itens : {};
       
       const temAssinaturaPaciente = Boolean(
         doc.assinado_em ||
         snap.assinaturaPaciente?.assinaturaData ||
+        snap.assinaturaPaciente?.signature ||
         snap.status === 'assinado' ||
-        snap.status === 'formalizado' ||
-        doc.status === 'formalizado'
+        snap.status === 'formalizado'
       );
 
       const temAssinaturaDentista = Boolean(
         snap.assinaturaDentista?.assinaturaData ||
-        snap.statusAssinaturaDentista === 'assinado' ||
-        doc.conteudo?.includes('Assinado pelo profissional')
+        snap.assinaturaDentista?.signature ||
+        snap.assinaturaClinica?.assinaturaData ||
+        snap.assinaturaClinica?.assinatura ||
+        snap.statusAssinaturaDentista === 'assinado'
       );
 
       // Se ambas as assinaturas estão presentes, formaliza

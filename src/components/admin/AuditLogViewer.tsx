@@ -7,7 +7,7 @@ import { useAuditLog } from '@/hooks/useAuditLog';
 import { format } from 'date-fns';
 
 const AuditLogViewer = () => {
-  const { entries, loading, reload } = useAuditLog(150);
+  const { entries, hasMore, loadMore, loading, reload } = useAuditLog(50);
 
   return (
     <Card>
@@ -42,6 +42,13 @@ const AuditLogViewer = () => {
                 </span>
               </div>
             ))}
+            {hasMore && (
+              <div className="pt-2 flex justify-center">
+                <Button variant="outline" size="sm" onClick={loadMore}>
+                  Carregar mais registros
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </CardContent>

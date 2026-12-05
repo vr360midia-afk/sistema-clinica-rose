@@ -1,6 +1,4 @@
 import React, { useState, useRef } from 'react';
-import * as XLSX from 'xlsx';
-import { read as xlsxRead, utils as xlsxUtils } from 'xlsx';
 import {
   Dialog,
   DialogContent,
@@ -32,13 +30,125 @@ import {
 } from '@/services/novosLeadsService';
 import { toast } from 'sonner';
 
-// Utilitário para resolver com segurança as funções da biblioteca SheetJS
-// independente de ambientes CJS, ESM ou minificação do Vite/Rollup
-const getSheetJs = () => {
-  const mod = XLSX as any;
-  const readFn = xlsxRead || mod?.read || mod?.default?.read;
-  const utilsObj = xlsxUtils || mod?.utils || mod?.default?.utils;
-  return { read: readFn, utils: utilsObj };
+// Limites de segurança contra DoS / ZIP bomb / memória excessiva na importação de planilhas
+export const MAX_PLANILHA_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB comprimido
+export const MAX_XLSX_UNCOMPRESSED_BYTES = 25 * 1024 * 1024; // 25 MB descomprimido (proteção contra ZIP bomb)
+export const MAX_XLSX_COMPRESSION_RATIO = 100; // Razão máxima de descompressão 100:1
+export const MAX_XLSX_ZIP_ENTRIES = 200; // Máximo de entradas XML dentro do pacote .xlsx
+export const MAX_PLANILHA_ROWS = 5000; // Máximo de 5.000 registros por importação
+export const MAX_PLANILHA_COLS = 100; // Máximo de 100 colunas
+export const MAX_PLANILHA_CELL_LENGTH = 2000; // Máximo de 2.000 caracteres por célula
+
+/**
+ * Inspeciona cabeçalhos ZIP (End-of-Central-Directory e Central Directory) SEM descomprimir
+ * nenhum byte, bloqueando ZIP bombs (arquivos altamente comprimidos) e binários malformados.
+ */
+export function validarSegurancaZipXlsx(buffer: ArrayBuffer): { ok: true } | { ok: false; reason: string } {
+  const bytes = new Uint8Array(buffer);
+  const view = new DataView(buffer);
+  if (bytes.length < 22) {
+    return { ok: false, reason: 'Arquivo .xlsx corrompido ou truncado (menor que o cabeçalho ZIP mínimo).' };
+  }
+  // Verifica assinatura Local File Header PK\x03\x04
+  if (bytes[0] !== 0x50 || bytes[1] !== 0x4b || bytes[2] !== 0x03 || bytes[3] !== 0x04) {
+    return { ok: false, reason: 'Arquivo .xlsx inválido ou malformado (assinatura ZIP ausente).' };
+  }
+  // Localiza EOCD (0x06054b50) nos últimos 65.557 bytes
+  const searchStart = Math.max(0, bytes.length - 65557);
+  let eocdOffset = -1;
+  for (let i = bytes.length - 22; i >= searchStart; i--) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset === -1) {
+    return { ok: false, reason: 'Arquivo .xlsx malformado (diretório central ZIP não encontrado).' };
+  }
+
+  const totalEntries = view.getUint16(eocdOffset + 10, true);
+  const cdSize = view.getUint32(eocdOffset + 12, true);
+  const cdOffset = view.getUint32(eocdOffset + 16, true);
+
+  if (totalEntries === 0 || totalEntries > MAX_XLSX_ZIP_ENTRIES) {
+    return {
+      ok: false,
+      reason: `Arquivo .xlsx rejeitado por segurança (${totalEntries} entradas internas; limite=${MAX_XLSX_ZIP_ENTRIES}).`,
+    };
+  }
+  if (cdOffset + cdSize > bytes.length) {
+    return { ok: false, reason: 'Arquivo .xlsx corrompido (estrutura do diretório central excede o tamanho do arquivo).' };
+  }
+
+  let cursor = cdOffset;
+  let totalCompressed = 0;
+  let totalUncompressed = 0;
+  let parsedEntries = 0;
+
+  while (cursor + 46 <= cdOffset + cdSize && parsedEntries < totalEntries) {
+    if (view.getUint32(cursor, true) !== 0x02014b50) {
+      return { ok: false, reason: 'Arquivo .xlsx malformado (entrada de diretório central inválida).' };
+    }
+    const compSize = view.getUint32(cursor + 20, true);
+    const uncompSize = view.getUint32(cursor + 24, true);
+    const nameLen = view.getUint16(cursor + 28, true);
+    const extraLen = view.getUint16(cursor + 30, true);
+    const commentLen = view.getUint16(cursor + 32, true);
+
+    // Rejeita ZIP64 anômalo (0xffffffff) ou expansão excessiva
+    if (uncompSize === 0xffffffff || compSize === 0xffffffff) {
+      return { ok: false, reason: 'Arquivo .xlsx rejeitado por segurança (extensão ZIP64 não permitida em importações).' };
+    }
+    totalCompressed += compSize;
+    totalUncompressed += uncompSize;
+    if (totalUncompressed > MAX_XLSX_UNCOMPRESSED_BYTES) {
+      return {
+        ok: false,
+        reason: `Arquivo .xlsx excede o limite seguro descomprimido de ${Math.round(
+          MAX_XLSX_UNCOMPRESSED_BYTES / (1024 * 1024)
+        )} MB (proteção contra arquivo altamente comprimido / ZIP bomb).`,
+      };
+    }
+    cursor += 46 + nameLen + extraLen + commentLen;
+    parsedEntries++;
+  }
+
+  const effectiveCompressed = Math.max(totalCompressed, bytes.length, 1);
+  const ratio = totalUncompressed / effectiveCompressed;
+  if (totalUncompressed > 1024 * 1024 && ratio > MAX_XLSX_COMPRESSION_RATIO) {
+    return {
+      ok: false,
+      reason: `Arquivo .xlsx rejeitado por taxa de compressão anômala (${ratio.toFixed(0)}:1 > ${MAX_XLSX_COMPRESSION_RATIO}:1 — proteção contra ZIP bomb).`,
+    };
+  }
+
+  return { ok: true };
+}
+
+// Utilitário para carregar leitor seguro de Excel (.xlsx) sob demanda (substitui SheetJS/xlsx vulnerável)
+const lerLinhasExcelSeguro = async (file: File): Promise<unknown[][]> => {
+  const rawBuf = await file.arrayBuffer();
+  const zipCheck = validarSegurancaZipXlsx(rawBuf);
+  if (!zipCheck.ok) {
+    throw new Error(`limite de segurança: ${zipCheck.reason}`);
+  }
+  const { readSheet } = await import('read-excel-file/browser');
+  const parsedRows = await readSheet(file);
+  if (!Array.isArray(parsedRows)) return [];
+  if (parsedRows.length > MAX_PLANILHA_ROWS + 1) {
+    throw new Error(
+      `A planilha excede o limite de segurança de ${MAX_PLANILHA_ROWS} registros (${parsedRows.length - 1} encontrados). Divida o arquivo em lotes menores.`
+    );
+  }
+  return parsedRows.map((row: unknown[]) =>
+    Array.isArray(row)
+      ? row.slice(0, MAX_PLANILHA_COLS).map((cell) => {
+          if (cell === null || cell === undefined) return '';
+          if (cell instanceof Date) return cell.toISOString();
+          return String(cell).slice(0, MAX_PLANILHA_CELL_LENGTH);
+        })
+      : []
+  );
 };
 
 // Parser nativo e resiliente para arquivos CSV / TSV / delimitados por ponto-e-vírgula
@@ -151,28 +261,40 @@ export default function ModalImportarCsv({
 
   const processarArquivoPlanilha = async (file: File) => {
     try {
+      // Validação prévia de tamanho (antes de carregar em memória)
+      if (file.size > MAX_PLANILHA_SIZE_BYTES) {
+        toast.error(
+          `Arquivo muito grande (${(file.size / (1024 * 1024)).toFixed(2)} MB). O limite máximo permitido é ${(
+            MAX_PLANILHA_SIZE_BYTES /
+            (1024 * 1024)
+          ).toFixed(0)} MB.`
+        );
+        return;
+      }
+
       let rows: unknown[][] = [];
       const fileNameLower = file.name.toLowerCase();
       const isExcelFile = fileNameLower.endsWith('.xlsx') || fileNameLower.endsWith('.xls');
 
-      // 1. Se for Excel (.xlsx, .xls), tenta prioritariamente SheetJS com leitura binária segura
+      // 1. Se for Excel (.xlsx), usa leitor seguro sob demanda (sem Prototype Pollution / ReDoS)
       if (isExcelFile) {
         try {
-          const { read, utils } = getSheetJs();
-          if (typeof read === 'function' && utils && typeof utils.sheet_to_json === 'function') {
-            const buffer = await file.arrayBuffer();
-            const workbook = read(buffer, { type: 'array', cellDates: true });
-            const sheetName = workbook.SheetNames?.[0];
-            if (sheetName && workbook.Sheets?.[sheetName]) {
-              rows = utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, raw: false });
-            }
+          if (fileNameLower.endsWith('.xlsx')) {
+            rows = await lerLinhasExcelSeguro(file);
+          } else {
+            toast.info('Arquivos .xls legados devem ser salvos como .xlsx ou .csv antes da importação.');
+            return;
           }
-        } catch (excelErr) {
-          console.warn('SheetJS falhou ao ler arquivo Excel, tentando fallback de texto:', excelErr);
+        } catch (excelErr: any) {
+          if (excelErr?.message && String(excelErr.message).includes('limite de segurança')) {
+            toast.error(excelErr.message);
+            return;
+          }
+          console.warn('Leitor Excel falhou ao ler arquivo, tentando fallback de texto:', excelErr);
         }
       }
 
-      // 2. Se for CSV/TSV/TXT ou se o SheetJS não tiver extraído linhas
+      // 2. Se for CSV/TSV/TXT ou se não tiver extraído linhas
       if (rows.length === 0) {
         let text = '';
         try {
@@ -190,23 +312,6 @@ export default function ModalImportarCsv({
         if (text && text.trim().length > 0) {
           rows = parseDelimitedText(text);
         }
-
-        // Se ainda não tiver linhas (e for arquivo que não é puro texto), tenta SheetJS com array buffer
-        if (rows.length === 0) {
-          try {
-            const { read, utils } = getSheetJs();
-            if (typeof read === 'function' && utils && typeof utils.sheet_to_json === 'function') {
-              const buffer = await file.arrayBuffer();
-              const workbook = read(buffer, { type: 'array', cellDates: true });
-              const sheetName = workbook.SheetNames?.[0];
-              if (sheetName && workbook.Sheets?.[sheetName]) {
-                rows = utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, raw: false });
-              }
-            }
-          } catch (fallbackSheetErr) {
-            console.error('Falha no parser SheetJS:', fallbackSheetErr);
-          }
-        }
       }
 
       if (rows.length < 1) {
@@ -214,7 +319,16 @@ export default function ModalImportarCsv({
         return;
       }
 
-      const headers = (rows[0] || []).map((h: unknown) => String(h || '').trim());
+      if (rows.length > MAX_PLANILHA_ROWS + 1) {
+        toast.error(
+          `O arquivo possui ${rows.length - 1} registros e excede o limite de segurança de ${MAX_PLANILHA_ROWS} registros por importação.`
+        );
+        return;
+      }
+
+      const headers = (rows[0] || [])
+        .slice(0, MAX_PLANILHA_COLS)
+        .map((h: unknown) => String(h || '').trim().slice(0, MAX_PLANILHA_CELL_LENGTH));
       const lowerHeaders = headers.map((h) => h.toLowerCase());
 
       const getColIndex = (keywords: string[]) => {

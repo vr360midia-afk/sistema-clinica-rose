@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/hooks/use-toast';
+import { broadcastTableChange } from '@/lib/queryClient';
 
 export interface ConfiguracoesGerais {
   nomeClinica: string;
@@ -75,66 +77,89 @@ const setLocalAiConfig = (
 export const useConfiguracoes = () => {
   const { clinicaId } = useAuth();
   const { toast } = useToast();
-  const [configuracoes, setConfiguracoes] = useState<ConfiguracoesGerais>(defaultConfiguracoes);
-  const [loading, setLoading] = useState(true);
+  const qc = useQueryClient();
+  const [localDraft, setLocalDraft] = useState<ConfiguracoesGerais | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const fetchConfiguracoes = useCallback(async () => {
-    if (!clinicaId) {
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    const { data, error } = await supabase
-      .from('configuracoes')
-      .select('*')
-      .eq('user_id', clinicaId)
-      .maybeSingle();
+  const queryKey = ['configuracoes', clinicaId] as const;
 
-    const localAi = getLocalAiConfig(clinicaId) || {};
+  const { data: queryData, isLoading: loading, refetch } = useQuery<ConfiguracoesGerais>({
+    queryKey,
+    enabled: Boolean(clinicaId),
+    staleTime: 10 * 60 * 1000, // 10 min em memória compartilhada entre todos os módulos
+    gcTime: 15 * 60 * 1000,
+    queryFn: async () => {
+      if (!clinicaId) return defaultConfiguracoes;
+      const { data, error } = await supabase
+        .from('configuracoes')
+        .select('*')
+        .eq('user_id', clinicaId)
+        .maybeSingle();
 
-    if (error) {
-      toast({ title: 'Erro ao carregar configurações', description: error.message, variant: 'destructive' });
-    } else if (data) {
-      const row = data as Record<string, unknown>;
-      setConfiguracoes({
-        nomeClinica: (row.nome_clinica as string) || defaultConfiguracoes.nomeClinica,
-        logoUrl: (row.logo_url as string) || '',
-        cnpj: (row.cnpj as string) || defaultConfiguracoes.cnpj,
-        endereco: (row.endereco as string) || defaultConfiguracoes.endereco,
-        telefone: (row.telefone as string) || defaultConfiguracoes.telefone,
-        whatsappNumero: (row.whatsapp_numero as string) || defaultConfiguracoes.whatsappNumero,
-        email: (row.email as string) || defaultConfiguracoes.email,
-        emailNotificacoes: Boolean(row.email_notificacoes),
-        whatsappLembretes: Boolean(row.whatsapp_lembretes),
-        lembrete24h: Boolean(row.lembrete_24h),
-        lembrete2h: Boolean(row.lembrete_2h),
-        backupAutomatico: Boolean(row.backup_automatico),
-        frequenciaBackup: (row.frequencia_backup as string) || 'diario',
-        geminiApiKey: (row.gemini_api_key as string) || localAi.geminiApiKey || '',
-        geminiModel: (row.gemini_model as string) || localAi.geminiModel || '',
-        openaiApiKey: (row.openai_api_key as string) || localAi.openaiApiKey || '',
-        openaiModel: (row.openai_model as string) || localAi.openaiModel || 'gpt-4o-mini',
-        openaiSystemPrompt: (row.openai_system_prompt as string) || localAi.openaiSystemPrompt || '',
-      });
-    } else {
+      const localAi = getLocalAiConfig(clinicaId) || {};
+
+      if (error) {
+        toast({ title: 'Erro ao carregar configurações', description: error.message, variant: 'destructive' });
+        return defaultConfiguracoes;
+      }
+      if (data) {
+        const row = data as Record<string, unknown>;
+        return {
+          nomeClinica: (row.nome_clinica as string) || defaultConfiguracoes.nomeClinica,
+          logoUrl: (row.logo_url as string) || '',
+          cnpj: (row.cnpj as string) || defaultConfiguracoes.cnpj,
+          endereco: (row.endereco as string) || defaultConfiguracoes.endereco,
+          telefone: (row.telefone as string) || defaultConfiguracoes.telefone,
+          whatsappNumero: (row.whatsapp_numero as string) || defaultConfiguracoes.whatsappNumero,
+          email: (row.email as string) || defaultConfiguracoes.email,
+          emailNotificacoes: Boolean(row.email_notificacoes),
+          whatsappLembretes: Boolean(row.whatsapp_lembretes),
+          lembrete24h: Boolean(row.lembrete_24h),
+          lembrete2h: Boolean(row.lembrete_2h),
+          backupAutomatico: Boolean(row.backup_automatico),
+          frequenciaBackup: (row.frequencia_backup as string) || 'diario',
+          geminiApiKey: (row.gemini_api_key as string) || localAi.geminiApiKey || '',
+          geminiModel: (row.gemini_model as string) || localAi.geminiModel || '',
+          openaiApiKey: (row.openai_api_key as string) || localAi.openaiApiKey || '',
+          openaiModel: (row.openai_model as string) || localAi.openaiModel || 'gpt-4o-mini',
+          openaiSystemPrompt: (row.openai_system_prompt as string) || localAi.openaiSystemPrompt || '',
+        };
+      }
       if (localAi.openaiApiKey || localAi.geminiApiKey) {
-        setConfiguracoes((prev) => ({
-          ...prev,
+        return {
+          ...defaultConfiguracoes,
           geminiApiKey: localAi.geminiApiKey || '',
           geminiModel: localAi.geminiModel || '',
           openaiApiKey: localAi.openaiApiKey || '',
           openaiModel: localAi.openaiModel || 'gpt-4o-mini',
           openaiSystemPrompt: localAi.openaiSystemPrompt || '',
-        }));
+        };
       }
-    }
-    setLoading(false);
-  }, [clinicaId, toast]);
+      return defaultConfiguracoes;
+    },
+  });
 
+  // Limpa rascunho local quando troca de clínica
   useEffect(() => {
-    fetchConfiguracoes();
-  }, [fetchConfiguracoes]);
+    setLocalDraft(null);
+  }, [clinicaId]);
+
+  const configuracoes = localDraft ?? queryData ?? defaultConfiguracoes;
+
+  const setConfiguracoes: React.Dispatch<React.SetStateAction<ConfiguracoesGerais>> = useCallback(
+    (updater) => {
+      setLocalDraft((prev) => {
+        const base = prev ?? queryData ?? defaultConfiguracoes;
+        return typeof updater === 'function' ? updater(base) : updater;
+      });
+    },
+    [queryData]
+  );
+
+  const fetchConfiguracoes = useCallback(async () => {
+    setLocalDraft(null);
+    await refetch();
+  }, [refetch]);
 
   const saveConfiguracoes = async (values: ConfiguracoesGerais) => {
     try {
@@ -230,7 +255,9 @@ export const useConfiguracoes = () => {
       }
 
       toast({ title: 'Configurações salvas!', description: 'Suas preferências foram atualizadas com sucesso.' });
-      setConfiguracoes(values);
+      setLocalDraft(null);
+      qc.setQueryData(queryKey, values);
+      broadcastTableChange('configuracoes', clinicaId);
       return true;
     } catch (err: unknown) {
       setSaving(false);

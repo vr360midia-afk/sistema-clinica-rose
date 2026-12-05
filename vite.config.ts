@@ -70,10 +70,28 @@ export default defineConfig(({ mode }) => {
         injectRegister: null,
         includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'masked-icon.svg'],
         workbox: {
-          maximumFileSizeToCacheInBytes: 10000000, // 10MB
+          // Precache mínimo apenas do shell PWA (html/manifest) — impede download antecipado de todos os chunks lazy
+          globPatterns: ['index.html', 'manifest.webmanifest'],
+          maximumFileSizeToCacheInBytes: 2 * 1024 * 1024, // 2MB
           skipWaiting: true,
           clientsClaim: true,
           cleanupOutdatedCaches: true,
+          // Segurança LGPD: requisições cross-origin para *.supabase.co NÃO correspondem a nenhuma rota de cache
+          // (bypass direto na rede sem armazenamento de dados clínicos sensíveis no Service Worker).
+          // Apenas assets estáticos versionados (JS/CSS locais) usam StaleWhileRevalidate.
+          runtimeCaching: [
+            {
+              urlPattern: ({ url, sameOrigin }) => sameOrigin && /^\/assets\/.*\.(?:js|css)$/i.test(url.pathname),
+              handler: 'StaleWhileRevalidate',
+              options: {
+                cacheName: 'static-app-assets-v302',
+                expiration: {
+                  maxEntries: 60,
+                  maxAgeSeconds: 7 * 24 * 60 * 60,
+                },
+              },
+            },
+          ],
         },
         manifest: {
           name: 'Dra. Rosangela Santos - Clínica Odontológica',
@@ -97,6 +115,35 @@ export default defineConfig(({ mode }) => {
         }
       })
     ],
+    build: {
+      modulePreload: {
+        resolveDependencies: (_filename, deps) =>
+          deps.filter((d) => !/(pdf|chart|calendar|xlsx|motion|dnd|ai|html2canvas|jspdf)/i.test(d)),
+      },
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return undefined;
+            if (id.includes('react-dom') || id.includes('react-router') || id.includes('/react/')) {
+              return 'vendor-react';
+            }
+            if (id.includes('@supabase/')) {
+              return 'vendor-supabase';
+            }
+            if (id.includes('@tanstack/react-query')) {
+              return 'vendor-query';
+            }
+            if (id.includes('@radix-ui/')) {
+              return 'vendor-radix';
+            }
+            if (id.includes('lucide-react')) {
+              return 'vendor-icons';
+            }
+            return undefined;
+          },
+        },
+      },
+    },
     resolve: {
       alias: {
         "@": path.resolve(__dirname, "./src"),

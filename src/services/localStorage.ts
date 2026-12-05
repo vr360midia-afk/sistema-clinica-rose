@@ -410,8 +410,8 @@ class LocalStorageService {
 
 export const localStorageService = new LocalStorageService();
 
-// Limpar todos os dados existentes na inicialização (apenas uma vez)
-if (!localStorage.getItem('dental-system-initialized')) {
+// Limpar todos os dados existentes na inicialização (apenas uma vez no navegador)
+if (typeof localStorage !== 'undefined' && !localStorage.getItem('dental-system-initialized')) {
   console.log('Inicializando sistema - limpando dados antigos...');
   localStorageService.clearAllData();
   localStorage.setItem('dental-system-initialized', 'true');
