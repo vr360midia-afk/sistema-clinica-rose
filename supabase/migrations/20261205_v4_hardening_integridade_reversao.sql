@@ -334,6 +334,15 @@ GRANT EXECUTE ON FUNCTION public.rpc_conciliar_item_extrato(uuid, uuid, uuid, bi
 REVOKE ALL ON FUNCTION public.rpc_reverter_conciliacao_item(uuid, text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.rpc_reverter_conciliacao_item(uuid, text) TO authenticated;
 
+-- Round-trip seguro pós-rollback: se houver movimentações internas V4 arquivadas durante um rollback para V3.0.2,
+-- restaura automaticamente o status original 'pago' ao reativar a V4 (100% sem perdas).
+UPDATE public.transacoes
+SET status = 'pago',
+    observacoes = regexp_replace(coalesce(observacoes, ''), '\s*\[v4_rollback_status_anterior:[^\]]*\]', '', 'g'),
+    atualizado_em = now()
+WHERE status = 'v4_interno_arquivado'
+  AND coalesce(observacoes, '') LIKE '%[v4_rollback_status_anterior:pago]%';
+
 NOTIFY pgrst, 'reload schema';
 
 COMMIT;
