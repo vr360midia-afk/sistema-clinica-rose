@@ -44,12 +44,30 @@ function encodeS3Path(key) {
     .join('/');
 }
 
+function encodeRfc3986(str) {
+  return encodeURIComponent(str).replace(/[!'()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+}
+
 /**
  * Cliente AWS Signature Version 4 sem dependências externas para Cloudflare R2 (region=auto)
  */
 async function r2Request({ method, endpoint, bucket, key = '', query = '', body = Buffer.alloc(0), accessKeyId, secretAccessKey }) {
   const cleanEndpoint = endpoint.replace(/\/$/, '');
-  const u = new URL(`${cleanEndpoint}/${bucket}${key ? '/' + encodeS3Path(key) : ''}${query ? '?' + query : ''}`);
+  const canonicalQuery = query
+    ? query
+        .split('&')
+        .filter(Boolean)
+        .map((kv) => {
+          const idx = kv.indexOf('=');
+          const k = idx === -1 ? kv : kv.slice(0, idx);
+          const v = idx === -1 ? '' : kv.slice(idx + 1);
+          return [decodeURIComponent(k), decodeURIComponent(v)];
+        })
+        .sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]))
+        .map(([k, v]) => `${encodeRfc3986(k)}=${encodeRfc3986(v)}`)
+        .join('&')
+    : '';
+  const u = new URL(`${cleanEndpoint}/${bucket}${key ? '/' + encodeS3Path(key) : ''}${canonicalQuery ? '?' + canonicalQuery : ''}`);
   const now = new Date();
   const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
   const dateStamp = amzDate.slice(0, 8);
@@ -62,16 +80,6 @@ async function r2Request({ method, endpoint, bucket, key = '', query = '', body 
     `x-amz-content-sha256:${payloadHash}\n` +
     `x-amz-date:${amzDate}\n`;
   const signedHeaders = 'host;x-amz-content-sha256;x-amz-date';
-
-  const canonicalQuery = query
-    ? query
-        .split('&')
-        .filter(Boolean)
-        .map((kv) => kv.split('='))
-        .sort((a, b) => a[0].localeCompare(b[0]))
-        .map(([k, v = '']) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
-        .join('&')
-    : '';
 
   const canonicalRequest = [
     method,
@@ -233,7 +241,10 @@ function createBackend(mirrorDir) {
       while (true) {
         const q = `list-type=2&max-keys=1000${prefix ? '&prefix=' + encodeURIComponent(prefix) : ''}${token ? '&continuation-token=' + encodeURIComponent(token) : ''}`;
         const res = await r2Request({ method: 'GET', endpoint, bucket, query: q, accessKeyId, secretAccessKey });
-        if (!res.ok) break;
+        if (!res.ok) {
+          const errTxt = await res.text().catch(() => '');
+          throw new Error(`Falha ao listar prefixo "${prefix}" no R2: HTTP ${res.status} (${errTxt.replace(/<[^>]+>/g, ' ').trim().slice(0, 140)})`);
+        }
         const xml = await res.text();
         for (const m of xml.matchAll(/<Key>([^<]+)<\/Key>/g)) keys.push(m[1]);
         const nextMatch = xml.match(/<NextContinuationToken>([^<]+)<\/NextContinuationToken>/);

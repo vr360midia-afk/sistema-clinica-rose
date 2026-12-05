@@ -246,7 +246,7 @@ async function listStorageRecursive(baseUrl, serviceKey, prefix = '') {
 
 function collectMigrationsSnapshot() {
   const migDir = path.resolve(process.cwd(), 'supabase/migrations');
-  if (!fs.existsSync(migDir)) return { count: 0, rlsStatements: [], files: [] };
+  if (!fs.existsSync(migDir)) return { count: 0, rlsPolicyCount: 0, rlsStatements: [], files: [] };
   const sqlFiles = fs
     .readdirSync(migDir)
     .filter((f) => f.endsWith('.sql') && !f.startsWith('rollback_'))
