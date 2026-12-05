@@ -56,6 +56,16 @@ export function isDataNoMesString(data: any, mesAnoStr: string): boolean {
  */
 export function ehTransacaoPaga(t: any): boolean {
   if (!t) return false;
+  const nat = String(t.naturezaMovimento || t.natureza_movimento || 'operacional').toLowerCase();
+  if (
+    nat === 'transferencia_saida' ||
+    nat === 'transferencia_entrada' ||
+    nat === 'pagamento_fatura' ||
+    nat === 'ajuste_conciliacao' ||
+    nat === 'repasse_operadora'
+  ) {
+    return false;
+  }
   const metodo = String(t.metodoPagamento || t.metodo_pagamento || '').toLowerCase().trim();
   // Parceria é compensação e não entra como recebimento em dinheiro no caixa
   if (t.tipo === 'receita' && metodo === 'parceria') return false;
@@ -173,7 +183,14 @@ export function calcularResumoFinanceiroMes({
     return isDataNoMesAno(dataRef, ano, mes0Indexed);
   });
 
-  const despesasPagasLista = despesasMes.filter((t) => ehTransacaoPaga(t));
+  const despesasPagasLista = despesasMes.filter((t) => {
+    if (!ehTransacaoPaga(t)) return false;
+    // Evita dupla dedução de taxas marcadas como legadas já embutidas em valor_liquido
+    if (t.excluidoDuplaTaxaLegado || t.excluido_dupla_taxa_legado) return false;
+    const nat = String(t.naturezaMovimento || t.natureza_movimento || 'operacional').toLowerCase();
+    if (nat === 'taxa_embutida_legado') return false;
+    return true;
+  });
   const despesasPagasDiretas = despesasPagasLista.reduce((sum, t) => sum + Number(t?.valor || 0), 0);
 
   const despesasPendentesLista = despesasMes.filter((t) => ehTransacaoPendente(t));
@@ -199,10 +216,15 @@ export function calcularResumoFinanceiroMes({
       return !jaTemDespesa;
     })
     .reduce((sum, r) => {
-      const taxaVal = Number(r.taxaCartaoValor || 0);
-      if (taxaVal > 0) return sum + taxaVal;
-      if (r.valorLiquido && Number(r.valorLiquido) < Number(r.valor)) {
-        return sum + (Number(r.valor) - Number(r.valorLiquido));
+      const bruto = Number(r.valor || 0);
+      const taxaVal = Number(r.taxaCartaoValor || r.taxa_cartao_valor || 0);
+      if (taxaVal > 0 && bruto > 0) {
+        // Proteção contra taxa histórica corrompida (> valor bruto)
+        return sum + Math.min(taxaVal, bruto);
+      }
+      const liq = r.valorLiquido ?? r.valor_liquido;
+      if (liq !== undefined && liq !== null && Number(liq) < bruto) {
+        return sum + Math.max(0, bruto - Math.max(0, Number(liq)));
       }
       return sum;
     }, 0);

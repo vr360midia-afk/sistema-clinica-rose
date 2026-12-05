@@ -108,6 +108,16 @@ export interface Transacao extends BaseEntity {
   orcamentoId?: string;
   contaBancaria?: string;
   contaBancariaNome?: string;
+  contaFinanceiraId?: string;
+  naturezaMovimento?: string;
+  transferenciaId?: string;
+  faturaCartaoId?: string;
+  recebivelCartaoId?: string;
+  conciliado?: boolean;
+  conciliadoEm?: Date | string;
+  conciliacaoId?: string;
+  dataLiquidacao?: Date | string;
+  excluidoDuplaTaxaLegado?: boolean;
   comprovantes?: string[];
   comprovanteUrl?: string;
   pagadorDiferente?: boolean;

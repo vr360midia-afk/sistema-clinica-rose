@@ -18,10 +18,13 @@ import { ModalReceberPagamento } from '@/components/financeiro/ModalReceberPagam
 import { ModalResumoVendasFechadas } from '@/components/financeiro/ModalResumoVendasFechadas';
 import { ModalRelatorioFechamento } from '@/components/financeiro/ModalRelatorioFechamento';
 import { ModalContasBancarias } from '@/components/financeiro/ModalContasBancarias';
+import { PainelContasFinanceirasV4 } from '@/components/financeiro/contas-v4/PainelContasFinanceirasV4';
 import { ModalExportarNotaFiscalMensal } from '@/components/financeiro/ModalExportarNotaFiscalMensal';
 import { ModalExportarNotaFiscalPaciente } from '@/components/financeiro/ModalExportarNotaFiscalPaciente';
 import { DadosNotaFiscalPaciente } from '@/utils/notaFiscalExport';
 import { useContasBancarias } from '@/hooks/useContasBancarias';
+import { useContasFinanceirasV4 } from '@/hooks/useContasFinanceirasV4';
+import { resolverContaExplicitamenteVinculada } from '@/utils/contasFinanceirasEngine';
 import ModalApresentarOrcamento from '@/components/orcamentos/ModalApresentarOrcamento';
 import { registrarAuditoria } from '@/hooks/useAuditLog';
 import { useSecurityGate } from '@/context/SecurityContext';
@@ -57,7 +60,7 @@ const Financeiro = () => {
   const { operadoras, operadoraPadrao, config: configMaquinas } = useMaquinasCartao();
   const navigate = useNavigate();
 
-  const [activeTab, setActiveTab] = useState<'fluxo' | 'orcamentos' | 'cobrancas' | 'dre'>('fluxo');
+  const [activeTab, setActiveTab] = useState<'fluxo' | 'contas' | 'orcamentos' | 'cobrancas' | 'dre'>('fluxo');
   const [modalVendasFechadasOpen, setModalVendasFechadasOpen] = useState(false);
   const [modalVendasFechadasTab, setModalVendasFechadasTab] = useState<'parcelas_mes' | 'contratos_fechados'>('parcelas_mes');
   const [apresentarOrcamento, setApresentarOrcamento] = useState<any | null>(null);
@@ -98,6 +101,7 @@ const Financeiro = () => {
     calcularSaldoProgressivoTransacoes,
     obterContaIdParaTransacao,
   } = useContasBancarias();
+  const contasV4 = useContasFinanceirasV4(transacoes || []);
   const [modalContasOpen, setModalContasOpen] = useState(false);
   const [contaParaAbrirExtrato, setContaParaAbrirExtrato] = useState<string | null>(null);
   const [filtroConta, setFiltroConta] = useState<string>('todas');
@@ -158,48 +162,10 @@ const Financeiro = () => {
     }
   }, [selectedMonth]);
 
-  const handleBaixaImediata = async (transacao: Transacao) => {
-    try {
-      await updateTransacao(transacao.id, {
-        status: 'pago',
-        data: new Date(),
-      });
-
-      // Se for cartão, lança a taxa da máquina como despesa se configurado
-      const isCartao = transacao.metodoPagamento === 'cartao' || (transacao.descricao || '').toLowerCase().includes('cart');
-      if (isCartao && configMaquinas?.lancarTaxaComoDespesa !== false) {
-        const det = getDetalhesCartao(transacao);
-        if (det && det.taxaValor > 0) {
-          const catDespesa = configMaquinas?.categoriaDespesaPadrao || 'Taxas de Cartão';
-          const opNome = operadoras.find(o => o.id === transacao.operadoraCartao)?.nome || 'Cartão';
-          await addTransacao({
-            pacienteId: transacao.pacienteId,
-            pacienteNome: transacao.pacienteNome,
-            valor: Number(det.taxaValor.toFixed(2)),
-            tipo: 'despesa',
-            status: 'pago',
-            metodoPagamento: 'cartao',
-            operadoraCartao: transacao.operadoraCartao,
-            data: new Date(),
-            vencimento: new Date(),
-            descricao: `Taxa da Máquina (${opNome}) - ${transacao.descricao}`,
-            categoria: catDespesa,
-            orcamentoId: transacao.orcamentoId,
-          });
-        }
-      }
-
-      await registrarAuditoria({
-        acao: 'editar',
-        entidade: 'transacao',
-        entidadeId: transacao.id,
-        descricao: `Baixa imediata confirmada: ${formatMoney(transacao.valor || 0)} no Caixa`,
-      });
-      toast.success(`Baixa confirmada! ${formatMoney(transacao.valor || 0)} recebido e lançado no Caixa.`);
-    } catch (err) {
-      console.error('Erro ao dar baixa imediata:', err);
-      toast.error('Erro ao dar baixa imediata na transação');
-    }
+  // Sempre abrir o modal de baixa para exigir a seleção obrigatória de conta bancária ou cartão (sem baixa silenciosa)
+  const handleBaixaImediata = (transacao: Transacao) => {
+    setTransacaoParaReceber(transacao);
+    setShowModalReceber(true);
   };
 
   const handleDelete = async (id: string) => {
@@ -403,14 +369,10 @@ const Financeiro = () => {
       if (filtroTipo === 'pago') return ehTransacaoPaga(t);
       if (filtroTipo === 'pendente') return ehTransacaoPendente(t);
 
-      // Filtro por Conta Bancária
+      // Filtro por Conta Bancária (sem fallback silencioso)
       if (filtroConta !== 'todas') {
-        const cId = t.contaBancaria || (
-          t.tipo === 'despesa' ? 'itau' :
-          (t.metodoPagamento === 'pix' || t.metodoPagamento === 'pix_parcelado') ? 'inter' :
-          t.metodoPagamento === 'cartao' ? 'infinitepay' :
-          t.metodoPagamento === 'dinheiro' ? 'caixa_fisico' : 'inter'
-        );
+        const contaVinc = resolverContaExplicitamenteVinculada(t, contasV4.contas);
+        const cId = contaVinc?.id || t.contaFinanceiraId || t.contaBancaria || 'sem_conta';
         if (cId !== filtroConta) return false;
       }
 
@@ -525,13 +487,13 @@ const Financeiro = () => {
             </Button>
 
             <Button
-              onClick={() => setModalContasOpen(true)}
+              onClick={() => setActiveTab('contas')}
               variant="outline"
               className="border-primary/40 text-primary hover:bg-primary/10 font-semibold text-xs h-9 gap-1.5 shadow-sm"
-              title="Cadastrar e gerenciar contas bancárias, caixas e saldos iniciais"
+              title="Abrir painel V4 de Contas Financeiras, Marco Zero e Conciliação Bancária"
             >
               <Building2 className="h-4 w-4 text-primary" />
-              <span>Contas Bancárias</span>
+              <span>Contas & Conciliação</span>
             </Button>
 
             <Button
@@ -877,9 +839,12 @@ const Financeiro = () => {
 
         {/* Abas de Navegação */}
         <Tabs value={activeTab} onValueChange={(val) => setActiveTab(val as any)} id="tabs-financeiro" className="space-y-6">
-          <TabsList className="grid w-full grid-cols-2 lg:grid-cols-4 h-auto p-1 bg-muted/60">
+          <TabsList className="grid w-full grid-cols-2 lg:grid-cols-5 h-auto p-1 bg-muted/60">
             <TabsTrigger value="fluxo" className="py-2.5 text-xs font-semibold gap-1.5">
               <Receipt className="h-4 w-4" /> Extrato & Fluxo de Caixa
+            </TabsTrigger>
+            <TabsTrigger value="contas" className="py-2.5 text-xs font-semibold gap-1.5">
+              <Building2 className="h-4 w-4" /> Contas & Conciliação
             </TabsTrigger>
             <TabsTrigger value="orcamentos" className="py-2.5 text-xs font-semibold gap-1.5">
               <CheckCircle2 className="h-4 w-4" /> Orçamentos & Parcelas
@@ -917,10 +882,10 @@ const Financeiro = () => {
                     type="button"
                     variant="outline"
                     size="sm"
-                    onClick={() => setModalContasOpen(true)}
+                    onClick={() => setActiveTab('contas')}
                     className="h-6 text-[11px] px-2.5 font-semibold text-primary border-primary/30 hover:bg-primary/10 gap-1"
                   >
-                    <Plus className="h-3 w-3" /> Gerenciar Contas
+                    <Plus className="h-3 w-3" /> Gerenciar Contas & Conciliar
                   </Button>
                 </div>
               </div>
@@ -1212,18 +1177,26 @@ const Financeiro = () => {
                               </td>
                               <td className="py-2 px-3 text-right whitespace-nowrap">
                                 <div className="flex items-center justify-end gap-1">
-                                  {!isPago && isReceita && (
+                                  {!isPago && (
                                     <Button
                                       size="sm"
                                       variant="ghost"
-                                      className="h-6 px-1.5 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 text-[10px] gap-1"
+                                      className={`h-6 px-1.5 text-[10px] gap-1 ${
+                                        isReceita
+                                          ? 'text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50'
+                                          : 'text-rose-600 hover:text-rose-700 hover:bg-rose-50'
+                                      }`}
                                       onClick={() => {
                                         setTransacaoParaReceber(transacao);
                                         setShowModalReceber(true);
                                       }}
-                                      title="Dar baixa e receber no caixa"
+                                      title={
+                                        isReceita
+                                          ? 'Informar conta/cartão e dar baixa no recebimento'
+                                          : 'Informar conta/cartão e dar baixa na despesa'
+                                      }
                                     >
-                                      <CheckCircle2 className="h-3 w-3" /> Receber
+                                      <CheckCircle2 className="h-3 w-3" /> {isReceita ? 'Receber' : 'Dar Baixa'}
                                     </Button>
                                   )}
                                   {isPago && isReceita && (
@@ -1298,15 +1271,12 @@ const Financeiro = () => {
                                 </span>
                                 {renderMetodoIcon(transacao.metodoPagamento)}
                                 {(() => {
-                                  const cId = transacao.contaBancaria || (
-                                    transacao.tipo === 'despesa' ? 'itau' :
-                                    (transacao.metodoPagamento === 'pix' || transacao.metodoPagamento === 'pix_parcelado') ? 'inter' :
-                                    transacao.metodoPagamento === 'cartao' ? 'infinitepay' :
-                                    transacao.metodoPagamento === 'dinheiro' ? 'caixa_fisico' : 'inter'
-                                  );
-                                  const cObj = getContaById(cId);
-                                  const cNome = transacao.contaBancariaNome || cObj?.nome || cId;
-                                  const cCor = cObj?.cor || '#64748B';
+                                  const contaVinc = resolverContaExplicitamenteVinculada(transacao, contasV4.contas);
+                                  const cId = contaVinc?.id || transacao.contaFinanceiraId || transacao.contaBancaria || 'sem_conta';
+                                  const cObj = contaVinc || (cId !== 'sem_conta' ? getContaById(cId) : undefined);
+                                  const semConta = cId === 'sem_conta';
+                                  const cNome = semConta ? 'Sem conta' : (cObj?.nome || transacao.contaBancariaNome || cId);
+                                  const cCor = semConta ? '#D97706' : (cObj?.cor || '#64748B');
                                   return (
                                     <Badge
                                       variant="outline"
@@ -1320,7 +1290,7 @@ const Financeiro = () => {
                                         e.stopPropagation();
                                         setFiltroConta(filtroConta === cId ? 'todas' : cId);
                                       }}
-                                      title={`Filtrar por ${cNome}`}
+                                      title={semConta ? 'Lançamento sem conta vinculada (clique para filtrar)' : `Filtrar por ${cNome}`}
                                     >
                                       <Building2 className="h-2.5 w-2.5 shrink-0" />
                                       {cNome}
@@ -1407,14 +1377,14 @@ const Financeiro = () => {
                             )}
 
                             <div className="flex items-center gap-1">
-                              {/* Ações para transação pendente: Baixa Imediata no Caixa ou Baixa Personalizada/Mista */}
+                              {/* Ações para transação pendente: sempre pergunta conta bancária ou cartão */}
                               {!isPago && isReceita && (
                                 <div className="flex items-center gap-1">
                                   <Button
                                     size="sm"
                                     onClick={() => handleBaixaImediata(transacao)}
                                     className="h-8 text-xs bg-emerald-600 hover:bg-emerald-700 text-white gap-1 font-semibold shadow-xs"
-                                    title="Confirmar recebimento no Caixa agora (1 clique)"
+                                    title="Informar conta bancária ou cartão e dar baixa no recebimento"
                                   >
                                     <CheckCircle2 className="h-3.5 w-3.5" />
                                     <span>Dar Baixa</span>
@@ -1434,6 +1404,17 @@ const Financeiro = () => {
                                     <span className="hidden xl:inline">Misto / Alterar</span>
                                   </Button>
                                 </div>
+                              )}
+                              {!isPago && !isReceita && (
+                                <Button
+                                  size="sm"
+                                  onClick={() => handleBaixaImediata(transacao)}
+                                  className="h-8 text-xs bg-rose-600 hover:bg-rose-700 text-white gap-1 font-semibold shadow-xs"
+                                  title="Informar conta bancária ou cartão e dar baixa na despesa"
+                                >
+                                  <CheckCircle2 className="h-3.5 w-3.5" />
+                                  <span>Dar Baixa</span>
+                                </Button>
                               )}
 
                               {isReceita && isPago && (
@@ -1487,6 +1468,11 @@ const Financeiro = () => {
                 )}
               </CardContent>
             </Card>
+          </TabsContent>
+
+          {/* ABA CONTAS & CONCILIAÇÃO V4 */}
+          <TabsContent value="contas" className="space-y-4">
+            <PainelContasFinanceirasV4 />
           </TabsContent>
 
           {/* ABA 2: ORÇAMENTOS & PARCELAS */}

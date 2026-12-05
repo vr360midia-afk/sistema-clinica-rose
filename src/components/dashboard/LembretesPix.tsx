@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Bell, Copy, Check, MessageCircle, Sparkles } from 'lucide-react';
 import { useDentalSystem } from '@/context/DentalSystemContext';
@@ -9,11 +9,13 @@ import { useConfiguracoes } from '@/hooks/useConfiguracoes';
 import { useConfiguracoesContrato } from '@/hooks/useConfiguracoesContrato';
 import { gerarPayloadPix } from '@/utils/pixPayload';
 import { openWhatsApp } from '@/lib/whatsapp';
+import { ModalReceberPagamento } from '@/components/financeiro/ModalReceberPagamento';
 
 const LembretesPix = () => {
-  const { transacoes, pacientes, updateTransacao } = useDentalSystem();
+  const { transacoes, pacientes } = useDentalSystem();
   const { configuracoes } = useConfiguracoes();
   const { configContrato } = useConfiguracoesContrato();
+  const [transacaoParaBaixa, setTransacaoParaBaixa] = useState<any | null>(null);
 
   const today = new Date();
   today.setHours(0, 0, 0, 0);
@@ -98,13 +100,8 @@ const LembretesPix = () => {
     }
   };
 
-  const marcarPago = async (t: any) => {
-    try {
-      await updateTransacao(t.id, { status: 'pago', data: new Date() });
-      toast.success('Parcela marcada como paga e computada no caixa!');
-    } catch (e) {
-      toast.error('Erro ao atualizar o status.');
-    }
+  const marcarPago = (t: any) => {
+    setTransacaoParaBaixa(t);
   };
 
   return (
@@ -156,6 +153,12 @@ const LembretesPix = () => {
           })}
         </div>
       </CardContent>
+      <ModalReceberPagamento
+        isOpen={Boolean(transacaoParaBaixa)}
+        onClose={() => setTransacaoParaBaixa(null)}
+        transacaoPendente={transacaoParaBaixa}
+        onSuccess={() => setTransacaoParaBaixa(null)}
+      />
     </Card>
   );
 };

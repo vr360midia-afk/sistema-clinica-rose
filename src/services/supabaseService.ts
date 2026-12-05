@@ -248,6 +248,7 @@ class SupabaseService {
         return data.odontograma;
       })(),
       contaBancaria: (() => {
+        if (data.conta_financeira_id) return data.conta_financeira_id;
         if (data.conta_bancaria) return data.conta_bancaria;
         if (typeof data.observacoes === 'string') {
           const match = data.observacoes.match(/\[conta:([^|\]]*)\|?([^\]]*)\]/);
@@ -255,6 +256,17 @@ class SupabaseService {
         }
         return undefined;
       })(),
+      contaFinanceiraId: data.conta_financeira_id || undefined,
+      naturezaMovimento: data.natureza_movimento || 'operacional',
+      transferenciaId: data.transferencia_id || undefined,
+      faturaCartaoId: data.fatura_cartao_id || undefined,
+      recebivelCartaoId: data.recebivel_cartao_id || undefined,
+      conciliado: Boolean(data.conciliado),
+      conciliadoEm: data.conciliado_em || undefined,
+      conciliacaoId: data.conciliacao_id || undefined,
+      dataLiquidacao: data.data_liquidacao || undefined,
+      excluidoDuplaTaxaLegado: Boolean(data.excluido_dupla_taxa_legado),
+      operadoraCartao: data.operadora_cartao || undefined,
       contaBancariaNome: (() => {
         if (data.conta_bancaria_nome) return data.conta_bancaria_nome;
         if (typeof data.observacoes === 'string') {
@@ -314,7 +326,7 @@ class SupabaseService {
   private tableColumns: Record<string, string[]> = {
     pacientes: ['user_id','nome','email','telefone','idade','data_nascimento','endereco','cpf','rg','profissao','estado_civil','convenio','origem_lead','foto','historico_medico','alergias','medicamentos','observacoes','status','ultima_consulta','proxima_consulta','data_arquivamento','motivo_arquivamento','odontograma'],
     consultas: ['user_id','paciente_id','paciente_nome','data','hora','tipo','status','valor','observacoes','duracao','procedimento','dentista','confirmacao_status','confirmado_em'],
-    transacoes: ['user_id','tipo','descricao','valor','categoria','data','paciente_id','paciente_nome','status','consulta_id','metodo_pagamento','vencimento','observacoes','taxa_cartao_percentual','taxa_cartao_valor','parcelas','valor_parcela','valor_liquido','parceiro_id','parceiro_nome','valor_parceiro','orcamento_id','comprovantes'],
+    transacoes: ['user_id','tipo','descricao','valor','categoria','data','paciente_id','paciente_nome','status','consulta_id','metodo_pagamento','vencimento','observacoes','taxa_cartao_percentual','taxa_cartao_valor','parcelas','valor_parcela','valor_liquido','parceiro_id','parceiro_nome','valor_parceiro','orcamento_id','comprovantes','operadora_cartao','conta_financeira_id','natureza_movimento','transferencia_id','fatura_cartao_id','recebivel_cartao_id','conciliado','conciliado_em','conciliacao_id','data_liquidacao','excluido_dupla_taxa_legado'],
     prontuarios: ['user_id','paciente_id','paciente_nome','data','queixa_principal','diagnostico','tratamento','observacoes','odontograma','imagens','assinatura','procedimentos','consulta_id','historia_doenca','exame_clinico','plano_tratamento','procedimentos_realizados','anexos'],
     anamneses: ['user_id', 'paciente_id', 'data', 'queixa_principal', 'historia_medica', 'alergias', 'medicamentos', 'exame_extra_bucal', 'exame_intra_bucal', 'status_assinatura', 'assinatura_paciente', 'assinatura_doutor', 'data_assinatura', 'respostas', 'criado_em'],
     documentos_paciente: ['user_id','paciente_id','nome','tipo','url','tamanho','analise_ia','analise_dados','analise_status'],
@@ -363,6 +375,16 @@ class SupabaseService {
       parceiroNome: 'parceiro_nome',
       valorParceiro: 'valor_parceiro',
       orcamentoId: 'orcamento_id',
+      operadoraCartao: 'operadora_cartao',
+      contaFinanceiraId: 'conta_financeira_id',
+      naturezaMovimento: 'natureza_movimento',
+      transferenciaId: 'transferencia_id',
+      faturaCartaoId: 'fatura_cartao_id',
+      recebivelCartaoId: 'recebivel_cartao_id',
+      conciliadoEm: 'conciliado_em',
+      conciliacaoId: 'conciliacao_id',
+      dataLiquidacao: 'data_liquidacao',
+      excluidoDuplaTaxaLegado: 'excluido_dupla_taxa_legado',
       comprovanteUrl: 'comprovantes',
       queixaPrincipal: 'queixa_principal',
       historiaDoenca: 'historia_doenca',
@@ -394,7 +416,8 @@ class SupabaseService {
     // Campos do tipo Date que precisam virar ISO string
     const dateFields = new Set([
       'criadoEm', 'atualizadoEm', 'dataArquivamento', 'ultimaConsulta',
-      'proximaConsulta', 'dataExpiracaoLink', 'dataAssinatura', 'data', 'vencimento', 'confirmadoEm'
+      'proximaConsulta', 'dataExpiracaoLink', 'dataAssinatura', 'data', 'vencimento', 'confirmadoEm',
+      'conciliadoEm', 'dataLiquidacao'
     ]);
 
     const allowed = table ? this.tableColumns[table] : undefined;
