@@ -48,18 +48,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             activeSession = refreshed.session;
           } else {
             console.warn('[AuthContext] Sessão expirada e não foi possível renovar:', refreshError);
+            clearClinicalQueryCache();
+            supabaseService.clearSessionCache();
             activeSession = null;
           }
         } catch (err) {
           console.warn('[AuthContext] Erro ao tentar refreshSession:', err);
+          clearClinicalQueryCache();
+          supabaseService.clearSessionCache();
           activeSession = null;
         }
       }
 
       const incomingUserId = activeSession?.user?.id || null;
 
-      // Isolamento estrito multi-usuário / multi-clínica: limpa todo o cache em memória ao sair ou trocar de conta
-      if (lastUserIdRef.current && lastUserIdRef.current !== incomingUserId) {
+      // Isolamento estrito multi-usuário / multi-clínica: limpa todo o cache (Query + PDFs RAM + Object URLs)
+      // ao sair, expirar sessão ou trocar de conta
+      if (!incomingUserId || (lastUserIdRef.current && lastUserIdRef.current !== incomingUserId)) {
         clearClinicalQueryCache();
         supabaseService.clearSessionCache();
       }
@@ -109,7 +114,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      (_event, session) => {
+      (event, session) => {
+        if (event === 'SIGNED_OUT') {
+          clearClinicalQueryCache();
+          supabaseService.clearSessionCache();
+        }
         applySession(session);
       }
     );

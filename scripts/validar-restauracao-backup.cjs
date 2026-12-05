@@ -33,6 +33,7 @@ function decryptBuffer(encBuffer, passphrase) {
 
 async function run() {
   const outArg = process.argv.slice(2).find((a) => a.startsWith('--dir='));
+  const snapshotArg = process.argv.slice(2).find((a) => a.startsWith('--snapshot='));
   const baseDir = outArg
     ? path.resolve(outArg.split('=')[1])
     : path.resolve(process.cwd(), 'backups/centralizado-homologacao');
@@ -42,14 +43,22 @@ async function run() {
     throw new Error('BACKUP_ENCRYPTION_KEY ausente. Defina a mesma chave usada na geração do backup.');
   }
 
-  const latestPath = path.join(baseDir, 'latest-snapshot.json');
-  if (!fs.existsSync(latestPath)) {
-    throw new Error(`Nenhum snapshot encontrado em ${latestPath}. Execute backup-centralizado-incremental.cjs primeiro.`);
+  let snapshotDir = '';
+  if (snapshotArg) {
+    const requested = snapshotArg.split('=')[1];
+    snapshotDir = path.isAbsolute(requested)
+      ? requested
+      : path.resolve(baseDir, 'snapshots', requested);
+  } else {
+    const latestPath = path.join(baseDir, 'latest-snapshot.json');
+    if (!fs.existsSync(latestPath)) {
+      throw new Error(`Nenhum snapshot encontrado em ${latestPath}. Execute backup-centralizado-incremental.cjs primeiro.`);
+    }
+    const latest = JSON.parse(fs.readFileSync(latestPath, 'utf8'));
+    snapshotDir = latest.snapshotSubdir
+      ? path.resolve(baseDir, latest.snapshotSubdir)
+      : latest.snapshotDir;
   }
-  const latest = JSON.parse(fs.readFileSync(latestPath, 'utf8'));
-  let snapshotDir = latest.snapshotSubdir
-    ? path.resolve(baseDir, latest.snapshotSubdir)
-    : latest.snapshotDir;
   if (!snapshotDir || !fs.existsSync(path.join(snapshotDir, 'manifest-backup.json'))) {
     // Fallback portável caso o artefato tenha sido extraído em outra máquina/diretório
     const snapshotsRoot = path.join(baseDir, 'snapshots');
@@ -141,6 +150,12 @@ async function run() {
       source_file TEXT NOT NULL,
       statement_sql TEXT NOT NULL
     );
+    CREATE TABLE public.generic_tables_restored (
+      table_name TEXT NOT NULL,
+      row_index INT NOT NULL,
+      payload JSONB NOT NULL,
+      PRIMARY KEY (table_name, row_index)
+    );
   `);
 
   // Restaurar auth.users
@@ -199,6 +214,22 @@ async function run() {
     ]);
   }
 
+  // Restaurar e conferir 100% das tabelas públicas presentes no bundle (incluindo as 38+ tabelas dinâmicas)
+  const coreTables = new Set(['pacientes', 'orcamentos', 'transacoes', 'documentos_clinicos', 'documentos_paciente']);
+  let dynamicTablesRestored = 0;
+  let dynamicRowsRestored = 0;
+  for (const [tableName, rows] of Object.entries(bundle.tables || {})) {
+    if (coreTables.has(tableName) || !Array.isArray(rows)) continue;
+    dynamicTablesRestored++;
+    for (let i = 0; i < rows.length; i++) {
+      await db.query(
+        'INSERT INTO public.generic_tables_restored (table_name, row_index, payload) VALUES ($1, $2, $3) ON CONFLICT (table_name, row_index) DO NOTHING',
+        [tableName, i, JSON.stringify(rows[i])]
+      );
+      dynamicRowsRestored++;
+    }
+  }
+
   // Conferir contagens restauradas
   const counts = {};
   for (const [label, sql] of [
@@ -209,6 +240,7 @@ async function run() {
     ['documentos_clinicos', 'SELECT count(*)::int AS c FROM public.documentos_clinicos'],
     ['documentos_paciente', 'SELECT count(*)::int AS c FROM public.documentos_paciente'],
     ['rls_policies', 'SELECT count(*)::int AS c FROM public.rls_policies_restored'],
+    ['outras_tabelas_publicas_rows', 'SELECT count(*)::int AS c FROM public.generic_tables_restored'],
   ]) {
     const r = await db.query(sql);
     counts[label] = r.rows[0].c;
@@ -219,7 +251,13 @@ async function run() {
   if (counts.documentos_clinicos !== (bundle.tables.documentos_clinicos || []).length) {
     throw new Error('Contagem divergente em documentos_clinicos');
   }
-  console.log('✓ [2/4] Restauração real em PostgreSQL isolado (PGlite) validada:', counts);
+  if (counts.outras_tabelas_publicas_rows !== dynamicRowsRestored) {
+    throw new Error(`Contagem divergente nas demais tabelas públicas: esperado=${dynamicRowsRestored}, obtido=${counts.outras_tabelas_publicas_rows}`);
+  }
+  console.log(
+    `✓ [2/4] Verificação de integridade em PostgreSQL embarcado (PGlite — ${Object.keys(bundle.tables || {}).length} tabelas totais, ${dynamicTablesRestored} extras):`,
+    counts
+  );
 
   // 3. Testar RLS real no PostgreSQL restaurado (isolamento multi-clínica)
   await db.exec(`

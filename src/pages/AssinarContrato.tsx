@@ -96,6 +96,7 @@ import {
 } from '@/utils/contratoPdfOficial';
 import {
   CachedOfficialPdf,
+  clearOfficialPdfSessionCache,
   downloadOfficialPdfBytes,
   getCachedOfficialPdf,
 } from '@/utils/pdfSessionCache';
@@ -516,8 +517,22 @@ export default function AssinarContrato() {
     }
   };
 
-  // Carrega os dados do contrato
+  // Carrega os dados do contrato — com limpeza imediata do estado anterior e cancelamento de respostas obsoletas (B1)
   useEffect(() => {
+    let cancelled = false;
+
+    // Limpeza síncrona imediata ao trocar targetId ou token: impede qualquer flash de PDF/contrato de outro paciente
+    clearOfficialPdfSessionCache();
+    setSnapshot(null);
+    setDocDbId(null);
+    setSignedPdfUrl(null);
+    setSignedPdfPath(null);
+    setPdfOficialCached(null);
+    setPdfOficialStatus('idle');
+    setIsFullScreen(false);
+    setModalVisualizarAssinado(false);
+    setVersaoHashServidor(null);
+
     async function carregarContrato() {
       setLoading(true);
       setErroSeguranca(null);
@@ -559,6 +574,7 @@ export default function AssinarContrato() {
               });
 
               if (!edgeErr && edgeData?.ok && edgeData?.snapshot) {
+                if (cancelled) return;
                 foundSnapshot = edgeData.snapshot as ContratoSnapshot;
                 foundDocId = edgeData.id || targetId;
                 if (edgeData.versaoHash) {
@@ -975,6 +991,7 @@ export default function AssinarContrato() {
         // O cliente público NUNCA consulta a tabela `pacientes` diretamente, preservando o RLS e a imutabilidade de contratos assinados.
         const isContratoJaAssinado = Boolean(foundSnapshot.assinaturaPaciente?.assinaturaData || foundSnapshot.status === 'assinado' || foundSnapshot.status === 'formalizado');
 
+        if (cancelled) return;
         const sanitizado = sanitizarSnapshotContrato(foundSnapshot);
         setSnapshot(sanitizado);
         if (foundDocId) setDocDbId(foundDocId);
@@ -1002,10 +1019,17 @@ export default function AssinarContrato() {
         setSnapshot(null);
       }
 
-      setLoading(false);
+      if (!cancelled) {
+        setLoading(false);
+      }
     }
 
     carregarContrato();
+
+    return () => {
+      cancelled = true;
+      clearOfficialPdfSessionCache();
+    };
   }, [targetId, rawSlug, encodedData, token]);
 
   // Inicia o fluxo de assinatura do paciente com checagem antecipada de dados obrigatórios

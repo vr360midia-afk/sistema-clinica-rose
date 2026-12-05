@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
-import { queryClient, registerRealtimeBroadcaster, subscribeCrossTabSync } from '@/lib/queryClient';
+import { queryClient, setSyncScope, subscribeCrossTabSync } from '@/lib/queryClient';
+import { clearOfficialPdfSessionCache } from '@/utils/pdfSessionCache';
 
 export type SyncTableName =
   | 'pacientes'
@@ -42,10 +43,8 @@ const WATCHED_TABLES: SyncTableName[] = [
 ];
 
 /**
- * Mapeia a rota ativa às tabelas que devem receber verificação ultraleve de delta (~60 bytes)
- * garantindo sincronia multi-computador (inserção, edição e exclusão) nos 6 módulos críticos
- * (Pacientes, Agenda, Financeiro, CRM, Orçamentos e Contratos), mesmo quando uma tabela
- * não estiver na publicação supabase_realtime.
+ * Mapeia a rota ativa às tabelas que recebem verificação ultraleve de delta autenticada (~60 bytes),
+ * respeitando integralmente o RLS do PostgreSQL no servidor (zero dados de outras clínicas).
  */
 function routeToActiveTables(pathname: string): SyncTableName[] {
   if (pathname.startsWith('/pacientes')) return ['pacientes', 'orcamentos', 'documentos_clinicos'];
@@ -61,7 +60,17 @@ function routeToActiveTables(pathname: string): SyncTableName[] {
 }
 
 /**
- * Canal Realtime ÚNICO e consolidado por clínica autenticada + Delta Ultraleve + Reconexão Online.
+ * Intervalo padrão da rede de segurança de delta autenticado (60s — metade do tráfego prolongado de 30s),
+ * mantendo reconexão imediata em `online` e sincronia em tempo real via `postgres_changes` autenticado (RLS).
+ */
+export const SAFETY_DELTA_INTERVAL_MS = 60_000;
+
+/**
+ * Canal Realtime ÚNICO e consolidado por clínica autenticada (SEM Broadcast público — Opção A B1):
+ * 1. `postgres_changes` autenticado (filtrado no servidor pelas políticas RLS do PostgreSQL).
+ * 2. `BroadcastChannel` estritamente local no mesmo navegador, isolado por `clinicaId` e `userId`.
+ * 3. Rede de segurança de delta autenticada (60s enquanto aba visível + imediata na reconexão `online`),
+ *    respeitando integralmente o RLS no servidor e limpando cache de PDFs em caso de alteração/revogação de permissões.
  */
 export function useClinicRealtimeSync(
   userId: string | null | undefined,
@@ -72,7 +81,12 @@ export function useClinicRealtimeSync(
   onCoreRef.current = onCoreTableChange;
 
   useEffect(() => {
-    if (!userId || !clinicaId) return;
+    if (!userId || !clinicaId) {
+      setSyncScope(null, null);
+      return;
+    }
+
+    setSyncScope(clinicaId, userId);
 
     const timers = new Map<SyncTableName, ReturnType<typeof setTimeout>>();
 
@@ -88,6 +102,8 @@ export function useClinicRealtimeSync(
           if (table === 'procedimentos' || table === 'pacotes_procedimentos') {
             queryClient.invalidateQueries({ queryKey: ['procedimentos', clinicaId] });
           } else if (table === 'user_roles' || table === 'equipe') {
+            // Alteração ou revogação de permissões: invalida imediatamente permissões e limpa PDFs em RAM
+            clearOfficialPdfSessionCache();
             queryClient.invalidateQueries({ queryKey: ['user_roles', clinicaId] });
             queryClient.invalidateQueries({ queryKey: ['permissoes', userId] });
           } else if (table === 'crm_leads') {
@@ -105,18 +121,8 @@ export function useClinicRealtimeSync(
       );
     };
 
-    const channel = supabase.channel(`clinic-consolidated-sync-${clinicaId}`, {
-      config: { broadcast: { self: false } },
-    });
-
-    // Sincronia instantânea multi-computador via WebSocket Broadcast (0 egress REST, < 200ms)
-    channel.on('broadcast', { event: 'table-change' }, ({ payload }) => {
-      const table = payload?.table as SyncTableName | undefined;
-      if (payload?.clinicaId && payload.clinicaId !== clinicaId) return;
-      if (table && WATCHED_TABLES.includes(table)) {
-        scheduleInvalidation(table);
-      }
-    });
+    // Canal estritamente para `postgres_changes` autenticado (enforced no servidor via RLS — zero Broadcast público!)
+    const channel = supabase.channel(`clinic-pg-changes-${clinicaId}`);
 
     for (const table of WATCHED_TABLES) {
       channel.on(
@@ -153,31 +159,17 @@ export function useClinicRealtimeSync(
       }
     );
 
-    let channelSubscribed = false;
-    channel.subscribe((status) => {
-      channelSubscribed = status === 'SUBSCRIBED';
-    });
+    channel.subscribe();
 
-    registerRealtimeBroadcaster((table, targetClinicaId) => {
-      if (!channelSubscribed) return;
-      void channel.send({
-        type: 'broadcast',
-        event: 'table-change',
-        payload: { table, clinicaId: targetClinicaId || clinicaId },
-      });
-    });
-
-    // Sincronia entre abas do mesmo navegador (custo zero de rede)
-    const unsubscribeCrossTab = subscribeCrossTabSync((msg) => {
-      if (msg.clinicaId && msg.clinicaId !== clinicaId) return;
+    // Sincronia estritamente local entre abas do mesmo navegador, isolada por clínica e usuário (0 bytes de rede)
+    const unsubscribeCrossTab = subscribeCrossTabSync(clinicaId, userId, (msg) => {
       if (WATCHED_TABLES.includes(msg.table as SyncTableName)) {
         scheduleInvalidation(msg.table as SyncTableName);
       }
     });
 
-    // Delta ultraleve (~60 bytes por tabela ativa) como rede de segurança para alterações
-    // externas ao app (ex.: aprovação/assinatura pelo celular do paciente ou reconexão offline->online).
-    // NÃO dispara em Alt-Tab, login inicial ou troca rápida de telas — evitando duplicidade e egress.
+    // Delta ultraleve autenticado (RLS no servidor) — 60s enquanto aba visível + reconexão `online` imediata.
+    // NÃO dispara em Alt-Tab, login inicial ou troca rápida de telas.
     const fingerprints = new Map<string, string>();
     const inFlight = new Set<string>();
     const TABLE_ORDER_COL: Partial<Record<SyncTableName, string>> = {
@@ -252,7 +244,6 @@ export function useClinicRealtimeSync(
       lastVisibilityAt = Date.now();
     };
 
-    let tick = 0;
     const checkActiveRouteDeltas = async (force = false) => {
       if (typeof window === 'undefined') return;
       if (!force && document.visibilityState !== 'visible') return;
@@ -262,17 +253,13 @@ export function useClinicRealtimeSync(
 
       const tables = routeToActiveTables(window.location.pathname);
       await Promise.all(tables.map((t) => checkTableDelta(t, force)));
-
-      tick++;
-      if (force || tick % 2 === 0) {
-        await checkPermissionsDelta(force);
-      }
+      await checkPermissionsDelta(force);
     };
 
-    // Rede de segurança a cada 30s apenas enquanto o usuário permanece ativo na aba
+    // Rede de segurança a cada 60s apenas enquanto o usuário permanece ativo na aba
     const deltaInterval = setInterval(() => {
       void checkActiveRouteDeltas(false);
-    }, 30_000);
+    }, SAFETY_DELTA_INTERVAL_MS);
 
     // Reconexão automática imediata após perda de internet (offline -> online)
     const handleOnline = () => {
@@ -284,7 +271,7 @@ export function useClinicRealtimeSync(
     }
 
     return () => {
-      registerRealtimeBroadcaster(null);
+      setSyncScope(null, null);
       clearInterval(deltaInterval);
       if (typeof window !== 'undefined') {
         window.removeEventListener('online', handleOnline);

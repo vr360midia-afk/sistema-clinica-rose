@@ -196,6 +196,12 @@ const PdfPageSheet: React.FC<PageCanvasProps> = React.memo(
             renderTask.cancel();
           } catch (_) {}
         }
+        // Libera buffers de memória canvas imediatamente (proteção Safari iOS e troca de contrato)
+        const c = canvasRef.current;
+        if (c) {
+          c.width = 0;
+          c.height = 0;
+        }
       };
     }, [pdfDoc, pageNumber, safeWidth, inView, shouldRender]);
 
@@ -320,10 +326,19 @@ export const PdfViewerOficial: React.FC<PdfViewerOficialProps> = ({
     };
   }, [isFullScreen, onToggleFullScreen]);
 
-  // Carrega PDF oficial sob demanda (lazy PDF.js + reutilização segura em RAM)
+  // Carrega PDF oficial sob demanda (lazy PDF.js + reutilização segura em RAM + cancelamento imediato na troca)
   useEffect(() => {
     let cancelled = false;
     let loadedDoc: PDFDocumentProxy | null = null;
+    const abortController = new AbortController();
+
+    // Limpa estado anterior imediatamente para impedir qualquer exibição transitória de PDF de outro paciente
+    setPdfDoc(null);
+    setNumPages(0);
+    setPageRatios([]);
+    setCurrentPage(1);
+    setSha256Hash('');
+    visibilityRatiosRef.current.clear();
 
     (async () => {
       setLoadingPdf(true);
@@ -337,15 +352,16 @@ export const PdfViewerOficial: React.FC<PdfViewerOficialProps> = ({
           }
           cached = await fetchOfficialPdfOnce(cacheKey, signedUrl, {
             path: pdfPath,
+            signal: abortController.signal,
             onRefreshUrl: onRefreshSignedUrl,
           });
         }
 
-        if (cancelled) return;
+        if (cancelled || abortController.signal.aborted) return;
         setSha256Hash(cached.sha256 || '');
 
         const pdfjsLib = await loadPdfJs();
-        if (cancelled) return;
+        if (cancelled || abortController.signal.aborted) return;
 
         // Passa cópia segura dos bytes porque PDF.js transfere o ArrayBuffer ao Web Worker
         const bytesCopy = new Uint8Array(cached.bytes.byteLength);
@@ -357,13 +373,13 @@ export const PdfViewerOficial: React.FC<PdfViewerOficialProps> = ({
           useSystemFonts: true,
         });
         loadedDoc = await loadingTask.promise;
-        if (cancelled) {
+        if (cancelled || abortController.signal.aborted) {
           await loadedDoc.destroy().catch(() => {});
           return;
         }
 
         const total = loadedDoc.numPages;
-        // Lê a proporção da página 1 imediatamente (e demais páginas em paralelo leve)
+        // Lê a proporção da página 1 imediatamente
         const ratios: number[] = new Array(total).fill(1.4142); // A4 padrão
         try {
           const p1 = await loadedDoc.getPage(1);
@@ -371,6 +387,11 @@ export const PdfViewerOficial: React.FC<PdfViewerOficialProps> = ({
           const r1 = vp1.height / vp1.width;
           ratios.fill(r1);
         } catch (_) {}
+
+        if (cancelled || abortController.signal.aborted) {
+          await loadedDoc.destroy().catch(() => {});
+          return;
+        }
 
         setPdfDoc(loadedDoc);
         setNumPages(total);
@@ -382,7 +403,7 @@ export const PdfViewerOficial: React.FC<PdfViewerOficialProps> = ({
           onPdfReady(cached, total);
         }
       } catch (err: any) {
-        if (!cancelled) {
+        if (!cancelled && err?.name !== 'AbortError') {
           console.error('[PdfViewerOficial] Erro ao abrir PDF oficial:', err);
           setErrorMsg(err?.message || 'Não foi possível carregar o PDF oficial do contrato.');
           setLoadingPdf(false);
@@ -392,6 +413,7 @@ export const PdfViewerOficial: React.FC<PdfViewerOficialProps> = ({
 
     return () => {
       cancelled = true;
+      abortController.abort();
       if (loadedDoc) {
         loadedDoc.destroy().catch(() => {});
       }

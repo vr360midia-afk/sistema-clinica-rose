@@ -23,17 +23,31 @@ jobs:
   backup-incremental:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    # Usa GitHub Environment dedicado ('producao' ou 'homologacao').
+    # NOTA DE SEGURANÇA (GitHub Free Privado): Branch protection de Environment exige GitHub Pro/Team em repos privados;
+    # portanto, além do Environment abaixo, existe trava explícita de branch (refs/heads/main) para produção e recomenda-se
+    # repositório privado exclusivo de operação/backup caso a conta permaneça no plano GitHub Free.
+    environment: ${{ github.event.inputs.ambiente || vars.BACKUP_CRON_ENV || 'homologacao' }}
     steps:
-      - name: Checkout do repositório
-        uses: actions/checkout@v4
+      - name: Trava obrigatória de branch para ambiente de produção
+        env:
+          TARGET_ENV: ${{ github.event.inputs.ambiente || vars.BACKUP_CRON_ENV || 'homologacao' }}
+        run: |
+          if [ "$TARGET_ENV" = "producao" ] && [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::BLOQUEIO DE SEGURANÇA: Backup de produção só pode ser executado a partir da branch main (atual: $GITHUB_REF)."
+            exit 1
+          fi
 
-      - name: Configurar Node.js 22
-        uses: actions/setup-node@v4
+      - name: Checkout do repositório (Actions fixada por SHA completo)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Configurar Node.js 22 (Actions fixada por SHA completo)
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
 
-      - name: Restaurar pool incremental de arquivos do Storage (0 bytes de re-download em PDFs imutáveis)
-        uses: actions/cache@v4
+      - name: Restaurar pool incremental deduplicado do Storage (0 bytes de re-download em PDFs imutáveis)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: backups/centralizado-${{ github.event.inputs.ambiente || vars.BACKUP_CRON_ENV || 'homologacao' }}
           key: backup-pool-${{ github.event.inputs.ambiente || vars.BACKUP_CRON_ENV || 'homologacao' }}-${{ github.run_id }}
@@ -52,7 +66,7 @@ jobs:
             exit 1
           fi
 
-      - name: Executar Backup Centralizado Criptografado (AES-256-GCM) e Incremental
+      - name: Executar Backup Centralizado Criptografado (AES-256-GCM), Completo (todas as tabelas) e Incremental (SHA-256 dedup)
         env:
           TARGET_ENV: ${{ github.event.inputs.ambiente || vars.BACKUP_CRON_ENV || 'homologacao' }}
           SUPABASE_URL: ${{ ((github.event.inputs.ambiente || vars.BACKUP_CRON_ENV) == 'producao') && secrets.PROD_SUPABASE_URL || secrets.HOMOLOG_SUPABASE_URL }}
@@ -65,7 +79,7 @@ jobs:
             node scripts/backup-centralizado-incremental.cjs --prune-snapshots --out=backups/centralizado-homologacao
           fi
 
-      - name: Validar Integridade (SHA-256) e Restauração Real em PostgreSQL Isolado
+      - name: Validar Integridade (SHA-256) e Restauração Automatizada
         env:
           TARGET_ENV: ${{ github.event.inputs.ambiente || vars.BACKUP_CRON_ENV || 'homologacao' }}
           BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
@@ -73,21 +87,8 @@ jobs:
           npm ci --ignore-scripts
           node scripts/validar-restauracao-backup.cjs --dir=backups/centralizado-${TARGET_ENV}
 
-      - name: Armazenamento Externo Criptografado Autocontido (Retenção 30 dias — SEM chave de recuperação)
-        # Cada artefato diário inclui o snapshot do banco/Auth/RLS + pool criptografado do Storage
-        # (reaproveitado do cache sem gerar novo egress no Supabase), garantindo restauração 100%
-        # independente de qualquer dia dentro dos 30 dias mesmo após a expiração de artefatos anteriores.
-        uses: actions/upload-artifact@v4
-        with:
-          name: backup-criptografado-${{ github.event.inputs.ambiente || vars.BACKUP_CRON_ENV || 'homologacao' }}-${{ github.run_number }}
-          path: |
-            backups/centralizado-${{ github.event.inputs.ambiente || vars.BACKUP_CRON_ENV || 'homologacao' }}/snapshots
-            backups/centralizado-${{ github.event.inputs.ambiente || vars.BACKUP_CRON_ENV || 'homologacao' }}/storage-pool-encrypted
-            backups/centralizado-${{ github.event.inputs.ambiente || vars.BACKUP_CRON_ENV || 'homologacao' }}/manifest-storage-index.json
-            backups/centralizado-${{ github.event.inputs.ambiente || vars.BACKUP_CRON_ENV || 'homologacao' }}/latest-snapshot.json
-          retention-days: 30
-
-      - name: Espelhamento Externo Opcional em Storage S3-Compatível (ex. Backblaze B2 / S3 / R2)
+      - name: Espelhamento Externo Criptografado com Retenção 30+ Dias (S3 / Cloudflare R2 / Backblaze B2 — SEM --delete)
+        id: external_mirror
         if: ${{ secrets.BACKUP_S3_BUCKET != '' && secrets.BACKUP_S3_ENDPOINT != '' }}
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.BACKUP_S3_ACCESS_KEY_ID }}
@@ -96,7 +97,55 @@ jobs:
           S3_BUCKET: ${{ secrets.BACKUP_S3_BUCKET }}
           TARGET_ENV: ${{ github.event.inputs.ambiente || vars.BACKUP_CRON_ENV || 'homologacao' }}
         run: |
-          aws s3 sync "backups/centralizado-${TARGET_ENV}" "s3://${S3_BUCKET}/clinica-rose/${TARGET_ENV}" --endpoint-url "${S3_ENDPOINT}" --only-show-errors
+          # Sem flag --delete: preserva todos os objetos SHA-256 e manifestos diários contra exclusão acidental
+          aws s3 sync "backups/centralizado-${TARGET_ENV}/storage-pool-encrypted" "s3://${S3_BUCKET}/clinica-rose/${TARGET_ENV}/storage-pool-encrypted" --endpoint-url "${S3_ENDPOINT}" --only-show-errors
+          aws s3 sync "backups/centralizado-${TARGET_ENV}/snapshots" "s3://${S3_BUCKET}/clinica-rose/${TARGET_ENV}/snapshots" --endpoint-url "${S3_ENDPOINT}" --only-show-errors
+          aws s3 cp "backups/centralizado-${TARGET_ENV}/manifest-storage-index.json" "s3://${S3_BUCKET}/clinica-rose/${TARGET_ENV}/manifest-storage-index.json" --endpoint-url "${S3_ENDPOINT}" --only-show-errors
+          aws s3 cp "backups/centralizado-${TARGET_ENV}/latest-snapshot.json" "s3://${S3_BUCKET}/clinica-rose/${TARGET_ENV}/latest-snapshot.json" --endpoint-url "${S3_ENDPOINT}" --only-show-errors
+          echo "mirrored=true" >> "$GITHUB_OUTPUT"
+
+      - name: Monitorar Consumo de Armazenamento e Emitir Alerta Preventivo de Cota (500 MB Free)
+        env:
+          TARGET_ENV: ${{ github.event.inputs.ambiente || vars.BACKUP_CRON_ENV || 'homologacao' }}
+          MIRRORED: ${{ steps.external_mirror.outputs.mirrored || 'false' }}
+        run: |
+          DB_KB=$(du -sk "backups/centralizado-${TARGET_ENV}/snapshots" | cut -f1)
+          POOL_KB=$(du -sk "backups/centralizado-${TARGET_ENV}/storage-pool-encrypted" | cut -f1)
+          echo "Snapshot DB/Auth/RLS: ${DB_KB} KB | Pool Storage Criptografado: ${POOL_KB} KB | Espelho Externo 30d: ${MIRRORED}"
+          EST_30D_DB_MB=$(( (DB_KB * 30) / 1024 ))
+          echo "Estimativa 30 dias DB/Auth/RLS no GitHub Artifacts: ~${EST_30D_DB_MB} MB (cota Free privada: 500 MB)"
+          if [ "$EST_30D_DB_MB" -gt 350 ]; then
+            echo "::warning::Consumo estimado de artefatos DB/Auth/RLS ultrapassou 70% da cota gratuita de 500 MB."
+          fi
+          if [ "$MIRRORED" != "true" ]; then
+            echo "::warning::Espelho externo S3/R2 não configurado. Não reduza retenção de Storage abaixo de 30 dias sem cópia externa confirmada!"
+          fi
+
+      - name: Upload Artefato DB + Auth + RLS + Manifestos (Retenção 30 dias — SEM chave de recuperação)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: backup-db-auth-rls-${{ github.event.inputs.ambiente || vars.BACKUP_CRON_ENV || 'homologacao' }}-${{ github.run_number }}
+          path: |
+            backups/centralizado-${{ github.event.inputs.ambiente || vars.BACKUP_CRON_ENV || 'homologacao' }}/snapshots
+            backups/centralizado-${{ github.event.inputs.ambiente || vars.BACKUP_CRON_ENV || 'homologacao' }}/manifest-storage-index.json
+            backups/centralizado-${{ github.event.inputs.ambiente || vars.BACKUP_CRON_ENV || 'homologacao' }}/latest-snapshot.json
+          retention-days: 30
+
+      - name: Upload Pool Storage Criptografado (Retenção curta 3d SOMENTE quando cópia externa 30d foi confirmada)
+        if: ${{ steps.external_mirror.outputs.mirrored == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: backup-storage-pool-mirror-ok-${{ github.event.inputs.ambiente || vars.BACKUP_CRON_ENV || 'homologacao' }}-${{ github.run_number }}
+          path: backups/centralizado-${{ github.event.inputs.ambiente || vars.BACKUP_CRON_ENV || 'homologacao' }}/storage-pool-encrypted
+          retention-days: 3
+
+      - name: Upload Pool Storage Criptografado (Retenção 30d quando não há espelho externo — nunca reduz abaixo de 30d)
+        if: ${{ steps.external_mirror.outputs.mirrored != 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: backup-storage-pool-30d-${{ github.event.inputs.ambiente || vars.BACKUP_CRON_ENV || 'homologacao' }}-${{ github.run_number }}
+          path: backups/centralizado-${{ github.event.inputs.ambiente || vars.BACKUP_CRON_ENV || 'homologacao' }}/storage-pool-encrypted
+          retention-days: 30
 
       - name: Alerta Automático de Falha (GitHub Issue + Webhook Opcional)
         if: failure()

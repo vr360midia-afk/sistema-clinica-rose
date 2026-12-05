@@ -1,11 +1,14 @@
 import { QueryClient } from '@tanstack/react-query';
+import { clearOfficialPdfSessionCache } from '@/utils/pdfSessionCache';
 
 /**
  * Cliente centralizado TanStack Query (cache estritamente em memória RAM).
  * - Isolado por [clinicaId, userId] em todas as queryKeys.
  * - refetchOnWindowFocus desabilitado para impedir rajadas ao alternar abas/apps.
- * - Atualizações multiusuário/multidispositivo chegam via canal Realtime consolidado.
- * - Integralmente limpo no logout ou troca de conta (clearClinicalQueryCache).
+ * - Atualizações multiusuário chegam via postgres_changes autenticado (RLS),
+ *   BroadcastChannel local (isolado por usuário e clínica) e delta autenticado (RLS).
+ * - Integralmente limpo no logout, troca de conta/clínica, expiração ou revogação de acesso
+ *   (junto com o cache de PDFs em RAM e revogação de Object URLs).
  */
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -25,11 +28,20 @@ const SYNC_CHANNEL_NAME = 'clinica-rose-cache-sync-v1';
 export type SyncBroadcastMessage = {
   type: 'invalidate';
   table: string;
-  clinicaId?: string | null;
+  clinicaId: string;
+  userId?: string | null;
   ts: number;
 };
 
 let sharedBroadcastChannel: BroadcastChannel | null = null;
+let currentSyncScope: { clinicaId: string | null; userId: string | null } = {
+  clinicaId: null,
+  userId: null,
+};
+
+export function setSyncScope(clinicaId: string | null, userId: string | null) {
+  currentSyncScope = { clinicaId, userId };
+}
 
 function getBroadcastChannel(): BroadcastChannel | null {
   if (typeof window === 'undefined' || typeof BroadcastChannel === 'undefined') return null;
@@ -43,54 +55,60 @@ function getBroadcastChannel(): BroadcastChannel | null {
   return sharedBroadcastChannel;
 }
 
-let realtimeBroadcaster: ((table: string, clinicaId?: string | null) => void) | null = null;
-
-export function registerRealtimeBroadcaster(
-  fn: ((table: string, clinicaId?: string | null) => void) | null
+/**
+ * Notifica outras abas do MESMO navegador com isolamento estrito por `clinicaId` e `userId`.
+ * Nunca utiliza canal Broadcast público na rede (conformidade B1 / LGPD).
+ */
+export function broadcastTableChange(
+  table: string,
+  clinicaId?: string | null,
+  userId?: string | null
 ) {
-  realtimeBroadcaster = fn;
-}
+  const effectiveClinicaId = clinicaId || currentSyncScope.clinicaId;
+  const effectiveUserId = userId || currentSyncScope.userId;
+  if (!effectiveClinicaId) return;
 
-export function broadcastTableChange(table: string, clinicaId?: string | null) {
   const ch = getBroadcastChannel();
-  if (ch) {
-    try {
-      ch.postMessage({
-        type: 'invalidate',
-        table,
-        clinicaId: clinicaId || null,
-        ts: Date.now(),
-      } satisfies SyncBroadcastMessage);
-    } catch {
-      // silencioso
-    }
-  }
-  if (realtimeBroadcaster) {
-    try {
-      realtimeBroadcaster(table, clinicaId);
-    } catch {
-      // silencioso
-    }
+  if (!ch) return;
+  try {
+    ch.postMessage({
+      type: 'invalidate',
+      table,
+      clinicaId: effectiveClinicaId,
+      userId: effectiveUserId || null,
+      ts: Date.now(),
+    } satisfies SyncBroadcastMessage);
+  } catch {
+    // silencioso
   }
 }
 
-export function subscribeCrossTabSync(handler: (msg: SyncBroadcastMessage) => void): () => void {
+export function subscribeCrossTabSync(
+  expectedClinicaId: string,
+  expectedUserId: string,
+  handler: (msg: SyncBroadcastMessage) => void
+): () => void {
   const ch = getBroadcastChannel();
   if (!ch) return () => {};
   const listener = (ev: MessageEvent<SyncBroadcastMessage>) => {
-    if (ev.data && ev.data.type === 'invalidate' && ev.data.table) {
-      handler(ev.data);
-    }
+    const data = ev.data;
+    if (!data || data.type !== 'invalidate' || !data.table) return;
+    // Isolamento estrito por clínica e usuário: ignora qualquer mensagem sem correspondência exata
+    if (!data.clinicaId || data.clinicaId !== expectedClinicaId) return;
+    if (data.userId && data.userId !== expectedUserId) return;
+    handler(data);
   };
   ch.addEventListener('message', listener);
   return () => ch.removeEventListener('message', listener);
 }
 
 /**
- * Limpa integralmente o cache em memória e chaves voláteis de sessão
- * ao fazer logout ou trocar de conta/clínica (isolamento multi-clínica LGPD).
+ * Limpa integralmente o cache em memória (TanStack Query + PDFs em RAM + Object URLs)
+ * e chaves voláteis de sessão ao fazer logout, trocar de conta/clínica, expirar sessão ou revogar acesso.
  */
 export function clearClinicalQueryCache() {
+  currentSyncScope = { clinicaId: null, userId: null };
+  clearOfficialPdfSessionCache();
   queryClient.cancelQueries().catch(() => {});
   queryClient.clear();
 

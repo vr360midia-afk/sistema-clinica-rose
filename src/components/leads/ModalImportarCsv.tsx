@@ -30,12 +30,20 @@ import {
 } from '@/services/novosLeadsService';
 import { toast } from 'sonner';
 
-// Utilitário para carregar SheetJS sob demanda apenas quando o usuário importa planilha Excel
-const getSheetJs = async () => {
-  const mod: any = await import('xlsx');
-  const readFn = mod?.read || mod?.default?.read;
-  const utilsObj = mod?.utils || mod?.default?.utils;
-  return { read: readFn, utils: utilsObj };
+// Utilitário para carregar leitor seguro de Excel (.xlsx) sob demanda (substitui SheetJS/xlsx vulnerável)
+const lerLinhasExcelSeguro = async (file: File): Promise<unknown[][]> => {
+  const { readSheet } = await import('read-excel-file/browser');
+  const parsedRows = await readSheet(file);
+  if (!Array.isArray(parsedRows)) return [];
+  return parsedRows.map((row: unknown[]) =>
+    Array.isArray(row)
+      ? row.map((cell) => {
+          if (cell === null || cell === undefined) return '';
+          if (cell instanceof Date) return cell.toISOString();
+          return String(cell);
+        })
+      : []
+  );
 };
 
 // Parser nativo e resiliente para arquivos CSV / TSV / delimitados por ponto-e-vírgula
@@ -152,20 +160,16 @@ export default function ModalImportarCsv({
       const fileNameLower = file.name.toLowerCase();
       const isExcelFile = fileNameLower.endsWith('.xlsx') || fileNameLower.endsWith('.xls');
 
-      // 1. Se for Excel (.xlsx, .xls), tenta prioritariamente SheetJS com leitura binária segura
+      // 1. Se for Excel (.xlsx), usa leitor seguro sob demanda (sem Prototype Pollution / ReDoS)
       if (isExcelFile) {
         try {
-          const { read, utils } = await getSheetJs();
-          if (typeof read === 'function' && utils && typeof utils.sheet_to_json === 'function') {
-            const buffer = await file.arrayBuffer();
-            const workbook = read(buffer, { type: 'array', cellDates: true });
-            const sheetName = workbook.SheetNames?.[0];
-            if (sheetName && workbook.Sheets?.[sheetName]) {
-              rows = utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, raw: false });
-            }
+          if (fileNameLower.endsWith('.xlsx')) {
+            rows = await lerLinhasExcelSeguro(file);
+          } else {
+            toast.info('Arquivos .xls legados devem ser salvos como .xlsx ou .csv antes da importação.');
           }
         } catch (excelErr) {
-          console.warn('SheetJS falhou ao ler arquivo Excel, tentando fallback de texto:', excelErr);
+          console.warn('Leitor Excel falhou ao ler arquivo, tentando fallback de texto:', excelErr);
         }
       }
 
@@ -186,23 +190,6 @@ export default function ModalImportarCsv({
         // Se tiver texto, usa o parser nativo de texto delimitado
         if (text && text.trim().length > 0) {
           rows = parseDelimitedText(text);
-        }
-
-        // Se ainda não tiver linhas (e for arquivo que não é puro texto), tenta SheetJS com array buffer
-        if (rows.length === 0) {
-          try {
-            const { read, utils } = await getSheetJs();
-            if (typeof read === 'function' && utils && typeof utils.sheet_to_json === 'function') {
-              const buffer = await file.arrayBuffer();
-              const workbook = read(buffer, { type: 'array', cellDates: true });
-              const sheetName = workbook.SheetNames?.[0];
-              if (sheetName && workbook.Sheets?.[sheetName]) {
-                rows = utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, raw: false });
-              }
-            }
-          } catch (fallbackSheetErr) {
-            console.error('Falha no parser SheetJS:', fallbackSheetErr);
-          }
         }
       }
 

@@ -26,39 +26,83 @@ const PROD_REF = 'skonxcdojbkbfnfemayz';
 const HOMOLOG_REF = 'fsroaymkuopapwlnknhl';
 const BUCKET = 'documentos-pacientes';
 
-const BACKUP_TABLES = [
+const FALLBACK_BACKUP_TABLES = [
+  'perfis',
   'profiles',
   'user_roles',
   'equipe',
   'configuracoes',
   'seguranca_config',
   'certificados_digitais',
+  'autorizacoes_assinatura_profissional',
+  'historico_autorizacoes_assinatura',
   'dentistas',
   'parceiros',
   'medicamentos',
   'procedimentos',
   'pacotes_procedimentos',
   'produtos',
+  'estoque',
   'pacientes',
   'consultas',
+  'agendamentos_pendentes',
   'transacoes',
   'prontuarios',
   'anamneses',
   'orcamentos',
+  'orcamento_descontos_confirmacoes',
   'assinaturas',
   'documentos_paciente',
   'documentos_clinicos',
+  'fila_arquivamento_pdf',
   'odontogramas',
   'odontograma_versoes',
+  'tratamentos_procedimentos',
+  'tratamento_sessoes',
+  'tratamento_confirmacoes',
+  'tratamento_historico_alteracoes',
   'extratos_financeiros',
   'bloqueios_agenda',
   'notas',
   'crm_leads',
   'crm_messages',
+  'whatsapp_mensagens',
   'tarefas_internas',
   'audit_logs',
   'lixeira',
 ];
+
+/**
+ * Descobre dinamicamente TODAS as tabelas do schema public via OpenAPI do PostgREST
+ * (unindo com a lista explícita de contingência) para garantir que nenhuma tabela
+ * operacional seja omitida no backup (cobrindo 100% das 38+ tabelas reais de produção).
+ */
+async function discoverPublicTables(baseUrl, serviceKey) {
+  const discovered = new Set(FALLBACK_BACKUP_TABLES);
+  try {
+    const res = await fetch(`${baseUrl}/rest/v1/`, {
+      headers: {
+        apikey: serviceKey,
+        Authorization: `Bearer ${serviceKey}`,
+        Accept: 'application/openapi+json',
+      },
+    });
+    if (res.ok) {
+      const spec = await res.json();
+      const paths = Object.keys(spec?.paths || {});
+      for (const p of paths) {
+        if (!p.startsWith('/') || p === '/' || p.startsWith('/rpc/')) continue;
+        const name = p.slice(1).trim();
+        if (name && /^[a-z0-9_]+$/i.test(name)) {
+          discovered.add(name);
+        }
+      }
+    }
+  } catch {
+    // fallback para lista explícita completa
+  }
+  return Array.from(discovered).sort();
+}
 
 function parseArgs() {
   const args = process.argv.slice(2);
@@ -248,12 +292,13 @@ async function run() {
   console.log(`\n=== BACKUP CENTRALIZADO INCREMENTAL [${baseUrl.includes(HOMOLOG_REF) ? 'HOMOLOGAÇÃO' : 'PRODUÇÃO'}] ===`);
   console.log(`Destino: ${snapshotDir}`);
 
-  // 1. Exportar banco de dados (schema public)
+  // 1. Exportar banco de dados (descoberta dinâmica de 100% das tabelas do schema public)
+  const backupTables = await discoverPublicTables(baseUrl, serviceKey);
   const dbTables = {};
   const tableStats = {};
   let totalDbPlainBytes = 0;
 
-  for (const table of BACKUP_TABLES) {
+  for (const table of backupTables) {
     const res = await fetchAllRows(baseUrl, serviceKey, table);
     if (res.skipped) {
       tableStats[table] = { rows: 0, skipped: true, status: res.status };
@@ -311,15 +356,15 @@ async function run() {
 
   for (const rf of remoteFiles) {
     const prev = prevStorageIndex[rf.path];
-    const encFileName = `${sha256(Buffer.from(rf.path, 'utf8'))}.enc`;
-    const encFullPath = path.join(storagePoolDir, encFileName);
+    const prevEncFullPath = prev?.encryptedFile ? path.join(storagePoolDir, prev.encryptedFile) : null;
 
     const unchanged =
       prev &&
       prev.updated_at === rf.updated_at &&
       prev.size === rf.size &&
       prev.keyFingerprint === keyFingerprint &&
-      fs.existsSync(encFullPath);
+      prevEncFullPath &&
+      fs.existsSync(prevEncFullPath);
 
     if (unchanged) {
       skippedIncrementalCount++;
@@ -330,8 +375,9 @@ async function run() {
         size: rf.size,
         plainBytes: prev.plainBytes,
         sha256: prev.sha256,
-        encryptedFile: encFileName,
+        encryptedFile: prev.encryptedFile,
         keyFingerprint,
+        deduplicated: true,
         mode: 'incremental_reused',
       });
       continue;
@@ -350,8 +396,13 @@ async function run() {
     }
     const plainBuf = Buffer.from(await dlRes.arrayBuffer());
     const fileHash = sha256(plainBuf);
-    const encBuf = encryptBuffer(plainBuf, encryptionKey);
-    fs.writeFileSync(encFullPath, encBuf);
+    // Deduplicação por conteúdo SHA-256 + fingerprint da chave: arquivos idênticos ocupam 1 único objeto criptografado
+    const encFileName = `sha256-${fileHash}-${keyFingerprint}.enc`;
+    const encFullPath = path.join(storagePoolDir, encFileName);
+    if (!fs.existsSync(encFullPath)) {
+      const encBuf = encryptBuffer(plainBuf, encryptionKey);
+      fs.writeFileSync(encFullPath, encBuf);
+    }
 
     downloadedCount++;
     downloadedBytes += plainBuf.length;
@@ -364,6 +415,7 @@ async function run() {
       sha256: fileHash,
       encryptedFile: encFileName,
       keyFingerprint,
+      deduplicated: true,
       mode: 'downloaded',
     };
     nextStorageIndex[rf.path] = entry;

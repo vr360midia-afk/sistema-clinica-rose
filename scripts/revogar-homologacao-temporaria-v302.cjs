@@ -1,18 +1,15 @@
 /**
- * REVOGAÇÃO LIMPA DE CREDENCIAIS E LINKS TEMPORÁRIOS DE HOMOLOGAÇÃO — V3.0.2
+ * REVOGAÇÃO SEGURA DE ACESSOS TEMPORÁRIOS DE HOMOLOGAÇÃO — V3.0.2 (Seção 7)
  *
- * IMPORTANTE:
- * - Executar SOMENTE APÓS o usuário confirmar a conclusão dos testes manuais em homologação.
+ * REGRAS ESTRITAS:
  * - Opera EXCLUSIVAMENTE em homologação (fsroaymkuopapwlnknhl) — bloqueia produção.
- * - Por padrão roda em modo --dry-run (somente leitura). Passe --execute para aplicar.
- *
- * Ações quando executado com --execute:
- * 1. Rotaciona aleatoriamente a senha e bane/bloqueia o usuário temporário `homologacao.v3@clinicarose.teste`
- *    (impedindo novo login sem destruir o histórico relacional da clínica de testes).
- * 2. Revoga/remove os orçamentos e contratos temporários de teste criados na validação V3.0.2:
- *    - Orçamento manual mobile `ORC-6B097470` (e contrato/transações vinculados)
- *    - Contratos temporários de rollback `CTR-RB*`
- * 3. Remove os PDFs temporários de teste correspondentes no Storage de homologação.
+ * - Modo padrão: --dry-run (somente leitura). Passe --execute SOMENTE após conclusão dos testes manuais.
+ * - NUNCA exclui contratos assinados, PDFs arquivados ou evidências de testes.
+ * - Revoga exclusivamente:
+ *   1. Credencial temporária `homologacao.v3@clinicarose.teste` (rotação aleatória de senha + bloqueio de login).
+ *   2. Sessões ativas do usuário temporário (invalidação de refresh tokens via Admin API).
+ *   3. Tokens de acesso temporários em links pendentes/desnecessários (ex.: orçamento `ORC-6B097470`),
+ *      preservando integralmente os registros assinados e PDFs de evidência.
  */
 
 const crypto = require('crypto');
@@ -20,7 +17,6 @@ const crypto = require('crypto');
 const HOMOLOG_REF = 'fsroaymkuopapwlnknhl';
 const PROD_REF = 'skonxcdojbkbfnfemayz';
 const TEMP_EMAIL = 'homologacao.v3@clinicarose.teste';
-const BUCKET = 'documentos-pacientes';
 
 async function run() {
   const execute = process.argv.includes('--execute');
@@ -40,32 +36,33 @@ async function run() {
     'Content-Type': 'application/json',
   };
 
-  console.log(`\n=== REVOGAÇÃO DE CREDENCIAIS E LINKS TEMPORÁRIOS V3.0.2 [${execute ? 'EXECUÇÃO REAL' : 'DRY-RUN'}] ===`);
+  console.log(`\n=== REVOGAÇÃO SEGURA DE ACESSOS TEMPORÁRIOS V3.0.2 [${execute ? 'EXECUÇÃO REAL' : 'DRY-RUN'}] ===`);
+  console.log(`Projeto alvo confirmado: ${HOMOLOG_REF} (HOMOLOGAÇÃO ISOLADA)`);
 
   // 1. Localizar usuário temporário
   const usersRes = await fetch(`${baseUrl}/auth/v1/admin/users?page=1&per_page=200`, { headers }).then((r) => r.json());
   const tempUser = (usersRes.users || []).find((u) => String(u.email || '').toLowerCase() === TEMP_EMAIL);
   console.log(`1. Usuário temporário (${TEMP_EMAIL}): ${tempUser ? `encontrado (${tempUser.id})` : 'não encontrado'}`);
 
-  // 2. Localizar orçamento manual mobile ORC-6B097470 e contratos temporários CTR-RB*
+  // 2. Localizar links públicos temporários (APENAS para revogação de token, SEM excluir registros ou PDFs!)
   const orcs = await fetch(
-    `${baseUrl}/rest/v1/orcamentos?select=id,paciente_id,status&id=eq.bbe3c74f-d5d4-4e9c-9efb-704e6664b2dd`,
+    `${baseUrl}/rest/v1/orcamentos?select=id,status,assinatura_paciente&id=eq.bbe3c74f-d5d4-4e9c-9efb-704e6664b2dd`,
     { headers }
   ).then((r) => r.json());
-  const ctrs = await fetch(
-    `${baseUrl}/rest/v1/documentos_clinicos?select=id,identificador,paciente_id&or=(identificador.ilike.CTR-RB*,identificador.ilike.*6B097470*)`,
+  const signedContracts = await fetch(
+    `${baseUrl}/rest/v1/documentos_clinicos?select=id,identificador,assinado_em&or=(identificador.ilike.CTR-RB*,identificador.eq.CTR-BBE3C74F)`,
     { headers }
   ).then((r) => r.json());
 
-  console.log(`2. Orçamento temporário ORC-6B097470: ${Array.isArray(orcs) ? orcs.length : 0} registro(s)`);
-  console.log(`3. Contratos temporários (CTR-RB* / 6B097470): ${Array.isArray(ctrs) ? ctrs.length : 0} registro(s)`);
+  console.log(`2. Orçamento temporário ORC-6B097470 (token público a revogar, registro preservado): ${Array.isArray(orcs) ? orcs.length : 0}`);
+  console.log(`3. Contratos assinados de evidência (100% PRESERVADOS — 0 exclusões): ${Array.isArray(signedContracts) ? signedContracts.length : 0}`);
 
   if (!execute) {
-    console.log('\n[DRY-RUN] Nenhuma alteração foi feita. Execute com --execute após finalizar sua validação manual.\n');
+    console.log('\n[DRY-RUN] Nenhuma alteração foi feita. Contratos assinados e PDFs serão preservados. Execute com --execute após os testes manuais.\n');
     return;
   }
 
-  // Aplicar revogação da credencial temporária
+  // Aplicar revogação de credencial e invalidação de sessões
   if (tempUser) {
     const randomPass = crypto.randomBytes(24).toString('base64url') + '!A1';
     const upd = await fetch(`${baseUrl}/auth/v1/admin/users/${tempUser.id}`, {
@@ -73,36 +70,38 @@ async function run() {
       headers,
       body: JSON.stringify({
         password: randomPass,
-        ban_duration: '876000h', // ~100 anos (bloqueio efetivo de login)
+        ban_duration: '876000h',
       }),
     });
     if (!upd.ok) throw new Error(`Falha ao revogar usuário temporário: ${await upd.text()}`);
-    console.log(`✓ Senha rotacionada aleatoriamente e login bloqueado para ${TEMP_EMAIL}`);
-  }
 
-  // Remover contratos temporários e arquivos no Storage
-  const prefixesToDelete = [];
-  for (const c of Array.isArray(ctrs) ? ctrs : []) {
-    if (c.identificador) {
-      prefixesToDelete.push(`contratos/${c.identificador}/Contrato_Assinado_${c.identificador}.pdf`);
-      prefixesToDelete.push(`contratos/${c.identificador}/contrato_formalizado.pdf`);
-    }
-    await fetch(`${baseUrl}/rest/v1/documentos_clinicos?id=eq.${c.id}`, { method: 'DELETE', headers });
-  }
-  if (prefixesToDelete.length) {
-    await fetch(`${baseUrl}/storage/v1/object/${BUCKET}`, {
-      method: 'DELETE',
+    // Invalida sessões/refresh tokens ativos do usuário temporário
+    await fetch(`${baseUrl}/auth/v1/admin/users/${tempUser.id}/logout`, {
+      method: 'POST',
       headers,
-      body: JSON.stringify({ prefixes: prefixesToDelete }),
     }).catch(() => {});
+    console.log(`✓ Senha rotacionada, login bloqueado e sessões invalidadas para ${TEMP_EMAIL}`);
   }
 
-  // Invalidar/remover orçamento temporário ORC-6B097470
+  // Revoga token público do orçamento temporário sem apagar o registro nem contratos/PDFs assinados
   for (const o of Array.isArray(orcs) ? orcs : []) {
-    await fetch(`${baseUrl}/rest/v1/orcamentos?id=eq.${o.id}`, { method: 'DELETE', headers });
+    const nextAssin = {
+      ...(o.assinatura_paciente || {}),
+      token: null,
+      tokenRevogadoEm: new Date().toISOString(),
+    };
+    await fetch(`${baseUrl}/rest/v1/orcamentos?id=eq.${o.id}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({
+        assinatura_paciente: nextAssin,
+        data_expiracao_link: '2020-01-01T00:00:00.000Z',
+      }),
+    });
+    console.log(`✓ Token público do orçamento temporário ${o.id} revogado (registro preservado)`);
   }
 
-  console.log('✓ Links temporários, contratos de teste e credencial de homologação revogados com sucesso.\n');
+  console.log('✓ Revogação segura concluída em homologação. Contratos assinados, PDFs e evidências integralmente preservados.\n');
 }
 
 run().catch((err) => {
