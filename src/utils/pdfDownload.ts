@@ -16,10 +16,96 @@ const waitForImages = async (doc: Document) => {
     imgs.map(
       (img) =>
         new Promise<void>((resolve) => {
-          if (img.complete) return resolve();
-          img.addEventListener('load', () => resolve(), { once: true });
+          const finish = () => {
+            if (typeof img.decode === 'function') {
+              img.decode().then(() => resolve()).catch(() => resolve());
+            } else {
+              resolve();
+            }
+          };
+          if (img.complete && img.naturalWidth > 0) return finish();
+          img.addEventListener('load', finish, { once: true });
           img.addEventListener('error', () => resolve(), { once: true });
           setTimeout(resolve, 4000);
+        })
+    )
+  );
+};
+
+/**
+ * Pré-rasteriza imagens SVG (ex.: data:image/svg+xml de assinaturas profissionais)
+ * para PNG em alta resolução (3x) via canvas offscreen antes do html2canvas,
+ * prevenindo renderização em branco no Safari iOS, Android Chrome e iframes ocultos.
+ */
+const preRasterizeSvgImages = async (doc: Document) => {
+  const imgs = Array.from(doc.images || []);
+  const svgImgs = imgs.filter((img) => {
+    const src = (img.getAttribute('src') || img.src || '').trim();
+    return src.startsWith('data:image/svg+xml') || /\.svg(\?|$)/i.test(src);
+  });
+
+  if (svgImgs.length === 0) return;
+
+  await Promise.all(
+    svgImgs.map(
+      (img) =>
+        new Promise<void>((resolve) => {
+          const src = (img.getAttribute('src') || img.src || '').trim();
+          const loader = new Image();
+          loader.crossOrigin = 'anonymous';
+          const timer = setTimeout(resolve, 4000);
+
+          loader.onload = () => {
+            clearTimeout(timer);
+            try {
+              // Tenta extrair dimensões reais do SVG (naturalWidth/Height ou viewBox)
+              let baseW = loader.naturalWidth || 0;
+              let baseH = loader.naturalHeight || 0;
+              if ((!baseW || !baseH) && src.startsWith('data:image/svg+xml')) {
+                try {
+                  const decoded = src.includes(';base64,')
+                    ? atob(src.split(';base64,')[1] || '')
+                    : decodeURIComponent(src.split(',')[1] || '');
+                  const vb = decoded.match(/viewBox=["']?\s*[\d.-]+\s+[\d.-]+\s+([\d.]+)\s+([\d.]+)/i);
+                  if (vb) {
+                    baseW = parseFloat(vb[1]) || 380;
+                    baseH = parseFloat(vb[2]) || 100;
+                  }
+                } catch {
+                  /* noop */
+                }
+              }
+              if (!baseW || !baseH) {
+                const rect = img.getBoundingClientRect();
+                baseW = rect.width > 10 ? rect.width : 380;
+                baseH = rect.height > 10 ? rect.height : 100;
+              }
+
+              const dpiScale = 3;
+              const canvas = document.createElement('canvas');
+              canvas.width = Math.max(1, Math.round(baseW * dpiScale));
+              canvas.height = Math.max(1, Math.round(baseH * dpiScale));
+              const ctx = canvas.getContext('2d');
+              if (ctx) {
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                ctx.drawImage(loader, 0, 0, canvas.width, canvas.height);
+                const pngDataUrl = canvas.toDataURL('image/png');
+                if (pngDataUrl && pngDataUrl.startsWith('data:image/png;base64,') && pngDataUrl.length > 200) {
+                  img.src = pngDataUrl;
+                }
+              }
+            } catch {
+              /* mantém src original caso navegador bloqueie canvas */
+            }
+            resolve();
+          };
+
+          loader.onerror = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+
+          loader.src = src;
         })
     )
   );
@@ -95,6 +181,7 @@ export const renderHtmlToPdf = async (html: string): Promise<jsPDF | null> => {
     idoc.close();
 
     await new Promise((r) => setTimeout(r, 150));
+    await preRasterizeSvgImages(idoc);
     await waitForImages(idoc);
     if ((idoc as any).fonts?.ready) {
       try {
