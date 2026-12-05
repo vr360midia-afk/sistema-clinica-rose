@@ -124,10 +124,14 @@ async function run() {
   const args = process.argv.slice(2);
   const dirArg = args.find((a) => a.startsWith('--dir='));
   const snapshotArg = args.find((a) => a.startsWith('--snapshot='));
+  const r2PrefixArg = args.find((a) => a.startsWith('--r2-prefix='));
+  const fromR2 = args.includes('--from-r2');
+  const useDpapiVault = args.includes('--use-dpapi-vault');
   const checkOnly = args.includes('--check-only');
   const cleanupAfterTest = args.includes('--cleanup-after-test');
+  const startedAt = Date.now();
 
-  const baseDir = dirArg
+  let baseDir = dirArg
     ? path.resolve(dirArg.split('=')[1])
     : path.resolve(process.cwd(), 'backups/centralizado-homologacao');
 
@@ -146,9 +150,39 @@ async function run() {
     return;
   }
 
-  const encryptionKey = process.env.BACKUP_ENCRYPTION_KEY || '';
+  // 1.5 Se --from-r2: baixar snapshot diretamente do Cloudflare R2 sem depender de Supabase remoto, GitHub Artifacts ou Cache
+  if (fromR2) {
+    const r2Dest = path.resolve(process.cwd(), 'backups/recuperado-direto-r2-local');
+    fs.rmSync(r2Dest, { recursive: true, force: true });
+    const reqSnap = snapshotArg ? snapshotArg.split('=')[1] : 'oldest';
+    const r2PrefixFlag = r2PrefixArg ? ` ${r2PrefixArg}` : '';
+    console.log(`⏳ Recuperando snapshot (${reqSnap}) diretamente do Cloudflare R2 (0 dependência de Supabase remoto/Artifacts/Cache)...`);
+    execSync(
+      `node scripts/sincronizar-backup-r2.cjs --action=restore --snapshot=${reqSnap} --dest="${r2Dest}"${r2PrefixFlag}`,
+      { stdio: 'inherit' }
+    );
+    baseDir = r2Dest;
+  }
+
+  let encryptionKey = process.env.BACKUP_ENCRYPTION_KEY || '';
+  if (!encryptionKey && useDpapiVault) {
+    // Lê a cópia independente do cofre DPAPI local em memória (nunca imprime a chave!)
+    const vaultPath = path.join(process.env.USERPROFILE || '', '.clinica-rose-vault', 'backup-encryption-key.dpapi.b64');
+    if (!fs.existsSync(vaultPath)) {
+      throw new Error(`Cofre DPAPI local não encontrado em ${vaultPath}`);
+    }
+    const psCmd =
+      `Add-Type -AssemblyName System.Security; ` +
+      `[Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect(` +
+      `[Convert]::FromBase64String([IO.File]::ReadAllText('${vaultPath.replace(/'/g, "''")}')), $null, 'CurrentUser'))`;
+    encryptionKey = execSync(`powershell -NoProfile -Command "${psCmd}"`, {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+    console.log('✓ Chave de recuperação carregada em memória a partir do cofre independente DPAPI (valor oculto).');
+  }
   if (!encryptionKey) {
-    throw new Error('BACKUP_ENCRYPTION_KEY ausente. Defina a chave de recuperação antes de restaurar.');
+    throw new Error('BACKUP_ENCRYPTION_KEY ausente. Defina a variável de ambiente ou passe --use-dpapi-vault.');
   }
 
   // 2. Localizar snapshot (mais recente ou data anterior via --snapshot)
@@ -362,7 +396,7 @@ async function run() {
     console.log(`✓ Trigger de imutabilidade de contratos validado no banco local restaurado (contrato ${signedId} protegido).`);
   }
 
-  // 11. Comparação de paridade de schema (38 tabelas públicas, RLS, triggers, RPCs) + conferência financeira e assinaturas
+  // 11. Comparação completa de schema (tabelas, RLS, triggers, RPCs, índices, constraints) + finanças, orçamentos, prontuários e assinaturas
   const rlsActiveCount = Number(
     runPsqlInContainer(
       dbContainer,
@@ -381,10 +415,22 @@ async function run() {
       "SELECT count(*) FROM information_schema.routines WHERE routine_schema = 'public';"
     ).trim()
   );
+  const indexCount = Number(
+    runPsqlInContainer(
+      dbContainer,
+      "SELECT count(*) FROM pg_indexes WHERE schemaname = 'public';"
+    ).trim()
+  );
+  const constraintCount = Number(
+    runPsqlInContainer(
+      dbContainer,
+      "SELECT count(*) FROM information_schema.table_constraints WHERE table_schema = 'public';"
+    ).trim()
+  );
   const backupTablesSet = new Set(Object.keys(bundle.tables || {}));
   const missingInLocalSchema = [...backupTablesSet].filter((t) => !existingTables.has(t));
 
-  // Conferência financeira (soma exata de transacoes.valor) e contratos assinados com assinaturas digitais
+  // Conferência financeira (soma exata de transacoes.valor), orçamentos, pacientes, prontuários e contratos com assinaturas
   const expectedFinSum = (bundle.tables.transacoes || []).reduce((acc, t) => acc + Number(t.valor || 0), 0);
   const restoredFinSum = Number(
     runPsqlInContainer(dbContainer, 'SELECT COALESCE(SUM(valor), 0) FROM public.transacoes;').trim()
@@ -400,15 +446,25 @@ async function run() {
       "SELECT count(*) FROM public.documentos_clinicos WHERE tipo = 'contrato' AND assinado_em IS NOT NULL;"
     ).trim()
   );
+  const pacientesRestored = Number(runPsqlInContainer(dbContainer, 'SELECT count(*) FROM public.pacientes;').trim());
+  const orcamentosRestored = Number(runPsqlInContainer(dbContainer, 'SELECT count(*) FROM public.orcamentos;').trim());
+  const prontuariosRestored = Number(runPsqlInContainer(dbContainer, 'SELECT count(*) FROM public.prontuarios;').trim());
+  const rtoSeconds = ((Date.now() - startedAt) / 1000).toFixed(1);
 
-  console.log('✓ Paridade de schema local restaurado:', {
+  console.log('✓ Paridade completa do ambiente local restaurado:', {
+    tempoTotalRecuperacaoSegundos: Number(rtoSeconds),
     tabelasPublicasLocais: existingTables.size,
     tabelasNoBackup: backupTablesSet.size,
     tabelasAusentesNasMigrationsLocais: missingInLocalSchema,
     tabelasComRlsAtivo: rlsActiveCount,
     triggersAtivos: triggerCount,
     rpcsPublicas: rpcCount,
-    somaFinanceiraValidada: restoredFinSum.toFixed(2),
+    indicesPublicos: indexCount,
+    constraintsPublicas: constraintCount,
+    pacientesRestaurados: pacientesRestored,
+    orcamentosRestaurados: orcamentosRestored,
+    prontuariosRestaurados: prontuariosRestored,
+    somaFinanceiraValidadaBRL: restoredFinSum.toFixed(2),
     contratosAssinadosRestaurados: signedContractsRestored,
   });
 

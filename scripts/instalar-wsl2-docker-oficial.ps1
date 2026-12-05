@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Instalação oficial e gratuita do WSL2 + Docker Desktop (Docker Personal) para restauração integral local.
   Sistema Clínica Rose — V3.0.2 (Bloqueador B2)
@@ -22,13 +22,19 @@ if (-not $isAdmin) {
   exit 1
 }
 
-# 2. Conferir RAM e Disco
+# 2. Conferir RAM, Disco e status de criptografia de disco (BitLocker / Criptografia de Dispositivo)
 $os = Get-CimInstance Win32_OperatingSystem
 $disk = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='C:'"
 $ramTotal = [math]::Round($os.TotalVisibleMemorySize / 1MB, 2)
 $ramFree = [math]::Round($os.FreePhysicalMemory / 1MB, 2)
 $diskFree = [math]::Round($disk.FreeSpace / 1GB, 2)
 Write-Host "💻 Sistema: RAM Total=$ramTotal GB | RAM Livre=$ramFree GB | Disco C: Livre=$diskFree GB" -ForegroundColor Cyan
+Write-Host "🔐 Verificando status de criptografia de disco (BitLocker / Criptografia de Dispositivo em C:)..." -ForegroundColor Cyan
+try {
+  manage-bde -status C: | Select-String -Pattern "Status da Convers|Conversion Status|Status da Prote|Protection Status|M.todo de Criptografia|Encryption Method"
+} catch {
+  Write-Host "ℹ️ manage-bde não disponível nesta edição; verifique em Configurações do Windows -> Privacidade e Segurança -> Criptografia de dispositivo." -ForegroundColor Yellow
+}
 
 # 3. Garantir .wslconfig com limites seguros (4 GB RAM, 2 CPUs, 2 GB swap)
 $wslCfgPath = Join-Path $env:USERPROFILE ".wslconfig"
