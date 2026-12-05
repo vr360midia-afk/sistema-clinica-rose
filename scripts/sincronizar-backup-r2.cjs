@@ -296,7 +296,7 @@ async function run() {
       }
     }
 
-    fs.writeFileSync(path.join(baseDir, 'storage-index.json'), JSON.stringify(remoteIndex, null, 2), 'utf8');
+    fs.writeFileSync(path.join(baseDir, 'manifest-storage-index.json'), JSON.stringify(remoteIndex, null, 2), 'utf8');
     console.log(
       `✓ Índice remoto hidratado de ${latestKey} (${backend.mode}): ${verifiedRemote} arquivos confirmados via HEAD — ` +
         `deduplicação ativa SEM depender do GitHub Actions Cache!`
