@@ -172,14 +172,22 @@ function createBackend(mirrorDir) {
     };
   }
 
-  const accountId = (process.env.R2_ACCOUNT_ID || '').trim();
-  const endpoint = (
-    process.env.R2_ENDPOINT ||
-    (accountId ? `https://${accountId}.r2.cloudflarestorage.com` : '')
-  ).trim();
-  const bucket = (process.env.R2_BUCKET_NAME || process.env.R2_BUCKET || '').trim();
-  const accessKeyId = (process.env.R2_ACCESS_KEY_ID || '').trim();
-  const secretAccessKey = (process.env.R2_SECRET_ACCESS_KEY || '').trim();
+  const rawAccount = (process.env.R2_ACCOUNT_ID || '').replace(/\s+/g, '');
+  let derivedEndpoint = '';
+  if (rawAccount) {
+    if (/^https?:\/\//i.test(rawAccount)) {
+      derivedEndpoint = new URL(rawAccount).origin;
+    } else if (rawAccount.includes('.r2.cloudflarestorage.com')) {
+      derivedEndpoint = `https://${rawAccount.replace(/\/.*$/, '')}`;
+    } else {
+      derivedEndpoint = `https://${rawAccount}.r2.cloudflarestorage.com`;
+    }
+  }
+  const rawEndpoint = (process.env.R2_ENDPOINT || '').replace(/\s+/g, '');
+  const endpoint = rawEndpoint ? new URL(rawEndpoint).origin : derivedEndpoint;
+  const bucket = (process.env.R2_BUCKET_NAME || process.env.R2_BUCKET || '').replace(/\s+/g, '');
+  const accessKeyId = (process.env.R2_ACCESS_KEY_ID || '').replace(/\s+/g, '');
+  const secretAccessKey = (process.env.R2_SECRET_ACCESS_KEY || '').replace(/\s+/g, '');
   if (!endpoint || !bucket || !accessKeyId || !secretAccessKey) {
     throw new Error(
       'Credenciais R2 incompletas (R2_ACCOUNT_ID/R2_ENDPOINT, R2_BUCKET_NAME/R2_BUCKET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY). ' +
@@ -237,7 +245,10 @@ function createBackend(mirrorDir) {
       while (true) {
         const q = `list-type=2&max-keys=1000${token ? '&continuation-token=' + encodeURIComponent(token) : ''}`;
         const res = await r2Request({ method: 'GET', endpoint, bucket, query: q, accessKeyId, secretAccessKey });
-        if (!res.ok) break;
+        if (!res.ok) {
+          const errTxt = await res.text().catch(() => '');
+          throw new Error(`Falha ao listar bucket R2: HTTP ${res.status} (${errTxt.replace(/<[^>]+>/g, ' ').trim().slice(0, 140)})`);
+        }
         const xml = await res.text();
         const sizes = [...xml.matchAll(/<Size>(\d+)<\/Size>/g)].map((m) => Number(m[1]));
         for (const s of sizes) {
@@ -500,6 +511,7 @@ async function run() {
 }
 
 run().catch((err) => {
-  console.error('❌ ERRO NA SINCRONIZAÇÃO/RECUPERAÇÃO R2:', err.message);
+  const code = err?.cause?.code ? ` (${err.cause.code})` : '';
+  console.error(`❌ ERRO NA SINCRONIZAÇÃO/RECUPERAÇÃO R2: ${err.message}${code}`);
   process.exit(1);
 });
