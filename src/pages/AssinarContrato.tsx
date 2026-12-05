@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, Suspense } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -94,6 +94,14 @@ import {
   dispararDownloadPdfOficial,
   auditarInconsistenciasContratoFormalizado,
 } from '@/utils/contratoPdfOficial';
+import {
+  CachedOfficialPdf,
+  downloadOfficialPdfBytes,
+  getCachedOfficialPdf,
+} from '@/utils/pdfSessionCache';
+
+// Carregamento estritamente sob demanda (lazy) do visualizador PDF.js para preservar o bundle leve da V3.0.2
+const PdfViewerOficial = React.lazy(() => import('@/components/contratos/PdfViewerOficial'));
 
 const Shell = ({ children }: { children: React.ReactNode }) => (
   <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-start py-6 sm:py-8 px-3 sm:px-6 overflow-x-hidden">
@@ -245,10 +253,12 @@ export default function AssinarContrato() {
   const [isFullScreen, setIsFullScreen] = useState(false);
   const [erroSeguranca, setErroSeguranca] = useState<string | null>(null);
 
-  // Estados para Visualização e Download do PDF Assinado
+  // Estados para Visualização e Download do PDF Oficial Assinado (BUG005)
   const [modalVisualizarAssinado, setModalVisualizarAssinado] = useState(false);
   const [signedPdfUrl, setSignedPdfUrl] = useState<string | null>(null);
-  const [gerandoPdfVisualizacao, setGerandoPdfVisualizacao] = useState(false);
+  const [signedPdfPath, setSignedPdfPath] = useState<string | null>(null);
+  const [pdfOficialStatus, setPdfOficialStatus] = useState<'idle' | 'processing' | 'ready' | 'legacy_unavailable'>('idle');
+  const [pdfOficialCached, setPdfOficialCached] = useState<CachedOfficialPdf | null>(null);
 
   // Estados para Preenchimento de Dados Cadastrais Obrigatórios Pendentes (Endereço, CPF, Telefone)
   const [modalCompletarDadosOpen, setModalCompletarDadosOpen] = useState(false);
@@ -259,13 +269,70 @@ export default function AssinarContrato() {
   const [salvandoDadosPendentes, setSalvandoDadosPendentes] = useState(false);
   const [assinaturaPendenteAguardandoDados, setAssinaturaPendenteAguardandoDados] = useState<SignatureData | null>(null);
 
-  // Sincroniza em segundo plano a geração e o upload do PDF assinado para o Supabase Storage privado
+  const pdfCacheKey = useMemo(() => {
+    const cid = String(snapshot?.contratoId || docDbId || targetId || 'contrato');
+    return `${cid}:${signedPdfPath || (signedPdfUrl ? 'signed' : 'none')}`;
+  }, [snapshot?.contratoId, docDbId, targetId, signedPdfPath, signedPdfUrl]);
+
+  // Solicita URL temporária atualizada ao servidor autorizado (preserva segurança de token e 300s TTL)
+  const refreshSignedPdfUrl = useCallback(async (): Promise<string | null> => {
+    const activeId = docDbId || snapshot?.contratoId || targetId;
+    const activeToken = token || snapshot?.token || (snapshot as any)?.contratoToken || '';
+    if (!activeId || !activeToken) return null;
+    try {
+      const { data: edgeRes } = await supabase.functions.invoke('contrato-publico', {
+        body: {
+          action: 'get_pdf_signed_url',
+          id: activeId,
+          token: activeToken,
+        },
+      });
+      if (edgeRes?.ok && edgeRes.signedUrl) {
+        setSignedPdfUrl(edgeRes.signedUrl);
+        if (edgeRes.pdfPath) setSignedPdfPath(edgeRes.pdfPath);
+        setPdfOficialStatus('ready');
+        return edgeRes.signedUrl;
+      }
+    } catch (_) {}
+    return null;
+  }, [docDbId, snapshot, targetId, token]);
+
+  // Aguarda/consulta de forma controlada a disponibilização do PDF recém-arquivado após assinatura bilateral
+  const aguardarPdfOficialDefinitivo = useCallback(async (docIdAlvo: string, tokAlvo: string) => {
+    const atrasos = [1200, 2000, 2500, 3000, 3500];
+    for (let i = 0; i < atrasos.length; i++) {
+      await new Promise((r) => setTimeout(r, atrasos[i]));
+      try {
+        const { data: edgeRes } = await supabase.functions.invoke('contrato-publico', {
+          body: { action: 'get_pdf_signed_url', id: docIdAlvo, token: tokAlvo },
+        });
+        if (edgeRes?.ok && edgeRes.signedUrl) {
+          setSignedPdfUrl(edgeRes.signedUrl);
+          if (edgeRes.pdfPath) setSignedPdfPath(edgeRes.pdfPath);
+          setPdfOficialStatus('ready');
+          return true;
+        }
+      } catch (_) {}
+    }
+    return false;
+  }, []);
+
+  // Sincroniza o upload do PDF assinado para o Supabase Storage privado SOMENTE quando o servidor ainda não o arquivou
   const sincronizarArmazenamentoPdf = async (snap: ContratoSnapshot, docId: string, tok: string) => {
     try {
       const isFormalizadoTotal = Boolean(snap.assinaturaPaciente?.assinaturaData && snap.assinaturaDentista?.assinaturaData);
+      if (isFormalizadoTotal) {
+        setPdfOficialStatus('processing');
+      }
       const html = gerarHtmlContrato(snap);
       const base64 = await generateHtmlPdfBase64(html);
-      if (!base64) return;
+      if (!base64) {
+        if (isFormalizadoTotal) {
+          const okPoll = await aguardarPdfOficialDefinitivo(docId || snap.contratoId, tok);
+          if (!okPoll) setPdfOficialStatus('legacy_unavailable');
+        }
+        return;
+      }
 
       const { data: uploadRes } = await supabase.functions.invoke('contrato-publico', {
         body: {
@@ -279,6 +346,11 @@ export default function AssinarContrato() {
 
       if (uploadRes?.signedUrl) {
         setSignedPdfUrl(uploadRes.signedUrl);
+        if (uploadRes.pdfPath) setSignedPdfPath(uploadRes.pdfPath);
+        setPdfOficialStatus('ready');
+      } else if (isFormalizadoTotal) {
+        const okPoll = await aguardarPdfOficialDefinitivo(docId || snap.contratoId, tok);
+        if (!okPoll) setPdfOficialStatus('legacy_unavailable');
       }
 
       // Reconciliação imediata garantindo orçamento e documentos do paciente sincronizados no Supabase
@@ -288,6 +360,8 @@ export default function AssinarContrato() {
       }
     } catch (e) {
       console.warn('Sincronização de PDF no Supabase Storage em segundo plano:', e);
+      const okPoll = await aguardarPdfOficialDefinitivo(docId || snap.contratoId, tok);
+      if (!okPoll) setPdfOficialStatus('legacy_unavailable');
     }
   };
 
@@ -320,6 +394,26 @@ export default function AssinarContrato() {
   const cardsPagamento = useMemo(() => {
     return obterCardsResumoPagamento(snapshot);
   }, [snapshot]);
+
+  // Fallback único de verificação do PDF arquivado caso o contrato assinado tenha sido carregado via RPC/DB
+  useEffect(() => {
+    if (!snapshot || loading || signedPdfUrl || pdfOficialStatus !== 'idle') return;
+    const assinadoPac = Boolean(snapshot.assinaturaPaciente?.assinaturaData || snapshot.status === 'assinado' || snapshot.status === 'formalizado');
+    const assinadoProf = Boolean(snapshot.assinaturaDentista?.assinaturaData || (snapshot as any).assinaturaDra?.assinaturaData || snapshot.status === 'formalizado');
+    const formalizado = (assinadoPac && assinadoProf) || snapshot.status === 'formalizado' || (snapshot as any).isFormalizadoTotal === true;
+    if (!formalizado) return;
+
+    let cancelled = false;
+    (async () => {
+      const url = await refreshSignedPdfUrl();
+      if (!cancelled && !url) {
+        setPdfOficialStatus('legacy_unavailable');
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [snapshot, loading, signedPdfUrl, pdfOficialStatus, refreshSignedPdfUrl]);
 
   // Tecla ESC fecha a visualização em tela cheia
   useEffect(() => {
@@ -472,6 +566,10 @@ export default function AssinarContrato() {
                 }
                 if (edgeData.signedPdfUrl) {
                   setSignedPdfUrl(edgeData.signedPdfUrl);
+                  if (edgeData.pdfPath) setSignedPdfPath(edgeData.pdfPath);
+                  setPdfOficialStatus('ready');
+                } else if (edgeData.isFormalizadoTotal || edgeData.jaAssinadoPaciente) {
+                  setPdfOficialStatus(edgeData.pdfDisponivel === false ? 'legacy_unavailable' : 'idle');
                 }
                 // Se o token foi rotacionado por retificação em contrato pendente, atualiza a URL
                 if (edgeData.snapshot.token && token && edgeData.snapshot.token !== token) {
@@ -881,15 +979,11 @@ export default function AssinarContrato() {
         setSnapshot(sanitizado);
         if (foundDocId) setDocDbId(foundDocId);
 
-        // Se o contrato for formalizado ou assinado, assegura a resolução do PDF oficial definitivo arquivado
-        if (isContratoJaAssinado) {
-          const docIdBusca = String(foundDocId || sanitizado.contratoId || targetId);
-          obterPdfContratoOficialDefinitivo(docIdBusca, sanitizado, token, signedPdfUrl).then((res) => {
-            if (res?.signedUrl || res?.blobUrl) {
-              setSignedPdfUrl(res.signedUrl || res.blobUrl);
-            }
-          }).catch(() => {});
-        }
+        // Nota BUG005 & V3.0.2:
+        // - Quando `action: 'get'` já retornou `signedPdfUrl`, o visualizador PdfViewerOficial baixa o PDF
+        //   EXCLUSIVAMENTE 1 vez em memória RAM (reaproveitado em tela cheia e download com SHA-256 idêntico).
+        // - Registros históricos assinados sem PDF arquivado no Storage NUNCA são regenerados nem modificados;
+        //   apresentam fallback claramente identificado preservando o registro original.
 
         // Salva no cache local para contingência futura imediata
         if (typeof window !== 'undefined' && window.localStorage && sanitizado.contratoId) {
@@ -897,15 +991,6 @@ export default function AssinarContrato() {
             localStorage.setItem(`contrato_${sanitizado.contratoId}`, JSON.stringify(sanitizado));
             if (targetId) localStorage.setItem(`contrato_${targetId}`, JSON.stringify(sanitizado));
           } catch (_) { }
-        }
-
-        // Se o contrato já estiver assinado pelo paciente e ainda NÃO possuir PDF oficial arquivado,
-        // sincroniza uma única vez no Storage privado (nunca regenera/sobrescreve PDFs históricos existentes).
-        const isJaAssinadoPac = Boolean(sanitizado.assinaturaPaciente?.assinaturaData || sanitizado.status === 'assinado');
-        const jaPossuiPdfArquivado = Boolean((sanitizado as any)?.pdfPath || (sanitizado as any)?.pdf_path);
-        const tok = token || sanitizado.token;
-        if (isJaAssinadoPac && !jaPossuiPdfArquivado && tok && (targetId || foundDocId)) {
-          sincronizarArmazenamentoPdf(sanitizado, foundDocId || targetId, tok);
         }
       } else {
         // Se targetId foi informado mas sem token e não achamos no cache local
@@ -1133,6 +1218,9 @@ export default function AssinarContrato() {
       let servidorRespondeu = false;
       let snapshotConfirmado: any = null;
       let documentoConfirmadoId: string | null = null;
+      let servidorArquivouPdf = false;
+      let serverSignedPdfUrl: string | null = null;
+      let serverPdfPath: string | null = null;
       if (contractId && contractToken) {
         try {
           // Prepara a geração de alta fidelidade do PDF oficial de 5 páginas para armazenamento simultâneo
@@ -1171,6 +1259,14 @@ export default function AssinarContrato() {
             };
             snapshotConfirmado = finalSnap;
             documentoConfirmadoId = signRes.documentoId || null;
+            if (signRes.signedUrl) {
+              servidorArquivouPdf = true;
+              serverSignedPdfUrl = signRes.signedUrl;
+              serverPdfPath = signRes.pdfPath || null;
+              setSignedPdfUrl(signRes.signedUrl);
+              if (signRes.pdfPath) setSignedPdfPath(signRes.pdfPath);
+              setPdfOficialStatus('ready');
+            }
             setSnapshot(sanitizarSnapshotContrato(finalSnap));
           } else if (signRes && !signRes.ok && signRes.jaAssinado) {
             toast.info('Este contrato já consta como assinado no sistema.');
@@ -1278,10 +1374,26 @@ export default function AssinarContrato() {
           } catch (_) { }
         }
 
-        // Sincroniza em segundo plano a geração e o upload do PDF assinado para o Supabase Storage
+        // Se o servidor já arquivou o PDF definitivo durante o `sign`, preserva o arquivo e seu SHA-256
+        // sem regenerar nem sobrescrever; caso contrário, conclui o arquivamento e exibe indicador de processamento.
         const activeToken = token || contractToken;
         const activeId = documentoConfirmadoId || contractId || docDbId || targetId || updatedSnapshot.contratoId;
-        if (activeToken && activeId) {
+        const formalizadoAgora = Boolean(
+          snapshotFinal.assinaturaPaciente?.assinaturaData &&
+          (snapshotFinal.assinaturaDentista?.assinaturaData || (snapshotFinal as any).isFormalizadoTotal)
+        );
+        if (servidorArquivouPdf && serverSignedPdfUrl) {
+          setSignedPdfUrl(serverSignedPdfUrl);
+          if (serverPdfPath) setSignedPdfPath(serverPdfPath);
+          setPdfOficialStatus('ready');
+          const targetPacId = snapshotFinal.paciente?.id || (snapshotFinal as any).pacienteId;
+          if (targetPacId) {
+            void reconciliarContratosEOrcamentos(targetPacId);
+          }
+        } else if (activeToken && activeId) {
+          if (formalizadoAgora) {
+            setPdfOficialStatus('processing');
+          }
           sincronizarArmazenamentoPdf(snapshotFinal, activeId, activeToken);
         }
       } else {
@@ -1415,7 +1527,9 @@ export default function AssinarContrato() {
     if (!snapshot) return;
     try {
       setBaixandoPdf(true);
+      // Download do PDF oficial definitivo arquivado (reutiliza os mesmos bytes em RAM garantindo SHA-256 idêntico)
       const docId = String(snapshot.contratoId || targetId || 'contrato');
+      const canonicalName = `Contrato_Assinado_${docId}.pdf`;
       const isFormalizado = Boolean(
         isTotalmenteAssinado ||
         snapshot.status === 'formalizado' ||
@@ -1424,9 +1538,18 @@ export default function AssinarContrato() {
         (snapshot.assinaturaPaciente?.assinaturaData && snapshot.assinaturaDentista?.assinaturaData)
       );
 
-      // Se o contrato estiver formalizado ou já possuir URL assinada do Storage:
+      // 1. Reutilização instantânea dos bytes já carregados pelo visualizador oficial (0 requisições extras, SHA-256 100% idêntico)
+      const cached = pdfOficialCached || getCachedOfficialPdf(pdfCacheKey);
+      if (cached && cached.bytes.byteLength > 1000) {
+        const ok = downloadOfficialPdfBytes(cached.bytes, canonicalName);
+        if (ok) {
+          toast.success('Download do contrato oficial assinado concluído!');
+          return;
+        }
+      }
+
+      // 2. Se o contrato estiver formalizado ou já possuir URL assinada do Storage:
       if (isFormalizado || signedPdfUrl) {
-        const canonicalName = `Contrato_Assinado_${docId}.pdf`;
         const resPdf = await obterPdfContratoOficialDefinitivo(docId, snapshot, token, signedPdfUrl);
 
         if (resPdf && (resPdf.blob || resPdf.signedUrl)) {
@@ -1438,7 +1561,7 @@ export default function AssinarContrato() {
         }
       }
 
-      // Download determinístico direto no padrão oficial formal de 5 páginas
+      // 3. Apenas para contratos ainda pendentes ou registro legado sem arquivo PDF arquivado no Storage
       const html = gerarHtmlContrato(snapshot);
       const filename = `Contrato_Assinado_${docId}`;
       await downloadHtmlAsPdf(html, filename);
@@ -1972,7 +2095,7 @@ export default function AssinarContrato() {
               <p className="text-xs text-muted-foreground mt-0.5">
                 {identificarTipoDocumento(snapshot.clinica.cnpj) === 'cpf' ? 'Cirurgião(ã)-Dentista' : 'Resp. Técnico'}: {snapshot.clinica.dentistaResponsavel}
               </p>
-              <p className="text-xs text-muted-foreground mt-0.5 truncate">Endereço: {snapshot.clinica.endereco}</p>
+              <p className="text-xs text-muted-foreground mt-0.5 break-words leading-relaxed">Endereço: {snapshot.clinica.endereco}</p>
             </div>
 
             {isContratoEndodontia(snapshot) && snapshot.dadosEndodontia?.executorTipo === 'parceiro' && snapshot.dadosEndodontia.parceiro?.nome && (
@@ -2311,13 +2434,13 @@ export default function AssinarContrato() {
             <h3 className="font-semibold text-sm text-slate-800 dark:text-slate-100 mb-2 flex items-center gap-1.5">
               <FileText className="h-4 w-4 text-primary" /> Procedimentos Aprovados no Plano de Tratamento
             </h3>
-            <div className="border rounded-lg overflow-hidden">
+            <div className="border rounded-lg overflow-x-auto">
               <table className="w-full text-xs sm:text-sm">
                 <thead className="bg-slate-100 dark:bg-slate-900 text-muted-foreground border-b font-medium text-left">
                   <tr>
-                    <th className="p-2.5 sm:p-3">Procedimento</th>
-                    <th className="p-2.5 sm:p-3 text-center">Qtd / Região</th>
-                    <th className="p-2.5 sm:p-3 text-right">Valor</th>
+                    <th className="p-2 sm:p-3">Procedimento</th>
+                    <th className="p-2 sm:p-3 text-center whitespace-nowrap">Qtd / Região</th>
+                    <th className="p-2 sm:p-3 text-right whitespace-nowrap">Valor</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
@@ -2327,11 +2450,11 @@ export default function AssinarContrato() {
                     const vt = Number((item as any).valorTotal ?? (vu * q));
                     return (
                       <tr key={idx} className="hover:bg-slate-50/50 dark:hover:bg-slate-900/50">
-                        <td className="p-2.5 sm:p-3 font-medium text-slate-800 dark:text-slate-200">{item.nome}</td>
-                        <td className="p-2.5 sm:p-3 text-center text-muted-foreground">
+                        <td className="p-2 sm:p-3 font-medium text-slate-800 dark:text-slate-200 break-words">{item.nome}</td>
+                        <td className="p-2 sm:p-3 text-center text-muted-foreground whitespace-nowrap">
                           {q}x {item.denteOuRegiao ? `(${item.denteOuRegiao})` : ''}
                         </td>
-                        <td className="p-2.5 sm:p-3 text-right font-semibold text-slate-700 dark:text-slate-300">
+                        <td className="p-2 sm:p-3 text-right font-semibold text-slate-700 dark:text-slate-300 whitespace-nowrap">
                           {formatMoney(vt)}
                         </td>
                       </tr>
@@ -2343,17 +2466,17 @@ export default function AssinarContrato() {
                     <>
                       <tr>
                         <td colSpan={2} className="p-2 sm:p-2.5 text-right text-muted-foreground">Subtotal dos Procedimentos:</td>
-                        <td className="p-2 sm:p-2.5 text-right font-medium text-muted-foreground">{formatMoney(subtotalContrato)}</td>
+                        <td className="p-2 sm:p-2.5 text-right font-medium text-muted-foreground whitespace-nowrap">{formatMoney(subtotalContrato)}</td>
                       </tr>
                       <tr>
                         <td colSpan={2} className="p-2 sm:p-2.5 text-right text-emerald-600 dark:text-emerald-400">Desconto Concedido:</td>
-                        <td className="p-2 sm:p-2.5 text-right text-emerald-600 dark:text-emerald-400 font-semibold">- {formatMoney(descontoContrato)}</td>
+                        <td className="p-2 sm:p-2.5 text-right text-emerald-600 dark:text-emerald-400 font-semibold whitespace-nowrap">- {formatMoney(descontoContrato)}</td>
                       </tr>
                     </>
                   )}
                   <tr className="border-t border-border/80">
-                    <td colSpan={2} className="p-2.5 sm:p-3 text-right text-foreground font-bold">VALOR TOTAL LÍQUIDO APROVADO:</td>
-                    <td className="p-2.5 sm:p-3 text-right text-foreground font-bold text-sm text-blue-900 dark:text-blue-100">{formatMoney(totalContrato)}</td>
+                    <td colSpan={2} className="p-2 sm:p-3 text-right text-foreground font-bold">VALOR TOTAL LÍQUIDO APROVADO:</td>
+                    <td className="p-2 sm:p-3 text-right text-foreground font-bold text-sm text-blue-900 dark:text-blue-100 whitespace-nowrap">{formatMoney(totalContrato)}</td>
                   </tr>
                 </tfoot>
               </table>
@@ -2372,87 +2495,138 @@ export default function AssinarContrato() {
             )}
           </div>
 
-          {/* Visualizador Oficial do Contrato Completo na Íntegra (Padrão Oficial A4) */}
-          <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden flex flex-col">
-            <div className="bg-slate-100 dark:bg-slate-900/90 px-4 py-3 border-b border-border flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="p-1.5 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400 shrink-0">
-                  <FileText className="h-4 w-4" />
-                </div>
-                <div className="min-w-0">
-                  <h4 className="font-bold text-xs sm:text-sm text-foreground flex items-center gap-2 truncate">
-                    <span>Contrato de Prestação de Serviços Odontológicos</span>
-                    <Badge variant="outline" className="hidden sm:inline-flex text-[10px] bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/30">
-                      Texto Integral • Padrão A4
-                    </Badge>
-                  </h4>
-                  <p className="text-[11px] text-muted-foreground truncate">
-                    Documento oficial completo com todas as cláusulas jurídicas e cronograma financeiro
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-8 text-xs gap-1.5 border-border bg-background hover:bg-muted text-foreground"
-                  onClick={handleBaixarPdf}
-                  disabled={baixandoPdf}
-                  title="Baixar Contrato Completo em PDF"
-                >
-                  {baixandoPdf ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />}
-                  <span className="hidden sm:inline">Baixar PDF</span>
-                </Button>
-
-                <Button
-                  type="button"
-                  size="sm"
-                  className="h-8 text-xs gap-1.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold shadow-xs"
-                  onClick={() => setIsFullScreen(true)}
-                  title="Ampliar visualização em tela cheia"
-                >
-                  <Maximize2 className="h-3.5 w-3.5" />
-                  <span>Modo Tela Cheia</span>
-                </Button>
+          {/* Visualizador Oficial do Contrato (BUG005):
+              - Após formalização bilateral ou histórico com PDF arquivado: exibe o PRÓPRIO PDF oficial via PDF.js (mobile-first)
+              - Enquanto PDF recém-assinado está sendo arquivado: exibe indicador de processamento (sem reconstrução HTML)
+              - Contrato histórico legado sem arquivo no Storage: fallback claramente identificado sem fabricar documento
+              - Contrato pendente (pré-assinatura): visualização HTML responsiva sem cortes laterais */}
+          {(isTotalmenteAssinado || Boolean(signedPdfUrl)) && pdfOficialStatus === 'processing' && !signedPdfUrl && !pdfOficialCached ? (
+            <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden p-8 text-center space-y-3" data-testid="pdf-processing-indicator">
+              <Loader2 className="h-9 w-9 animate-spin mx-auto text-blue-600 dark:text-blue-400" />
+              <div className="space-y-1">
+                <h4 className="font-bold text-sm sm:text-base text-foreground">
+                  Processando e arquivando o PDF oficial assinado...
+                </h4>
+                <p className="text-xs text-muted-foreground max-w-md mx-auto">
+                  Aguarde alguns segundos. Assim que o documento definitivo estiver arquivado no servidor, o visualizador oficial será atualizado automaticamente com todas as páginas, assinaturas, TCLE e termos.
+                </p>
               </div>
             </div>
-
-            {/* Container Iframe com visualização A4 limpa e rolagem perfeita */}
-            <div
-              className="p-2 sm:p-5 bg-slate-200/70 dark:bg-slate-950 flex justify-center items-start overflow-y-auto w-full min-h-[480px] h-[68vh] sm:h-[78vh]"
-              style={{ WebkitOverflowScrolling: 'touch' }}
+          ) : (isTotalmenteAssinado || Boolean(signedPdfUrl)) && (signedPdfUrl || pdfOficialCached) ? (
+            <Suspense
+              fallback={
+                <div className="bg-card rounded-xl border border-border shadow-sm p-8 text-center space-y-2">
+                  <Loader2 className="h-7 w-7 animate-spin mx-auto text-blue-600 dark:text-blue-400" />
+                  <p className="text-xs text-muted-foreground">Carregando visualizador do PDF oficial...</p>
+                </div>
+              }
             >
-              {signedPdfUrl ? (
-                <iframe
-                  src={`${signedPdfUrl}#toolbar=1&navpanes=0`}
-                  title="Contrato Oficial Definitivo Arquivado"
-                  className="w-full h-full max-w-[840px] rounded-lg border border-slate-300 dark:border-slate-800 bg-white shadow-xl min-h-[460px]"
-                />
-              ) : (
+              <PdfViewerOficial
+                cacheKey={pdfCacheKey}
+                initialPdf={pdfOficialCached}
+                signedUrl={signedPdfUrl}
+                pdfPath={signedPdfPath}
+                onRefreshSignedUrl={refreshSignedPdfUrl}
+                onPdfReady={(cached) => setPdfOficialCached(cached)}
+                title="Contrato Oficial Assinado (PDF)"
+                subtitle={`${snapshot.paciente.nome} • #${snapshot.contratoId} • ${formatMoney(totalContrato)}`}
+                isFullScreen={isFullScreen || modalVisualizarAssinado}
+                onToggleFullScreen={() => {
+                  const next = !(isFullScreen || modalVisualizarAssinado);
+                  setIsFullScreen(next);
+                  setModalVisualizarAssinado(false);
+                }}
+                onDownload={handleBaixarPdf}
+                downloading={baixandoPdf}
+              />
+            </Suspense>
+          ) : (
+            <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden flex flex-col">
+              {isTotalmenteAssinado && pdfOficialStatus === 'legacy_unavailable' && (
+                <div
+                  data-testid="legacy-pdf-fallback-banner"
+                  className="bg-amber-50 dark:bg-amber-950/50 border-b border-amber-200 dark:border-amber-800 px-3 sm:px-4 py-2.5 flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-200"
+                >
+                  <AlertCircle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <div>
+                    <strong className="font-semibold">Visualização de contingência (registro histórico sem PDF arquivado):</strong>{' '}
+                    este contrato anterior não possui arquivo PDF arquivado no Storage. Exibindo o registro original preservado, sem alteração ou fabricação de assinaturas.
+                  </div>
+                </div>
+              )}
+
+              <div className="bg-slate-100 dark:bg-slate-900/90 px-3 sm:px-4 py-3 border-b border-border flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="p-1.5 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400 shrink-0">
+                    <FileText className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <h4 className="font-bold text-xs sm:text-sm text-foreground flex items-center gap-2 truncate">
+                      <span>Contrato de Prestação de Serviços Odontológicos</span>
+                      <Badge variant="outline" className="hidden sm:inline-flex text-[10px] bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/30">
+                        {isTotalmenteAssinado ? 'Registro Histórico' : 'Prévia para Leitura'}
+                      </Badge>
+                    </h4>
+                    <p className="text-[11px] text-muted-foreground truncate">
+                      Documento oficial completo com todas as cláusulas jurídicas e cronograma financeiro
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-8 text-xs gap-1.5 border-border bg-background hover:bg-muted text-foreground"
+                    onClick={handleBaixarPdf}
+                    disabled={baixandoPdf}
+                    title="Baixar Contrato Completo em PDF"
+                  >
+                    {baixandoPdf ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />}
+                    <span className="hidden sm:inline">Baixar PDF</span>
+                  </Button>
+
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="h-8 text-xs gap-1.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold shadow-xs"
+                    onClick={() => setIsFullScreen(true)}
+                    title="Ampliar visualização em tela cheia"
+                  >
+                    <Maximize2 className="h-3.5 w-3.5" />
+                    <span>Tela Cheia</span>
+                  </Button>
+                </div>
+              </div>
+
+              {/* Container Iframe responsivo para leitura pré-assinatura ou contingência legada */}
+              <div
+                className="p-1.5 sm:p-5 bg-slate-200/70 dark:bg-slate-950 flex justify-center items-start overflow-y-auto overflow-x-hidden w-full min-h-[460px] h-[68vh] sm:h-[78vh]"
+                style={{ WebkitOverflowScrolling: 'touch' }}
+              >
                 <iframe
                   srcDoc={htmlContrato}
                   title="Contrato Completo na Íntegra"
-                  className="w-full h-full max-w-[840px] rounded-lg border border-slate-300 dark:border-slate-800 bg-white shadow-xl min-h-[460px]"
+                  className="w-full h-full max-w-[840px] rounded-lg border border-slate-300 dark:border-slate-800 bg-white shadow-xl min-h-[440px]"
                 />
-              )}
-            </div>
+              </div>
 
-            <div className="bg-slate-50 dark:bg-slate-900/60 px-4 py-2 border-t border-border flex flex-wrap items-center justify-between text-xs text-muted-foreground gap-2">
-              <span className="flex items-center gap-1.5 text-[11px] sm:text-xs">
-                <FileCheck className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                Role o documento acima para ler todas as cláusulas e o Termo de Consentimento (TCLE) na íntegra.
-              </span>
-              <button
-                type="button"
-                onClick={() => setIsFullScreen(true)}
-                className="text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1 font-medium text-[11px] sm:text-xs cursor-pointer"
-              >
-                <Maximize2 className="h-3 w-3" /> Expandir em Tela Cheia
-              </button>
+              <div className="bg-slate-50 dark:bg-slate-900/60 px-3 sm:px-4 py-2 border-t border-border flex flex-wrap items-center justify-between text-xs text-muted-foreground gap-2">
+                <span className="flex items-center gap-1.5 text-[11px] sm:text-xs">
+                  <FileCheck className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                  Role o documento acima para ler todas as cláusulas e o Termo de Consentimento (TCLE) na íntegra.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setIsFullScreen(true)}
+                  className="text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1 font-medium text-[11px] sm:text-xs cursor-pointer"
+                >
+                  <Maximize2 className="h-3 w-3" /> Expandir em Tela Cheia
+                </button>
+              </div>
             </div>
-          </div>
+          )}
 
           {/* Seção de Escolha Facultativa: Termo de Autorização de Uso de Imagem e Voz */}
           {!isAssinado ? (
@@ -3156,9 +3330,16 @@ export default function AssinarContrato() {
         </div>
       )}
 
-      {/* Modal de Leitura em Tela Cheia do Contrato na Íntegra */}
-      {isFullScreen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/95 backdrop-blur-md flex flex-col animate-in fade-in duration-200">
+      {/* Modal de Leitura em Tela Cheia (apenas para leitura pré-assinatura ou contingência legada sem PDF;
+          quando há PDF oficial, o próprio PdfViewerOficial assume a tela cheia sem recarregar o arquivo) */}
+      {isFullScreen && !((isTotalmenteAssinado || Boolean(signedPdfUrl)) && (signedPdfUrl || pdfOficialCached)) && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/95 backdrop-blur-md flex flex-col w-screen h-[100dvh] animate-in fade-in duration-200"
+          style={{
+            paddingTop: 'env(safe-area-inset-top, 0px)',
+            paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+          }}
+        >
           <div className="h-14 bg-slate-900 border-b border-slate-800 px-3 sm:px-6 flex items-center justify-between shrink-0 shadow-lg">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="p-1.5 rounded-lg bg-blue-500/20 text-blue-400 shrink-0">
@@ -3238,22 +3419,14 @@ export default function AssinarContrato() {
           </div>
 
           <div
-            className="flex-1 bg-slate-900/95 p-2 sm:p-6 flex justify-center items-start overflow-y-auto w-full"
+            className="flex-1 min-h-0 bg-slate-900/95 p-1.5 sm:p-5 flex justify-center items-start overflow-y-auto overflow-x-hidden w-full"
             style={{ WebkitOverflowScrolling: 'touch' }}
           >
-            {signedPdfUrl ? (
-              <iframe
-                src={`${signedPdfUrl}#toolbar=1&navpanes=0`}
-                title="Contrato Oficial Definitivo Arquivado Tela Cheia"
-                className="w-full max-w-[860px] h-[calc(100vh-4.75rem)] rounded-md border border-slate-700/80 bg-white shadow-2xl"
-              />
-            ) : (
-              <iframe
-                srcDoc={htmlContrato}
-                title="Contrato Oficial Completo Tela Cheia"
-                className="w-full max-w-[860px] h-[calc(100vh-4.75rem)] rounded-md border border-slate-700/80 bg-white shadow-2xl"
-              />
-            )}
+            <iframe
+              srcDoc={htmlContrato}
+              title="Contrato Oficial Completo Tela Cheia"
+              className="w-full max-w-[860px] h-full rounded-md border border-slate-700/80 bg-white shadow-2xl"
+            />
           </div>
         </div>
       )}
@@ -3327,8 +3500,12 @@ export default function AssinarContrato() {
         </DialogContent>
       </Dialog>
 
-      {/* Modal Visualizar Contrato Assinado */}
-      <Dialog open={modalVisualizarAssinado} onOpenChange={setModalVisualizarAssinado}>
+      {/* Modal Visualizar Contrato Assinado (apenas contingência quando NÃO há PDF oficial;
+          quando há PDF oficial, o botão aciona a tela cheia direta do PdfViewerOficial sem re-download) */}
+      <Dialog
+        open={modalVisualizarAssinado && !((isTotalmenteAssinado || Boolean(signedPdfUrl)) && (signedPdfUrl || pdfOficialCached))}
+        onOpenChange={setModalVisualizarAssinado}
+      >
         <DialogContent className="max-w-4xl sm:max-w-4xl w-[96vw] h-[92vh] max-h-[92vh] flex flex-col p-4 sm:p-6 bg-slate-900 border-slate-800 text-slate-100">
           <DialogHeader className="flex flex-row items-start justify-between gap-4 pb-2 border-b border-slate-800">
             <div>

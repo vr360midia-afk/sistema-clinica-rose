@@ -2899,18 +2899,40 @@ Deno.serve(async (req) => {
       else if (isAssinadoPaciente) statusTexto = "assinado_paciente";
       else if (isAssinadoDentista) statusTexto = "aguardando_assinatura_paciente";
 
-      const pdfPath = doc.pdf_path || doc.itens?.pdfPath || null;
-      let signedPdfUrl = null;
+      const identificadorPdfGet = String(doc.itens?.contratoId || doc.identificador || doc.id || "").trim();
+      let pdfPath: string | null = doc.pdf_path || doc.itens?.pdfPath || null;
+      let signedPdfUrl: string | null = null;
 
-      if (pdfPath) {
-        try {
-          const { data: signUrlData } = await supabase.storage
-            .from("documentos-pacientes")
-            .createSignedUrl(pdfPath, 300);
-          if (signUrlData?.signedUrl) {
-            signedPdfUrl = signUrlData.signedUrl;
-          }
-        } catch (_) {}
+      // Para contratos já assinados/formalizados (inclusive históricos), localiza em modo somente leitura
+      // o PDF oficial arquivado (caminho canônico V3.0.2 ou legado contrato_formalizado.pdf),
+      // validando existência real via HEAD sem regenerar nem modificar arquivos históricos.
+      if (isFormalizadoTotal || isAssinadoPaciente || pdfPath) {
+        const rawGetPaths = [
+          doc.pdf_path,
+          doc.itens?.pdfPath,
+          identificadorPdfGet ? `contratos/${identificadorPdfGet}/Contrato_Assinado_${identificadorPdfGet}.pdf` : null,
+          identificadorPdfGet ? `contratos/${identificadorPdfGet}/contrato_formalizado.pdf` : null,
+        ].filter((p): p is string => Boolean(p && typeof p === "string" && p.trim()));
+        const uniqueGetPaths = Array.from(
+          new Set(rawGetPaths.map((p) => p.replace(/^.*?documentos-pacientes\//, "").replace(/^\/+/, "").trim()))
+        );
+
+        pdfPath = null;
+        for (const candPath of uniqueGetPaths) {
+          try {
+            const { data: signUrlData, error: signErr } = await supabase.storage
+              .from("documentos-pacientes")
+              .createSignedUrl(candPath, 300);
+            if (!signErr && signUrlData?.signedUrl) {
+              const headRes = await fetch(signUrlData.signedUrl, { method: "HEAD" }).catch(() => null);
+              if (headRes && headRes.ok) {
+                pdfPath = candPath;
+                signedPdfUrl = signUrlData.signedUrl;
+                break;
+              }
+            }
+          } catch (_) {}
+        }
       }
 
       const hidGetRes = await hidratarPacienteContratoServidor(
@@ -2937,6 +2959,7 @@ Deno.serve(async (req) => {
         isFormalizadoTotal,
         pdfPath,
         signedPdfUrl,
+        pdfDisponivel: Boolean(signedPdfUrl),
         assinadoEm: doc.assinado_em,
         assinanteNome: doc.assinante_nome,
         versao: Number(doc.itens?.versao) || 1,

@@ -163,6 +163,58 @@ export async function obterPdfContratoOficialDefinitivo(
 ): Promise<RespostaPdfOficial | null> {
   const candidatePaths = obterCaminhosCandidatosStorage(identificador, docOuSnap);
   const rawSnap = docOuSnap?.itens || docOuSnap?.snapshot || (docOuSnap?.contratoId ? docOuSnap : null);
+  const isJaAssinadoGlobal = Boolean(
+    docOuSnap?.assinado_em ||
+    docOuSnap?.assinadoEm ||
+    rawSnap?.assinaturaPaciente?.assinaturaData ||
+    rawSnap?.status === 'assinado' ||
+    rawSnap?.status === 'formalizado' ||
+    rawSnap?.isFormalizadoTotal
+  );
+
+  // 0. Se estamos em fluxo público (token ou signedUrlPrevia), prioriza a URL temporária autorizada
+  // para evitar dezenas de requisições Storage autenticadas com 403/400 desnecessárias.
+  if (signedUrlPrevia || token) {
+    let publicSignedUrl = signedUrlPrevia || null;
+    let resolvedPublicPath = candidatePaths[0] || `contratos/${identificador}/Contrato_Assinado_${identificador}.pdf`;
+
+    if (!publicSignedUrl && token) {
+      try {
+        const { data: edgeRes } = await supabase.functions.invoke('contrato-publico', {
+          body: { action: 'get_pdf_signed_url', id: identificador, token },
+        });
+        if (edgeRes?.ok && edgeRes.signedUrl) {
+          publicSignedUrl = edgeRes.signedUrl;
+          if (edgeRes.pdfPath) resolvedPublicPath = edgeRes.pdfPath;
+        }
+      } catch (_) {}
+    }
+
+    if (publicSignedUrl) {
+      try {
+        const res = await fetch(publicSignedUrl, { cache: 'no-store' });
+        if (res.ok) {
+          const blob = await res.blob();
+          if (blob && blob.size > 1000) {
+            const sha256 = await calcularSha256Binario(blob).catch(() => undefined);
+            return {
+              blob,
+              blobUrl: URL.createObjectURL(blob),
+              signedUrl: publicSignedUrl,
+              path: resolvedPublicPath,
+              sha256,
+              tamanho: blob.size,
+            };
+          }
+        }
+      } catch (_) {}
+    }
+
+    // Contrato histórico assinado sem PDF no Storage em fluxo público: NUNCA regenera nem sobrescreve.
+    if (isJaAssinadoGlobal) {
+      return null;
+    }
+  }
 
   // 1. Tenta recuperar via Storage autenticado (sessão do consultório / dentista)
   for (const p of candidatePaths) {
@@ -317,9 +369,10 @@ export async function obterPdfContratoOficialDefinitivo(
     } catch (_) {}
   }
 
-  // 4. Se não existe PDF arquivado no Storage mas possuímos o snapshot estruturado,
-  // gera o padrão canônico oficial de 5 páginas e salva no Storage imediatamente
-  if (rawSnap && (rawSnap.contratoId || identificador)) {
+  // 4. Se não existe PDF arquivado no Storage e o contrato NÃO é um histórico já formalizado,
+  // gera o padrão canônico oficial de 5 páginas e salva no Storage.
+  // Contratos históricos assinados sem arquivo nunca são fabricados/sobrescritos silenciosamente.
+  if (!isJaAssinadoGlobal && rawSnap && (rawSnap.contratoId || identificador)) {
     const gerado = await curarEGerarPdfOficial5Paginas(identificador, rawSnap, candidatePaths[0]);
     if (gerado) {
       return gerado;
