@@ -424,9 +424,19 @@ async function run() {
   console.log('========================================================================\n');
 
   if (cleanupAfterTest) {
-    console.log('🧹 Executando limpeza segura pós-teste (--cleanup-after-test): encerrando volumes locais e preservando backups criptografados...');
+    console.log('🧹 Executando limpeza segura pós-teste (--cleanup-after-test): removendo EXCLUSIVAMENTE volumes do Supabase local deste projeto (SEM docker volume prune global)...');
     execSync('npx supabase stop --no-backup', { stdio: 'inherit' });
-    console.log('✓ Dados temporários restaurados removidos dos containers locais; backups criptografados preservados intactos.');
+    // Remove apenas volumes cujo nome pertence explicitamente ao stack Supabase local deste workspace
+    const projectSuffix = path.basename(process.cwd()).toLowerCase().replace(/[^a-z0-9_-]/g, '');
+    const volsRaw = execSync('docker volume ls --format "{{.Name}}"', { encoding: 'utf8' });
+    const targetVols = volsRaw
+      .split(/\r?\n/)
+      .map((v) => v.trim())
+      .filter((v) => v && v.startsWith('supabase_') && v.toLowerCase().includes(projectSuffix));
+    for (const v of targetVols) {
+      execSync(`docker volume rm -f ${v}`, { stdio: 'inherit' });
+    }
+    console.log(`✓ Limpeza isolada concluída (${targetVols.length} volumes específicos removidos); backups criptografados e demais volumes Docker preservados intactos.`);
   }
 }
 

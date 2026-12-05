@@ -172,13 +172,17 @@ function createBackend(mirrorDir) {
     };
   }
 
-  const endpoint = process.env.R2_ENDPOINT || '';
-  const bucket = process.env.R2_BUCKET || '';
-  const accessKeyId = process.env.R2_ACCESS_KEY_ID || '';
-  const secretAccessKey = process.env.R2_SECRET_ACCESS_KEY || '';
+  const accountId = (process.env.R2_ACCOUNT_ID || '').trim();
+  const endpoint = (
+    process.env.R2_ENDPOINT ||
+    (accountId ? `https://${accountId}.r2.cloudflarestorage.com` : '')
+  ).trim();
+  const bucket = (process.env.R2_BUCKET_NAME || process.env.R2_BUCKET || '').trim();
+  const accessKeyId = (process.env.R2_ACCESS_KEY_ID || '').trim();
+  const secretAccessKey = (process.env.R2_SECRET_ACCESS_KEY || '').trim();
   if (!endpoint || !bucket || !accessKeyId || !secretAccessKey) {
     throw new Error(
-      'Credenciais R2 incompletas (R2_ENDPOINT, R2_BUCKET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY). ' +
+      'Credenciais R2 incompletas (R2_ACCOUNT_ID/R2_ENDPOINT, R2_BUCKET_NAME/R2_BUCKET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY). ' +
         'Para simulação local sem conta externa, use --mirror-dir=<pasta>.'
     );
   }
@@ -261,17 +265,29 @@ function parseArgs() {
     dest: getVal('--dest='),
     snapshot: getVal('--snapshot='),
     mirrorDir: getVal('--mirror-dir='),
+    r2Prefix: getVal('--r2-prefix=').replace(/^\/+|\/+$/g, ''),
   };
 }
 
 async function run() {
-  const { action, dir, dest, snapshot, mirrorDir } = parseArgs();
+  const { action, dir, dest, snapshot, mirrorDir, r2Prefix } = parseArgs();
   const backend = createBackend(mirrorDir);
+  const pfx = (k) => (r2Prefix ? `${r2Prefix}/${k}` : k);
+
+  if (action === 'verify-connection') {
+    const usage = await backend.calcTotalBytes();
+    const pctFree = (usage.totalBytes / R2_FREE_STORAGE_BYTES) * 100;
+    console.log(
+      `✅ Conexão R2 validada (${backend.mode} | bucket isolado): ${(usage.totalBytes / (1024 * 1024)).toFixed(2)} MB ` +
+        `(${usage.objectCount} objetos) = ${pctFree.toFixed(2)}% da franquia gratuita permanente (10 GB) | Custo: US$ 0,00.`
+    );
+    return;
+  }
 
   if (action === 'pull-index') {
     const baseDir = path.resolve(dir || 'backups/centralizado-homologacao');
     fs.mkdirSync(baseDir, { recursive: true });
-    const snapManifestKeys = (await backend.listKeys('snapshots/'))
+    const snapManifestKeys = (await backend.listKeys(pfx('snapshots/')))
       .filter((k) => k.endsWith('/manifest-backup.json'))
       .sort();
 
@@ -286,7 +302,7 @@ async function run() {
     let verifiedRemote = 0;
 
     for (const f of manifest.storage?.files || []) {
-      const blobKey = `storage-pool-encrypted/${f.encryptedFile}`;
+      const blobKey = pfx(`storage-pool-encrypted/${f.encryptedFile}`);
       if (await backend.exists(blobKey)) {
         remoteIndex[f.path] = {
           ...f,
@@ -306,17 +322,17 @@ async function run() {
 
   if (action === 'verify-snapshot') {
     if (!snapshot) throw new Error('Informe --snapshot=<id> para --action=verify-snapshot.');
-    const manifestKey = `snapshots/${snapshot}/manifest-backup.json`;
-    const dbKey = `snapshots/${snapshot}/database-auth-rls.enc`;
+    const manifestKey = pfx(`snapshots/${snapshot}/manifest-backup.json`);
+    const dbKey = pfx(`snapshots/${snapshot}/database-auth-rls.enc`);
     if (!(await backend.exists(manifestKey)) || !(await backend.exists(dbKey))) {
       throw new Error(`INCONSISTÊNCIA CRÍTICA: manifesto ou bundle DB ausente no destino para ${snapshot}`);
     }
     const manifest = JSON.parse((await backend.get(manifestKey)).toString('utf8'));
     let missingBlobs = 0;
     for (const f of manifest.storage?.files || []) {
-      if (!(await backend.exists(`storage-pool-encrypted/${f.encryptedFile}`))) {
+      if (!(await backend.exists(pfx(`storage-pool-encrypted/${f.encryptedFile}`)))) {
         missingBlobs++;
-        console.error(`  ❌ Blob ausente no destino: storage-pool-encrypted/${f.encryptedFile} (${f.path})`);
+        console.error(`  ❌ Blob ausente no destino: ${pfx(`storage-pool-encrypted/${f.encryptedFile}`)} (${f.path})`);
       }
     }
     if (missingBlobs > 0) {
@@ -330,17 +346,27 @@ async function run() {
   }
 
   if (action === 'test-bucket-lock') {
-    const probePrefix = process.env.R2_LOCK_TEST_PREFIX || 'snapshots';
-    const probeKey = `${probePrefix}/bucket-lock-probe-${Date.now()}.txt`;
-    const probeBody = Buffer.from(`PROBE WORM BUCKET LOCK ${new Date().toISOString()}\n`, 'utf8');
-    await backend.putImmutable(probeKey, probeBody);
-    const delRes = await backend.deleteObject(probeKey);
-    const locked = delRes.status === 403 || delRes.status === 405;
-    console.log(`Teste real de Bucket Lock em ${probeKey}: DELETE retornou HTTP ${delRes.status} (bloqueado=${locked})`);
-    if (!locked) {
-      throw new Error(`ALERTA: Bucket Lock NÃO bloqueou exclusão em ${probeKey} (HTTP ${delRes.status}).`);
+    const prefixesToTest = (process.env.R2_LOCK_TEST_PREFIXES || 'snapshots,storage-pool-encrypted')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const stamp = Date.now();
+    for (const prefix of prefixesToTest) {
+      const probeKey = `${prefix}/bucket-lock-probe-${stamp}.txt`;
+      const probeBody = Buffer.from(`PROBE FICTICIO WORM BUCKET LOCK (${prefix}) ${new Date().toISOString()}\n`, 'utf8');
+      await backend.putImmutable(probeKey, probeBody);
+      const delRes = await backend.deleteObject(probeKey);
+      const deleteBlocked = delRes.status === 403 || delRes.status === 405;
+      console.log(
+        `🔒 Bucket Lock [${prefix}/] -> objeto fictício ${probeKey}: DELETE retornou HTTP ${delRes.status} (bloqueado=${deleteBlocked})`
+      );
+      if (!deleteBlocked) {
+        throw new Error(
+          `ALERTA CRÍTICO: Bucket Lock NÃO bloqueou exclusão em ${probeKey} (HTTP ${delRes.status}). Verifique as regras de Bucket Lock no painel R2.`
+        );
+      }
     }
-    console.log('✅ Bucket Lock (WORM) comprovado no servidor: exclusão bloqueada com HTTP 403!');
+    console.log('✅ Bucket Locks (WORM) comprovados no servidor Cloudflare R2 em todos os prefixos testados!');
     return;
   }
 
@@ -354,7 +380,7 @@ async function run() {
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 
     console.log(`\n=== SINCRONIZAÇÃO IMUTÁVEL DE BACKUP [${backend.mode}] ===`);
-    console.log(`Destino: ${backend.label} | Snapshot: ${snapId}`);
+    console.log(`Prefixo: ${r2Prefix || '(raiz)'} | Snapshot: ${snapId}`);
 
     let uploadedCount = 0;
     let skippedCount = 0;
@@ -363,7 +389,7 @@ async function run() {
     // 1. Enviar pool SHA-256 criptografado referenciado pelo manifesto (append-only, zero overwrite, zero delete)
     const poolDir = path.join(baseDir, 'storage-pool-encrypted');
     for (const f of manifest.storage?.files || []) {
-      const key = `storage-pool-encrypted/${f.encryptedFile}`;
+      const key = pfx(`storage-pool-encrypted/${f.encryptedFile}`);
       if (await backend.exists(key)) {
         skippedCount++;
         continue;
@@ -387,7 +413,7 @@ async function run() {
     for (const fname of ['database-auth-rls.enc', 'manifest-backup.json']) {
       const localFile = path.join(snapDir, fname);
       const buf = fs.readFileSync(localFile);
-      const key = `snapshots/${snapId}/${fname}`;
+      const key = pfx(`snapshots/${snapId}/${fname}`);
       const r = await backend.putImmutable(key, buf);
       if (r.skipped) skippedCount++;
       else {
@@ -398,7 +424,7 @@ async function run() {
 
     // 3. Verificação pós-publicação obrigatória (HEAD de 100% dos arquivos necessários à restauração)
     for (const f of manifest.storage?.files || []) {
-      if (!(await backend.exists(`storage-pool-encrypted/${f.encryptedFile}`))) {
+      if (!(await backend.exists(pfx(`storage-pool-encrypted/${f.encryptedFile}`)))) {
         throw new Error(`FALHA PÓS-PUBLICAÇÃO: blob ${f.encryptedFile} não confirmado no destino!`);
       }
     }
@@ -425,37 +451,46 @@ async function run() {
   }
 
   if (action === 'restore') {
-    if (!snapshot) throw new Error('Informe --snapshot=<id-da-data> para recuperação.');
-    const destDir = path.resolve(dest || `backups/recuperado-${snapshot}`);
-    const snapDestDir = path.join(destDir, 'snapshots', snapshot);
+    let targetSnap = snapshot;
+    if (!targetSnap || targetSnap === 'latest' || targetSnap === 'oldest') {
+      const manifests = (await backend.listKeys(pfx('snapshots/')))
+        .filter((k) => k.endsWith('/manifest-backup.json'))
+        .sort();
+      if (manifests.length === 0) throw new Error('Nenhum snapshot encontrado no destino para recuperação.');
+      const chosen = targetSnap === 'oldest' ? manifests[0] : manifests[manifests.length - 1];
+      const parts = chosen.split('/');
+      targetSnap = parts[parts.length - 2];
+    }
+    const destDir = path.resolve(dest || `backups/recuperado-${targetSnap}`);
+    const snapDestDir = path.join(destDir, 'snapshots', targetSnap);
     const poolDestDir = path.join(destDir, 'storage-pool-encrypted');
     fs.mkdirSync(snapDestDir, { recursive: true });
     fs.mkdirSync(poolDestDir, { recursive: true });
 
     console.log(`\n=== RECUPERAÇÃO INDEPENDENTE POR DATA [${backend.mode}] ===`);
-    console.log(`Origem: ${backend.label} | Snapshot: ${snapshot} -> ${destDir}`);
+    console.log(`Prefixo: ${r2Prefix || '(raiz)'} | Snapshot: ${targetSnap} -> ${destDir}`);
 
-    const manifestBuf = await backend.get(`snapshots/${snapshot}/manifest-backup.json`);
+    const manifestBuf = await backend.get(pfx(`snapshots/${targetSnap}/manifest-backup.json`));
     fs.writeFileSync(path.join(snapDestDir, 'manifest-backup.json'), manifestBuf);
     const manifest = JSON.parse(manifestBuf.toString('utf8'));
 
-    const dbBuf = await backend.get(`snapshots/${snapshot}/database-auth-rls.enc`);
+    const dbBuf = await backend.get(pfx(`snapshots/${targetSnap}/database-auth-rls.enc`));
     fs.writeFileSync(path.join(snapDestDir, 'database-auth-rls.enc'), dbBuf);
 
     let restoredPool = 0;
     for (const f of manifest.storage?.files || []) {
-      const blobBuf = await backend.get(`storage-pool-encrypted/${f.encryptedFile}`);
+      const blobBuf = await backend.get(pfx(`storage-pool-encrypted/${f.encryptedFile}`));
       fs.writeFileSync(path.join(poolDestDir, f.encryptedFile), blobBuf);
       restoredPool++;
     }
 
     fs.writeFileSync(
       path.join(destDir, 'latest-snapshot.json'),
-      JSON.stringify({ snapshotSubdir: `snapshots/${snapshot}`, restoredFrom: backend.mode }, null, 2)
+      JSON.stringify({ snapshotSubdir: `snapshots/${targetSnap}`, restoredFrom: backend.mode }, null, 2)
     );
 
     console.log(
-      `✓ Snapshot ${snapshot} recuperado integralmente SEM depender de GitHub Artifacts nem Cache: ` +
+      `✓ Snapshot ${targetSnap} recuperado integralmente SEM depender de GitHub Artifacts nem Cache: ` +
         `manifesto + DB/Auth/RLS + ${restoredPool} binários criptografados.`
     );
     return;

@@ -66,44 +66,68 @@ async function run() {
   console.log('========================================================================');
 
   const checks = [];
+  const restHeaders = anonKey.startsWith('eyJ')
+    ? { apikey: anonKey, Authorization: `Bearer ${anonKey}` }
+    : { apikey: anonKey };
 
-  // 1. Auth Health (sem login, < 200 bytes)
-  checks.push(
-    await probe('Auth (/auth/v1/health)', `${url}/auth/v1/health`, {
+  // 1. Auth Health funcional (esperado HTTP 200, < 200 bytes)
+  checks.push({
+    ...(await probe('Auth Funcional (/auth/v1/health)', `${url}/auth/v1/health`, {
       method: 'GET',
       headers: { apikey: anonKey },
-    })
-  );
+    })),
+    expectedStatuses: [200],
+  });
 
-  // 2. PostgREST HEAD / resposta mínima (sem retornar dados clínicos — RLS bloqueia anon)
-  checks.push(
-    await probe('REST (/rest/v1/pacientes?select=id&limit=1)', `${url}/rest/v1/pacientes?select=id&limit=1`, {
+  // 2. Storage Gateway funcional (esperado HTTP 200, ~7 bytes)
+  checks.push({
+    ...(await probe('Storage Funcional (/storage/v1/version)', `${url}/storage/v1/version`, {
       method: 'GET',
-      headers: { apikey: anonKey, Authorization: `Bearer ${anonKey}` },
-    })
-  );
+      headers: { apikey: anonKey },
+    })),
+    expectedStatuses: [200],
+  });
 
-  // 3. Edge Function contrato-publico (esperado 400/403 sem token — nunca 402/5xx!)
-  checks.push(
-    await probe('Edge Function (/functions/v1/contrato-publico)', `${url}/functions/v1/contrato-publico`, {
+  // 3. PostgREST + RLS Guard funcional (esperado HTTP 200 [] vazio ou 401 sem dados clínicos; nunca 402/5xx)
+  const restCheck = await probe(
+    'REST + RLS Guard (/rest/v1/pacientes?select=id&limit=1)',
+    `${url}/rest/v1/pacientes?select=id&limit=1`,
+    {
+      method: 'GET',
+      headers: restHeaders,
+    }
+  );
+  if (restCheck.status === 200 && restCheck.bytes > 5) {
+    throw new Error('ALERTA DE SEGURANÇA RLS: consulta anon em pacientes retornou dados!');
+  }
+  checks.push({
+    ...restCheck,
+    expectedStatuses: [200, 401, 403],
+  });
+
+  // 4. Edge Function funcional (invocação real contrato-publico sem token válido: esperado 400/403/404, nunca 402/5xx)
+  checks.push({
+    ...(await probe('Edge Function Funcional (/functions/v1/contrato-publico)', `${url}/functions/v1/contrato-publico`, {
       method: 'POST',
       headers: { apikey: anonKey, 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'get', contratoId: 'HEALTH-CHECK-402', token: 'invalid' }),
-    })
-  );
+    })),
+    expectedStatuses: [400, 403, 404],
+  });
 
   let totalBytes = 0;
   let any402 = false;
-  let any5xx = false;
+  let anyUnexpected = false;
 
   for (const c of checks) {
     totalBytes += c.bytes;
+    const statusOk = c.expectedStatuses.includes(c.status);
     if (c.isQuota402) any402 = true;
-    if (c.status >= 500) any5xx = true;
-    const icon = c.isQuota402 ? '🚨' : c.status >= 500 ? '⚠️' : '✅';
+    if (!statusOk || c.status >= 500) anyUnexpected = true;
+    const icon = c.isQuota402 ? '🚨' : !statusOk || c.status >= 500 ? '⚠️' : '✅';
     console.log(
-      `${icon} ${c.label} => HTTP ${c.status} | ${c.elapsedMs}ms | ${c.bytes} bytes` +
-        (c.isQuota402 || c.status >= 500 ? ` | Detalhe: ${c.snippet}` : '')
+      `${icon} ${c.label} => HTTP ${c.status} (esperado: ${c.expectedStatuses.join('/')}) | ${c.elapsedMs}ms | ${c.bytes} bytes` +
+        (c.isQuota402 || !statusOk || c.status >= 500 ? ` | Detalhe: ${c.snippet}` : '')
     );
   }
 
@@ -114,12 +138,12 @@ async function run() {
     console.error('Comunique imediatamente o responsável antes de qualquer contratação ou alteração de plano.');
     process.exit(2);
   }
-  if (any5xx) {
-    console.error('\n⚠️ ALERTA: Erro 5xx detectado em um ou mais serviços.');
+  if (anyUnexpected) {
+    console.error('\n⚠️ ALERTA: Um ou mais endpoints funcionais retornaram status inesperado ou 5xx.');
     process.exit(1);
   }
 
-  console.log('✅ STATUS SAUDÁVEL: Nenhuma resposta HTTP 402 ou restrição de cota detectada.\n');
+  console.log('✅ STATUS SAUDÁVEL: Todos os endpoints funcionais responderam conforme esperado (0 HTTP 402).\n');
 }
 
 run().catch((err) => {
