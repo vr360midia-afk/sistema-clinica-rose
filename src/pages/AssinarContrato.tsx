@@ -51,6 +51,7 @@ import {
   formatarDocumento,
   formatarEnderecoCompleto,
   formatarTelefone,
+  validarCPF,
 } from '@/utils/documentoFormat';
 import {
   ContratoSnapshot,
@@ -1101,15 +1102,15 @@ export default function AssinarContrato() {
       toast.error('Informe o nome completo do paciente.');
       return;
     }
-    if (!cpfLimpo || !temValorValido(cpfLimpo)) {
+    if (!cpfLimpo || !temValorValido(cpfLimpo) || !validarCPF(cpfLimpo)) {
       toast.error('Informe um CPF válido.');
       return;
     }
-    if (!enderecoLimpo || !temValorValido(enderecoLimpo)) {
+    if (!enderecoLimpo || !temValorValido(enderecoLimpo) || enderecoLimpo.length < 5) {
       toast.error('Informe o endereço completo (Rua, Número, Bairro, Cidade/UF).');
       return;
     }
-    if (!telefoneLimpo || !temValorValido(telefoneLimpo)) {
+    if (!telefoneLimpo || !temValorValido(telefoneLimpo) || telefoneLimpo.replace(/\D/g, '').length < 8) {
       toast.error('Informe o telefone ou WhatsApp de contato.');
       return;
     }
@@ -1166,6 +1167,8 @@ export default function AssinarContrato() {
         if (updRes?.ok && updRes?.snapshot) {
           updatedSnapshot = sanitizarSnapshotContrato(updRes.snapshot as ContratoSnapshot);
           if (updRes.versaoHash) setVersaoHashServidor(String(updRes.versaoHash));
+        } else if (updRes && updRes.ok === false) {
+          throw new Error(updRes.error || 'Não foi possível salvar os dados complementares.');
         }
       }
 
@@ -3714,17 +3717,19 @@ export default function AssinarContrato() {
               <Input
                 value={dadosPendentesNome}
                 onChange={(e) => setDadosPendentesNome(e.target.value)}
+                disabled={temValorValido(snapshot?.paciente?.nome)}
                 placeholder="Nome completo do paciente"
                 className="h-9 text-xs"
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
                 <label className="text-xs font-semibold text-foreground mb-1 block">CPF:</label>
                 <Input
                   value={dadosPendentesCpf}
                   onChange={(e) => setDadosPendentesCpf(formatarDocumento(e.target.value))}
+                  disabled={temValorValido(snapshot?.paciente?.cpf)}
                   placeholder="000.000.000-00"
                   maxLength={14}
                   className="h-9 text-xs"
@@ -3735,6 +3740,7 @@ export default function AssinarContrato() {
                 <Input
                   value={dadosPendentesTelefone}
                   onChange={(e) => setDadosPendentesTelefone(formatarTelefone(e.target.value))}
+                  disabled={temValorValido(snapshot?.paciente?.telefone)}
                   placeholder="(00) 00000-0000"
                   maxLength={15}
                   className="h-9 text-xs"

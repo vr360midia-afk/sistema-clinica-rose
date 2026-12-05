@@ -2972,12 +2972,16 @@ Deno.serve(async (req) => {
     }
 
     // =========================================================================
+    // =========================================================================
     // 2.5 AÇÃO: UPDATE_SNAPSHOT (ENDURECIDO NO SERVIDOR — ZERO ESCALAÇÃO DE PRIVILÉGIO)
     // - Usuários ANÔNIMOS com token válido podem EXCLUSIVAMENTE preencher campos
     //   estritamente VAZIOS de complementação cadastral (`endereco`, `telefone`, `cpf` válido)
-    //   em contrato PENDENTE, SEM alterar identificação já preenchida, SEM alterar `pacientes`,
-    //   e BLOQUEANDO com 403 qualquer tentativa de alterar procedimentos, valores, parcelas,
-    //   condições de pagamento, cláusulas, assinaturas, contratada, nome ou CPF de terceiros.
+    //   em contrato PENDENTE, preservando bit-a-bit todas as demais seções do snapshot
+    //   (compatível com o trigger de imutabilidade PostgreSQL), preenchendo em `public.pacientes`
+    //   EXCLUSIVAMENTE colunas estritamente vazias vinculadas por UUID verificado (nunca sobrescrevendo
+    //   dados existentes nem vinculando por nome), e BLOQUEANDO com 403 qualquer tentativa de alterar
+    //   procedimentos, valores, parcelas, condições de pagamento, cláusulas, assinaturas, contratada,
+    //   nome ou CPF já registrado.
     // =========================================================================
     if (action === "update_snapshot") {
       const targetId = String(body.id || body.identificador || body.contratoId || "").trim();
@@ -3000,9 +3004,13 @@ Deno.serve(async (req) => {
 
       const isJaAssinado = Boolean(
         doc.assinado_em ||
+        doc.assinatura_data ||
         doc.itens?.status === "assinado" ||
         doc.itens?.status === "formalizado" ||
-        doc.itens?.assinaturaPaciente?.assinaturaData
+        doc.itens?.statusAssinaturaPaciente === "assinado" ||
+        doc.itens?.isFormalizadoTotal === true ||
+        doc.itens?.assinaturaDra ||
+        (doc.itens?.assinaturaPaciente && typeof doc.itens.assinaturaPaciente === "object")
       );
       if (isJaAssinado) {
         return json({
@@ -3014,10 +3022,13 @@ Deno.serve(async (req) => {
       }
 
       const authUpd = await verificarUsuarioAutenticadoClinica(supabase, req);
+      const rawItens: Record<string, any> = (doc.itens && typeof doc.itens === "object") ? { ...doc.itens } : {};
+      const rawPac: Record<string, any> = (rawItens.paciente && typeof rawItens.paciente === "object") ? { ...rawItens.paciente } : {};
+
       const hidCurRes = await hidratarPacienteContratoServidor(
         supabase,
         doc,
-        (doc.itens && typeof doc.itens === "object") ? { ...doc.itens } : {},
+        { ...rawItens },
         { isAssinado: false }
       );
       const curSnap = hidCurRes.snapshot;
@@ -3130,59 +3141,210 @@ Deno.serve(async (req) => {
             }, 400);
           }
         }
-      }
 
-      // Monta merge estrito: para anônimo, SOMENTE campos estritamente vazios em { cpf, endereco, telefone }
-      const mergedPac: Record<string, any> = { ...curPac };
-      if (!authUpd.authenticated) {
-        if (!temValorValido(curPac.cpf) && temValorValido(incomingPac.cpf)) {
-          mergedPac.cpf = formatarDocumento(String(incomingPac.cpf));
-        }
+        // 5. Se preenchendo endereço ausente, exige endereço minimamente completo
         if (!temValorValido(curPac.endereco) && temValorValido(incomingPac.endereco)) {
-          mergedPac.endereco = formatarEnderecoCompleto(incomingPac.endereco) || String(incomingPac.endereco).trim();
+          const endNorm = (formatarEnderecoCompleto(incomingPac.endereco) || String(incomingPac.endereco)).trim();
+          if (endNorm.length < 5) {
+            return json({
+              ok: false,
+              code: "INVALID_ADDRESS",
+              error: "Informe o endereço completo (logradouro, número, bairro, cidade/UF).",
+            }, 400);
+          }
         }
+
+        // 6. Se preenchendo telefone ausente, exige ao menos 8 dígitos
         if (!temValorValido(curPac.telefone) && temValorValido(incomingPac.telefone)) {
-          mergedPac.telefone = formatarTelefone(String(incomingPac.telefone));
+          const telDigits = String(incomingPac.telefone).replace(/\D/g, "");
+          if (telDigits.length < 8) {
+            return json({
+              ok: false,
+              code: "INVALID_PHONE",
+              error: "Telefone informado é inválido. Informe DDD e número completo.",
+            }, 400);
+          }
         }
       } else {
-        // Usuário autenticado da clínica pode atualizar dados contratuais em contrato pendente
-        if (temValorValido(incomingPac.nome)) mergedPac.nome = String(incomingPac.nome).trim();
-        if (temValorValido(incomingPac.cpf)) mergedPac.cpf = formatarDocumento(String(incomingPac.cpf));
-        if (temValorValido(incomingPac.rg)) mergedPac.rg = String(incomingPac.rg).trim();
-        if (temValorValido(incomingPac.endereco)) mergedPac.endereco = formatarEnderecoCompleto(incomingPac.endereco) || String(incomingPac.endereco).trim();
-        if (temValorValido(incomingPac.telefone)) mergedPac.telefone = formatarTelefone(String(incomingPac.telefone));
-        if (temValorValido(incomingPac.email)) mergedPac.email = String(incomingPac.email).trim();
-        if (temValorValido(incomingPac.dataNascimento)) mergedPac.dataNascimento = formatarDataBrContrato(incomingPac.dataNascimento);
-        if (temValorValido(incomingPac.profissao)) mergedPac.profissao = String(incomingPac.profissao).trim();
-        if (temValorValido(incomingPac.estadoCivil)) mergedPac.estadoCivil = String(incomingPac.estadoCivil).trim();
-        const respUpd = normalizarResponsavelLegalServidor(incomingPac.responsavelLegal || incomingSnap.responsavelLegal);
-        if (respUpd) mergedPac.responsavelLegal = respUpd;
+        // Mesmo autenticado, se informar CPF, exige CPF matematicamente válido
+        if (temValorValido(incomingPac.cpf) && !validarCpfMatematico(String(incomingPac.cpf))) {
+          return json({
+            ok: false,
+            code: "INVALID_CPF",
+            error: "CPF informado é inválido. Verifique os dígitos informados.",
+          }, 400);
+        }
       }
 
-      // NUNCA grava em `public.pacientes` a partir de chamada anônima!
-      // Preserva integralmente orcamento, financeiro, clinica, clausulas, assinaturas e metadados originais de `curSnap`.
-      const nextSnap = {
-        ...curSnap,
-        paciente: mergedPac,
+      // Monta merge cirúrgico sobre `rawPac` (derivado diretamente de `doc.itens` bruto no banco),
+      // preservando BIT-A-BIT todas as chaves existentes fora de `{cpf, endereco, telefone}` e todas
+      // as demais seções de `doc.itens` para total conformidade com `garantir_imutabilidade_contrato_v3()`.
+      const nextPac: Record<string, any> = { ...rawPac };
+      if (!authUpd.authenticated) {
+        if (!temValorValido(rawPac.cpf)) {
+          if (!temValorValido(curPac.cpf) && temValorValido(incomingPac.cpf)) {
+            nextPac.cpf = formatarDocumento(String(incomingPac.cpf));
+          } else if (temValorValido(curPac.cpf) && validarCpfMatematico(String(curPac.cpf))) {
+            nextPac.cpf = formatarDocumento(String(curPac.cpf));
+          }
+        }
+        if (!temValorValido(rawPac.endereco)) {
+          if (!temValorValido(curPac.endereco) && temValorValido(incomingPac.endereco)) {
+            nextPac.endereco = formatarEnderecoCompleto(incomingPac.endereco) || String(incomingPac.endereco).trim();
+          } else if (temValorValido(curPac.endereco)) {
+            const endHid = formatarEnderecoCompleto(curPac.endereco) || String(curPac.endereco).trim();
+            if (endHid.length >= 5) nextPac.endereco = endHid;
+          }
+        }
+        if (!temValorValido(rawPac.telefone)) {
+          if (!temValorValido(curPac.telefone) && temValorValido(incomingPac.telefone)) {
+            nextPac.telefone = formatarTelefone(String(incomingPac.telefone));
+          } else if (temValorValido(curPac.telefone) && String(curPac.telefone).replace(/\D/g, "").length >= 8) {
+            nextPac.telefone = formatarTelefone(String(curPac.telefone));
+          }
+        }
+      } else {
+        // Usuário autenticado da clínica em contrato pendente:
+        // Se possui pré-assinatura da profissional, mantém estrita compatibilidade com trigger (preenchimento de campos vazios)
+        const temPreAssinatura = Boolean(rawItens.assinaturaDentista && typeof rawItens.assinaturaDentista === "object");
+        if (temPreAssinatura) {
+          if (!temValorValido(rawPac.cpf)) {
+            const candCpf = temValorValido(incomingPac.cpf) ? incomingPac.cpf : curPac.cpf;
+            if (temValorValido(candCpf) && validarCpfMatematico(String(candCpf))) {
+              nextPac.cpf = formatarDocumento(String(candCpf));
+            }
+          }
+          if (!temValorValido(rawPac.endereco)) {
+            const candEnd = temValorValido(incomingPac.endereco) ? incomingPac.endereco : curPac.endereco;
+            if (temValorValido(candEnd)) {
+              const endNorm = formatarEnderecoCompleto(candEnd) || String(candEnd).trim();
+              if (endNorm.length >= 5) nextPac.endereco = endNorm;
+            }
+          }
+          if (!temValorValido(rawPac.telefone)) {
+            const candTel = temValorValido(incomingPac.telefone) ? incomingPac.telefone : curPac.telefone;
+            if (temValorValido(candTel) && String(candTel).replace(/\D/g, "").length >= 8) {
+              nextPac.telefone = formatarTelefone(String(candTel));
+            }
+          }
+        } else {
+          if (temValorValido(incomingPac.nome)) nextPac.nome = String(incomingPac.nome).trim();
+          if (temValorValido(incomingPac.cpf)) nextPac.cpf = formatarDocumento(String(incomingPac.cpf));
+          if (temValorValido(incomingPac.rg)) nextPac.rg = String(incomingPac.rg).trim();
+          if (temValorValido(incomingPac.endereco)) nextPac.endereco = formatarEnderecoCompleto(incomingPac.endereco) || String(incomingPac.endereco).trim();
+          if (temValorValido(incomingPac.telefone)) nextPac.telefone = formatarTelefone(String(incomingPac.telefone));
+          if (temValorValido(incomingPac.email)) nextPac.email = String(incomingPac.email).trim();
+          if (temValorValido(incomingPac.dataNascimento)) nextPac.dataNascimento = formatarDataBrContrato(incomingPac.dataNascimento);
+          if (temValorValido(incomingPac.profissao)) nextPac.profissao = String(incomingPac.profissao).trim();
+          if (temValorValido(incomingPac.estadoCivil)) nextPac.estadoCivil = String(incomingPac.estadoCivil).trim();
+          const respUpd = normalizarResponsavelLegalServidor(incomingPac.responsavelLegal || incomingSnap.responsavelLegal);
+          if (respUpd) nextPac.responsavelLegal = respUpd;
+        }
+      }
+
+      const nextItens: Record<string, any> = {
+        ...rawItens,
+        paciente: nextPac,
       };
 
-      const { error: updSnapErr } = await supabase.from("documentos_clinicos").update({
-        itens: nextSnap,
-        atualizado_em: new Date().toISOString(),
-      }).eq("id", doc.id);
+      const houveAlteracaoSnapshot = JSON.stringify(rawPac) !== JSON.stringify(nextPac);
+      const agoraIso = new Date().toISOString();
 
-      if (updSnapErr) {
-        return json({ ok: false, error: "Não foi possível atualizar os dados complementares do contrato pendente." }, 409);
+      if (houveAlteracaoSnapshot) {
+        const { error: updSnapErr } = await supabase.from("documentos_clinicos").update({
+          itens: nextItens,
+          atualizado_em: agoraIso,
+        }).eq("id", doc.id);
+
+        if (updSnapErr) {
+          console.error(`[contrato-publico:update_snapshot] Falha ao atualizar snapshot do contrato (code=${updSnapErr.code || "UNKNOWN"})`);
+          return json({
+            ok: false,
+            code: updSnapErr.code || "UPDATE_SNAPSHOT_CONFLICT",
+            error: "Não foi possível atualizar os dados complementares do contrato pendente.",
+          }, 409);
+        }
       }
 
-      const versaoHashPosUpd = await gerarHashVersaoContrato(doc, nextSnap);
+      // Persistência segura de complementação estritamente de campos VAZIOS em `public.pacientes`:
+      // - Somente por UUID confiável (`doc.paciente_id` ou `orcamentos.paciente_id` da mesma clínica)
+      // - NUNCA por nome
+      // - NUNCA sobrescreve CPF, endereço ou telefone já preenchidos em `public.pacientes`
+      let pacienteAtualizado = false;
+      try {
+        const uuidRegexUpd = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        let pacIdSeguro: string | null = doc.paciente_id || rawItens.pacienteId || rawPac.id || null;
+        if (!pacIdSeguro || !uuidRegexUpd.test(String(pacIdSeguro))) {
+          const orcIdRef = doc.orcamento_id || rawItens.orcamentoId || rawItens.orcamento?.id || null;
+          if (orcIdRef && uuidRegexUpd.test(String(orcIdRef))) {
+            const { data: orcRef } = await supabase
+              .from("orcamentos")
+              .select("paciente_id, user_id")
+              .eq("id", orcIdRef)
+              .maybeSingle();
+            if (orcRef?.paciente_id && uuidRegexUpd.test(String(orcRef.paciente_id))) {
+              if (!doc.user_id || !orcRef.user_id || String(doc.user_id) === String(orcRef.user_id)) {
+                pacIdSeguro = orcRef.paciente_id;
+              }
+            }
+          }
+        }
+
+        if (pacIdSeguro && uuidRegexUpd.test(String(pacIdSeguro))) {
+          const { data: pAtual } = await supabase
+            .from("pacientes")
+            .select("id, user_id, cpf, endereco, telefone")
+            .eq("id", pacIdSeguro)
+            .maybeSingle();
+
+          if (pAtual && (!doc.user_id || !pAtual.user_id || String(doc.user_id) === String(pAtual.user_id))) {
+            const pacPatch: Record<string, any> = {};
+            if (!temValorValido(pAtual.cpf) && temValorValido(nextPac.cpf) && validarCpfMatematico(String(nextPac.cpf))) {
+              pacPatch.cpf = formatarDocumento(String(nextPac.cpf));
+            }
+            if (!temValorValido(pAtual.endereco) && temValorValido(nextPac.endereco)) {
+              const endLimpoPac = formatarEnderecoCompleto(nextPac.endereco) || String(nextPac.endereco).trim();
+              if (endLimpoPac.length >= 5) pacPatch.endereco = endLimpoPac;
+            }
+            if (!temValorValido(pAtual.telefone) && temValorValido(nextPac.telefone)) {
+              const telLimpoPac = formatarTelefone(String(nextPac.telefone));
+              if (telLimpoPac.replace(/\D/g, "").length >= 8) pacPatch.telefone = telLimpoPac;
+            }
+
+            if (Object.keys(pacPatch).length > 0) {
+              const { error: updPacErr } = await supabase
+                .from("pacientes")
+                .update({ ...pacPatch, atualizado_em: agoraIso })
+                .eq("id", pAtual.id);
+              if (updPacErr) {
+                console.warn(`[contrato-publico:update_snapshot] Aviso ao complementar tabela pacientes (code=${updPacErr.code || "UNKNOWN"})`);
+              } else {
+                pacienteAtualizado = true;
+              }
+            }
+          }
+        }
+      } catch (_) {
+        console.warn("[contrato-publico:update_snapshot] Aviso não-bloqueante ao sincronizar complementação cadastral em pacientes.");
+      }
+
+      // Re-hidrata o snapshot final para garantir correspondência 100% exata do `versaoHash` com `get` e `sign`
+      const hidPosRes = await hidratarPacienteContratoServidor(
+        supabase,
+        { ...doc, itens: nextItens },
+        { ...nextItens },
+        { isAssinado: false }
+      );
+      const snapFinalPosUpd = hidPosRes.snapshot;
+      const versaoHashPosUpd = await gerarHashVersaoContrato(doc, snapFinalPosUpd);
 
       return json({
         ok: true,
         id: doc.id,
-        versaoContrato: String(nextSnap.versao || "1.0"),
+        versaoContrato: String(snapFinalPosUpd.versao || "1.0"),
         versaoHash: versaoHashPosUpd,
-        snapshot: sanitizarSnapshotPublicoContrato(nextSnap),
+        pacienteAtualizado,
+        snapshot: sanitizarSnapshotPublicoContrato(snapFinalPosUpd),
       });
     }
 
