@@ -6,12 +6,12 @@ import { useConfiguracoes } from '@/hooks/useConfiguracoes';
 /**
  * Controle seguro do backup automático no navegador (V3.0.2).
  *
- * REGRA DE SEGURANÇA (Seção 3 — Validação Final V3.0.2):
- * - Não desativa completamente o backup de contingência enquanto a rotina centralizada
- *   agendada em produção (`.github/workflows/backup-diario-incremental.yml`) não estiver
- *   explicitamente confirmada operacional via `VITE_CENTRALIZED_BACKUP_ACTIVE=true`.
- * - Durante a transição, executa o backup local APENAS de dados leves (incluirArquivos = false),
- *   eliminando 100% do egress redundante de Storage por navegador sem deixar a produção descoberta.
+ * REGRA DE SEGURANÇA (Seção 2 — Conferência Final V3.0.2):
+ * - Mantém o backup COMPLETO (incluindo Storage: incluirArquivos = true) integralmente
+ *   operacional em produção até que a rotina centralizada agendada em produção
+ *   (`.github/workflows/backup-diario-incremental.yml`) esteja efetivamente configurada
+ *   com Secrets, executada, validada e explicitamente confirmada via
+ *   `VITE_CENTRALIZED_BACKUP_ACTIVE=true`.
  * - O backup manual completo sob demanda no painel Administrativo/Configurações permanece 100% ativo.
  */
 
@@ -84,11 +84,12 @@ export const useBackupAutomatico = () => {
     executado.current = true;
     const timer = setTimeout(async () => {
       try {
-        // Carregamento sob demanda + incluirArquivos=false (elimina re-download diário de Storage)
+        // Carregamento sob demanda + backup COMPLETO (incluindo Storage) preservado
+        // até a ativação confirmada do backup centralizado (VITE_CENTRALIZED_BACKUP_ACTIVE=true)
         const { downloadBackupCompleto } = await import('@/utils/backup');
-        const total = await downloadBackupCompleto('backup-dental-db', false);
+        const total = await downloadBackupCompleto('backup-dental', true);
         marcarBackupFeito(user.id);
-        toast.success(`Backup automático de contingência concluído (${total} registros)`);
+        toast.success(`Backup automático completo gerado (${total} itens)`);
       } catch (e) {
         console.error('Erro no backup automático:', e);
       }

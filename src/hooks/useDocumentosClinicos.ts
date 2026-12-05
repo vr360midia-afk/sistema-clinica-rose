@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/context/AuthContext';
@@ -139,51 +139,116 @@ export const agruparVersoesContrato = (docs: DocumentoClinico[]): DocumentoClini
 const isUuid = (val: unknown): val is string =>
   typeof val === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
 
-export const useDocumentosClinicos = (pacienteId?: string) => {
+export interface UseDocumentosClinicosOptions {
+  pageSize?: number;
+  searchTerm?: string;
+}
+
+const sanitizePostgrestSearch = (raw: string) =>
+  raw.trim().replace(/[%_,()]/g, ' ').replace(/\s+/g, ' ').trim();
+
+export const useDocumentosClinicos = (
+  pacienteId?: string,
+  options?: UseDocumentosClinicosOptions
+) => {
   const { user, clinicaId } = useAuth();
   const qc = useQueryClient();
   const scopeId = clinicaId || user?.id || null;
+  const pageSize = Math.max(10, options?.pageSize ?? (pacienteId ? 50 : 100));
+  const searchClean = sanitizePostgrestSearch(options?.searchTerm || '');
+  const [limit, setLimit] = useState<number>(pageSize);
+
+  useEffect(() => {
+    setLimit(pageSize);
+  }, [pacienteId, pageSize, searchClean]);
+
   const queryKey = useMemo(
-    () => ['documentos_clinicos', scopeId, pacienteId || 'all'] as const,
-    [scopeId, pacienteId]
+    () => ['documentos_clinicos', scopeId, pacienteId || 'all', limit, searchClean] as const,
+    [scopeId, pacienteId, limit, searchClean]
   );
 
-  const { data: documentos = [], isLoading: loading } = useQuery<DocumentoClinico[]>({
+  const { data: queryResult, isLoading: loading, isFetching } = useQuery<{
+    docs: DocumentoClinico[];
+    rawCount: number;
+    totalCount: number;
+  }>({
     queryKey,
     enabled: Boolean(user && scopeId),
     staleTime: 2 * 60 * 1000,
     gcTime: 10 * 60 * 1000,
+    placeholderData: (prev) => prev,
     queryFn: async () => {
       // Listagens globais sem pacienteId omitem a coluna pesada `conteudo` (HTML completo)
       // para evitar transferência de dezenas de MB; fichas de um paciente específico
-      // carregam os documentos do paciente sob demanda com limite seguro.
+      // carregam sob demanda com paginação ilimitada (50/100 por página + busca no servidor).
       const selectCols = pacienteId
         ? 'id,paciente_id,paciente_nome,tipo,titulo,conteudo,itens,identificador,dentista,assinado_em,assinante_nome,assinatura_data,assinatura_id,dias_afastamento,cid,cfo_link_validacao,cfo_codigo_validacao,cfo_emitido_em,criado_em,atualizado_em,hash_integridade'
         : 'id,paciente_id,paciente_nome,tipo,titulo,identificador,dentista,assinado_em,assinante_nome,criado_em,atualizado_em,hash_integridade';
 
-      let query = supabase
-        .from('documentos_clinicos')
-        .select(selectCols)
-        .order('criado_em', { ascending: false })
-        .limit(pacienteId ? 50 : 100);
+      const buildBaseQuery = () => {
+        let q = supabase
+          .from('documentos_clinicos')
+          .select(selectCols, { count: 'exact' })
+          .order('criado_em', { ascending: false });
 
-      if (pacienteId) {
-        if (isUuid(pacienteId)) {
-          // Se for UUID, busca tanto pela chave relacional quanto pelo JSON de contingência
-          query = query.or(`paciente_id.eq.${pacienteId},itens->>pacienteId.eq.${pacienteId}`);
-        } else {
-          // Se for ID legado/texto, busca exclusivamente no JSON para evitar erro 22P02 do PostgreSQL
-          query = query.filter('itens->>pacienteId', 'eq', pacienteId);
+        if (pacienteId) {
+          if (isUuid(pacienteId)) {
+            q = q.or(`paciente_id.eq.${pacienteId},itens->>pacienteId.eq.${pacienteId}`);
+          } else {
+            q = q.filter('itens->>pacienteId', 'eq', pacienteId);
+          }
         }
+
+        if (searchClean) {
+          q = q.or(
+            `titulo.ilike.%${searchClean}%,identificador.ilike.%${searchClean}%,paciente_nome.ilike.%${searchClean}%`
+          );
+        }
+        return q;
+      };
+
+      // Busca em lotes de até 1000 linhas (respeitando limite PostgREST) até atingir `limit` solicitado
+      const allRows: any[] = [];
+      let totalCount = 0;
+      let offset = 0;
+      const chunkMax = 1000;
+
+      while (offset < limit) {
+        const end = Math.min(offset + chunkMax - 1, limit - 1);
+        const { data, error, count } = await buildBaseQuery().range(offset, end);
+        if (error) {
+          console.error('Erro ao carregar documentos clínicos:', error);
+          break;
+        }
+        if (typeof count === 'number') totalCount = count;
+        const batch = data || [];
+        allRows.push(...batch);
+        if (batch.length < end - offset + 1) break;
+        offset += batch.length;
       }
-      const { data, error } = await query;
-      if (error) {
-        console.error('Erro ao carregar documentos clínicos:', error);
-        return [];
-      }
-      return agruparVersoesContrato((data || []).map(rowToDoc));
+
+      if (totalCount < allRows.length) totalCount = allRows.length;
+
+      return {
+        docs: agruparVersoesContrato(allRows.map(rowToDoc)),
+        rawCount: allRows.length,
+        totalCount,
+      };
     },
   });
+
+  const documentos = queryResult?.docs ?? [];
+  const totalCount = queryResult?.totalCount ?? documentos.length;
+  const loadedCount = queryResult?.rawCount ?? documentos.length;
+  const hasMore = loadedCount < totalCount;
+
+  const loadMore = useCallback(() => {
+    setLimit((prev) => prev + pageSize);
+  }, [pageSize]);
+
+  const carregarTodos = useCallback(() => {
+    setLimit((prev) => Math.max(totalCount || prev + pageSize, prev + pageSize));
+  }, [totalCount, pageSize]);
 
   const load = useCallback(async () => {
     if (!scopeId) return;
@@ -335,6 +400,12 @@ export const useDocumentosClinicos = (pacienteId?: string) => {
   return {
     documentos,
     loading,
+    isFetching,
+    totalCount,
+    loadedCount,
+    hasMore,
+    loadMore,
+    carregarTodos,
     salvarDocumento,
     registrarAssinatura,
     registrarCfo,

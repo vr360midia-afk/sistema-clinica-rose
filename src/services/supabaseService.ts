@@ -916,27 +916,51 @@ class SupabaseService {
   // DOCUMENTOS
   async getDocumentos(): Promise<DocumentoPaciente[]> {
     const userId = await this.getCurrentUserId();
-    const { data, error } = await supabase
-      .from('documentos_paciente')
-      .select('*')
-      .eq('user_id', userId)
-      .order('criado_em', { ascending: false });
+    const pageSize = 1000;
 
-    if (error) throw error;
-    const docs = (data || []).map(this.transformSupabaseToLocal).filter(Boolean);
+    // 1. Paginação em lotes de 1000 para documentos_paciente (garante acesso ilimitado ao histórico)
+    const rawDocs: any[] = [];
+    let offsetDocs = 0;
+    while (true) {
+      const { data, error } = await supabase
+        .from('documentos_paciente')
+        .select('*')
+        .eq('user_id', userId)
+        .order('criado_em', { ascending: false })
+        .range(offsetDocs, offsetDocs + pageSize - 1);
 
-    // Complementar com contratos assinados de documentos_clinicos buscando APENAS metadados leves
+      if (error) throw error;
+      const batch = data || [];
+      rawDocs.push(...batch);
+      if (batch.length < pageSize) break;
+      offsetDocs += pageSize;
+    }
+
+    const docs = rawDocs.map(this.transformSupabaseToLocal).filter(Boolean);
+
+    // 2. Complementar com contratos assinados de documentos_clinicos buscando APENAS metadados leves
     // (sem conteudo HTML nem itens/assinaturas Base64 — reduz ~99% do tráfego de banco)
+    // com paginação em lotes de 1000 para nunca truncar clínicas com >100 ou >1000 documentos.
     try {
-      const { data: clinicos } = await supabase
-        .from('documentos_clinicos')
-        .select(
-          'id,identificador,paciente_id,user_id,assinado_em,criado_em,atualizado_em,contrato_id:itens->>contratoId,pdf_path_json:itens->>pdfPath,pac_json:itens->>pacienteId,has_sig:itens->assinaturaPaciente->>timestamp'
-        )
-        .eq('tipo', 'contrato')
-        .order('criado_em', { ascending: false });
+      const clinicos: any[] = [];
+      let offsetClin = 0;
+      while (true) {
+        const { data: batch, error: clinErr } = await supabase
+          .from('documentos_clinicos')
+          .select(
+            'id,identificador,paciente_id,user_id,assinado_em,criado_em,atualizado_em,contrato_id:itens->>contratoId,pdf_path_json:itens->>pdfPath,pac_json:itens->>pacienteId,has_sig:itens->assinaturaPaciente->>timestamp'
+          )
+          .eq('tipo', 'contrato')
+          .order('criado_em', { ascending: false })
+          .range(offsetClin, offsetClin + pageSize - 1);
 
-      if (clinicos && clinicos.length > 0) {
+        if (clinErr || !batch || batch.length === 0) break;
+        clinicos.push(...batch);
+        if (batch.length < pageSize) break;
+        offsetClin += pageSize;
+      }
+
+      if (clinicos.length > 0) {
         const existingUrls = new Set(docs.map((d: any) => d.arquivo || d.url));
         for (const c of clinicos as any[]) {
           const ident = c.identificador || c.contrato_id || (c.id ? c.id.slice(0, 8) : '');

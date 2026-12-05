@@ -46,7 +46,23 @@ async function run() {
   if (!fs.existsSync(latestPath)) {
     throw new Error(`Nenhum snapshot encontrado em ${latestPath}. Execute backup-centralizado-incremental.cjs primeiro.`);
   }
-  const { snapshotDir } = JSON.parse(fs.readFileSync(latestPath, 'utf8'));
+  const latest = JSON.parse(fs.readFileSync(latestPath, 'utf8'));
+  let snapshotDir = latest.snapshotSubdir
+    ? path.resolve(baseDir, latest.snapshotSubdir)
+    : latest.snapshotDir;
+  if (!snapshotDir || !fs.existsSync(path.join(snapshotDir, 'manifest-backup.json'))) {
+    // Fallback portável caso o artefato tenha sido extraído em outra máquina/diretório
+    const snapshotsRoot = path.join(baseDir, 'snapshots');
+    if (fs.existsSync(snapshotsRoot)) {
+      const dirs = fs.readdirSync(snapshotsRoot).sort().reverse();
+      if (dirs.length > 0) {
+        snapshotDir = path.join(snapshotsRoot, dirs[0]);
+      }
+    }
+  }
+  if (!snapshotDir || !fs.existsSync(path.join(snapshotDir, 'manifest-backup.json'))) {
+    throw new Error(`Diretório de snapshot inválido ou ausente em ${baseDir}.`);
+  }
   const manifest = JSON.parse(fs.readFileSync(path.join(snapshotDir, 'manifest-backup.json'), 'utf8'));
 
   console.log(`\n=== VALIDAÇÃO REAL DE RESTAURAÇÃO DE BACKUP ===`);

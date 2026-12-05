@@ -35,16 +35,16 @@ jobs:
       - name: Restaurar pool incremental de arquivos do Storage (0 bytes de re-download em PDFs imutáveis)
         uses: actions/cache@v4
         with:
-          path: backups/centralizado-${{ github.event.inputs.ambiente || 'homologacao' }}
-          key: backup-pool-${{ github.event.inputs.ambiente || 'homologacao' }}-${{ github.run_id }}
+          path: backups/centralizado-${{ github.event.inputs.ambiente || vars.BACKUP_CRON_ENV || 'homologacao' }}
+          key: backup-pool-${{ github.event.inputs.ambiente || vars.BACKUP_CRON_ENV || 'homologacao' }}-${{ github.run_id }}
           restore-keys: |
-            backup-pool-${{ github.event.inputs.ambiente || 'homologacao' }}-
+            backup-pool-${{ github.event.inputs.ambiente || vars.BACKUP_CRON_ENV || 'homologacao' }}-
 
       - name: Validar presença obrigatória dos segredos (chave de recuperação protegida separadamente)
         env:
-          TARGET_ENV: ${{ github.event.inputs.ambiente || 'homologacao' }}
-          SUPABASE_URL: ${{ (github.event.inputs.ambiente == 'producao') && secrets.PROD_SUPABASE_URL || secrets.HOMOLOG_SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ (github.event.inputs.ambiente == 'producao') && secrets.PROD_SUPABASE_SERVICE_ROLE_KEY || secrets.HOMOLOG_SUPABASE_SERVICE_ROLE_KEY }}
+          TARGET_ENV: ${{ github.event.inputs.ambiente || vars.BACKUP_CRON_ENV || 'homologacao' }}
+          SUPABASE_URL: ${{ ((github.event.inputs.ambiente || vars.BACKUP_CRON_ENV) == 'producao') && secrets.PROD_SUPABASE_URL || secrets.HOMOLOG_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ ((github.event.inputs.ambiente || vars.BACKUP_CRON_ENV) == 'producao') && secrets.PROD_SUPABASE_SERVICE_ROLE_KEY || secrets.HOMOLOG_SUPABASE_SERVICE_ROLE_KEY }}
           BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
         run: |
           if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SERVICE_ROLE_KEY" ] || [ -z "$BACKUP_ENCRYPTION_KEY" ]; then
@@ -54,30 +54,37 @@ jobs:
 
       - name: Executar Backup Centralizado Criptografado (AES-256-GCM) e Incremental
         env:
-          SUPABASE_URL: ${{ (github.event.inputs.ambiente == 'producao') && secrets.PROD_SUPABASE_URL || secrets.HOMOLOG_SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ (github.event.inputs.ambiente == 'producao') && secrets.PROD_SUPABASE_SERVICE_ROLE_KEY || secrets.HOMOLOG_SUPABASE_SERVICE_ROLE_KEY }}
+          TARGET_ENV: ${{ github.event.inputs.ambiente || vars.BACKUP_CRON_ENV || 'homologacao' }}
+          SUPABASE_URL: ${{ ((github.event.inputs.ambiente || vars.BACKUP_CRON_ENV) == 'producao') && secrets.PROD_SUPABASE_URL || secrets.HOMOLOG_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ ((github.event.inputs.ambiente || vars.BACKUP_CRON_ENV) == 'producao') && secrets.PROD_SUPABASE_SERVICE_ROLE_KEY || secrets.HOMOLOG_SUPABASE_SERVICE_ROLE_KEY }}
           BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
         run: |
-          if [ "${{ github.event.inputs.ambiente }}" = "producao" ]; then
-            node scripts/backup-centralizado-incremental.cjs --allow-prod --out=backups/centralizado-producao
+          if [ "$TARGET_ENV" = "producao" ]; then
+            node scripts/backup-centralizado-incremental.cjs --allow-prod --prune-snapshots --out=backups/centralizado-producao
           else
-            node scripts/backup-centralizado-incremental.cjs --out=backups/centralizado-homologacao
+            node scripts/backup-centralizado-incremental.cjs --prune-snapshots --out=backups/centralizado-homologacao
           fi
 
       - name: Validar Integridade (SHA-256) e Restauração Real em PostgreSQL Isolado
         env:
+          TARGET_ENV: ${{ github.event.inputs.ambiente || vars.BACKUP_CRON_ENV || 'homologacao' }}
           BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
         run: |
           npm ci --ignore-scripts
-          node scripts/validar-restauracao-backup.cjs --dir=backups/centralizado-${{ github.event.inputs.ambiente || 'homologacao' }}
+          node scripts/validar-restauracao-backup.cjs --dir=backups/centralizado-${TARGET_ENV}
 
-      - name: Armazenamento Externo Criptografado (Artifact com Retenção de 30 dias — SEM chave de recuperação)
+      - name: Armazenamento Externo Criptografado Autocontido (Retenção 30 dias — SEM chave de recuperação)
+        # Cada artefato diário inclui o snapshot do banco/Auth/RLS + pool criptografado do Storage
+        # (reaproveitado do cache sem gerar novo egress no Supabase), garantindo restauração 100%
+        # independente de qualquer dia dentro dos 30 dias mesmo após a expiração de artefatos anteriores.
         uses: actions/upload-artifact@v4
         with:
-          name: backup-criptografado-${{ github.event.inputs.ambiente || 'homologacao' }}-${{ github.run_number }}
+          name: backup-criptografado-${{ github.event.inputs.ambiente || vars.BACKUP_CRON_ENV || 'homologacao' }}-${{ github.run_number }}
           path: |
-            backups/centralizado-${{ github.event.inputs.ambiente || 'homologacao' }}/snapshots
-            backups/centralizado-${{ github.event.inputs.ambiente || 'homologacao' }}/manifest-storage-index.json
+            backups/centralizado-${{ github.event.inputs.ambiente || vars.BACKUP_CRON_ENV || 'homologacao' }}/snapshots
+            backups/centralizado-${{ github.event.inputs.ambiente || vars.BACKUP_CRON_ENV || 'homologacao' }}/storage-pool-encrypted
+            backups/centralizado-${{ github.event.inputs.ambiente || vars.BACKUP_CRON_ENV || 'homologacao' }}/manifest-storage-index.json
+            backups/centralizado-${{ github.event.inputs.ambiente || vars.BACKUP_CRON_ENV || 'homologacao' }}/latest-snapshot.json
           retention-days: 30
 
       - name: Espelhamento Externo Opcional em Storage S3-Compatível (ex. Backblaze B2 / S3 / R2)
@@ -87,7 +94,7 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_S3_SECRET_ACCESS_KEY }}
           S3_ENDPOINT: ${{ secrets.BACKUP_S3_ENDPOINT }}
           S3_BUCKET: ${{ secrets.BACKUP_S3_BUCKET }}
-          TARGET_ENV: ${{ github.event.inputs.ambiente || 'homologacao' }}
+          TARGET_ENV: ${{ github.event.inputs.ambiente || vars.BACKUP_CRON_ENV || 'homologacao' }}
         run: |
           aws s3 sync "backups/centralizado-${TARGET_ENV}" "s3://${S3_BUCKET}/clinica-rose/${TARGET_ENV}" --endpoint-url "${S3_ENDPOINT}" --only-show-errors
 
@@ -96,7 +103,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ALERT_WEBHOOK: ${{ secrets.BACKUP_ALERT_WEBHOOK_URL }}
-          TARGET_ENV: ${{ github.event.inputs.ambiente || 'homologacao' }}
+          TARGET_ENV: ${{ github.event.inputs.ambiente || vars.BACKUP_CRON_ENV || 'homologacao' }}
         run: |
           TITLE="[ALERTA BACKUP] Falha no backup incremental (${TARGET_ENV}) - Run #${GITHUB_RUN_NUMBER}"
           BODY="A rotina agendada de backup criptografado falhou em $(date -u +'%Y-%m-%dT%H:%M:%SZ'). Logs: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"

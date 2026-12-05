@@ -43,18 +43,34 @@ function getBroadcastChannel(): BroadcastChannel | null {
   return sharedBroadcastChannel;
 }
 
+let realtimeBroadcaster: ((table: string, clinicaId?: string | null) => void) | null = null;
+
+export function registerRealtimeBroadcaster(
+  fn: ((table: string, clinicaId?: string | null) => void) | null
+) {
+  realtimeBroadcaster = fn;
+}
+
 export function broadcastTableChange(table: string, clinicaId?: string | null) {
   const ch = getBroadcastChannel();
-  if (!ch) return;
-  try {
-    ch.postMessage({
-      type: 'invalidate',
-      table,
-      clinicaId: clinicaId || null,
-      ts: Date.now(),
-    } satisfies SyncBroadcastMessage);
-  } catch {
-    // silencioso
+  if (ch) {
+    try {
+      ch.postMessage({
+        type: 'invalidate',
+        table,
+        clinicaId: clinicaId || null,
+        ts: Date.now(),
+      } satisfies SyncBroadcastMessage);
+    } catch {
+      // silencioso
+    }
+  }
+  if (realtimeBroadcaster) {
+    try {
+      realtimeBroadcaster(table, clinicaId);
+    } catch {
+      // silencioso
+    }
   }
 }
 

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -7,7 +7,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { FileText, Plus, Trash2, PenTool, Printer, MessageCircle, ShieldCheck, ExternalLink, FileSignature, Link as LinkIcon, Copy, Download } from 'lucide-react';
+import { FileText, Plus, Trash2, PenTool, Printer, MessageCircle, ShieldCheck, ExternalLink, FileSignature, Link as LinkIcon, Copy, Download, Search, Loader2 } from 'lucide-react';
 import { useDocumentosClinicos, DocumentoClinico, DocumentoClinicoItem, DocumentoClinicoTipo } from '@/hooks/useDocumentosClinicos';
 import { useConfiguracoes } from '@/hooks/useConfiguracoes';
 import { useDentistas } from '@/hooks/useDentistas';
@@ -27,7 +27,26 @@ interface Props {
 }
 
 const PatientDocumentosClinicos = ({ patient }: Props) => {
-  const { documentos, salvarDocumento, registrarAssinatura, registrarCfo, deleteDocumento } = useDocumentosClinicos(patient?.id);
+  const [searchInput, setSearchInput] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(searchInput), 250);
+    return () => clearTimeout(t);
+  }, [searchInput]);
+
+  const {
+    documentos,
+    isFetching,
+    totalCount,
+    loadedCount,
+    hasMore,
+    loadMore,
+    carregarTodos,
+    salvarDocumento,
+    registrarAssinatura,
+    registrarCfo,
+    deleteDocumento,
+  } = useDocumentosClinicos(patient?.id, { searchTerm: debouncedSearch });
   const { configuracoes } = useConfiguracoes();
   const { dentistas } = useDentistas();
   const { medicamentos } = useMedicamentos();
@@ -227,6 +246,11 @@ const PatientDocumentosClinicos = ({ patient }: Props) => {
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <h3 className="text-lg font-semibold flex items-center gap-2">
           <FileText className="h-5 w-5" /> Documentos clínicos e contratos
+          {totalCount > 0 && (
+            <Badge variant="secondary" className="text-xs font-normal">
+              {totalCount} {totalCount === 1 ? 'documento' : 'documentos'}
+            </Badge>
+          )}
         </h3>
         <div className="flex items-center gap-2">
           <Button variant="outline" onClick={() => setContratoModalOpen(true)}>
@@ -238,10 +262,24 @@ const PatientDocumentosClinicos = ({ patient }: Props) => {
         </div>
       </div>
 
+      {(totalCount > 5 || searchInput) && (
+        <div className="relative">
+          <Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            placeholder="Buscar documento clínico ou contrato por título ou identificador..."
+            className="pl-9"
+          />
+        </div>
+      )}
+
       {!documentos.length && (
         <Card>
           <CardContent className="py-8 text-center text-sm text-muted-foreground">
-            Nenhum documento emitido para este paciente.
+            {searchInput
+              ? `Nenhum documento encontrado para "${searchInput}".`
+              : 'Nenhum documento emitido para este paciente.'}
           </CardContent>
         </Card>
       )}
@@ -406,6 +444,18 @@ const PatientDocumentosClinicos = ({ patient }: Props) => {
           </Card>
         ))}
       </div>
+
+      {hasMore && (
+        <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+          <Button variant="outline" size="sm" disabled={isFetching} onClick={loadMore}>
+            {isFetching && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+            Carregar mais documentos ({loadedCount} de {totalCount})
+          </Button>
+          <Button variant="ghost" size="sm" disabled={isFetching} onClick={carregarTodos}>
+            Carregar todos ({totalCount})
+          </Button>
+        </div>
+      )}
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">

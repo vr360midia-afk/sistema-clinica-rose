@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
-import { queryClient, subscribeCrossTabSync } from '@/lib/queryClient';
+import { queryClient, registerRealtimeBroadcaster, subscribeCrossTabSync } from '@/lib/queryClient';
 
 export type SyncTableName =
   | 'pacientes'
@@ -105,7 +105,18 @@ export function useClinicRealtimeSync(
       );
     };
 
-    const channel = supabase.channel(`clinic-consolidated-sync-${clinicaId}`);
+    const channel = supabase.channel(`clinic-consolidated-sync-${clinicaId}`, {
+      config: { broadcast: { self: false } },
+    });
+
+    // Sincronia instantânea multi-computador via WebSocket Broadcast (0 egress REST, < 200ms)
+    channel.on('broadcast', { event: 'table-change' }, ({ payload }) => {
+      const table = payload?.table as SyncTableName | undefined;
+      if (payload?.clinicaId && payload.clinicaId !== clinicaId) return;
+      if (table && WATCHED_TABLES.includes(table)) {
+        scheduleInvalidation(table);
+      }
+    });
 
     for (const table of WATCHED_TABLES) {
       channel.on(
@@ -142,7 +153,19 @@ export function useClinicRealtimeSync(
       }
     );
 
-    channel.subscribe();
+    let channelSubscribed = false;
+    channel.subscribe((status) => {
+      channelSubscribed = status === 'SUBSCRIBED';
+    });
+
+    registerRealtimeBroadcaster((table, targetClinicaId) => {
+      if (!channelSubscribed) return;
+      void channel.send({
+        type: 'broadcast',
+        event: 'table-change',
+        payload: { table, clinicaId: targetClinicaId || clinicaId },
+      });
+    });
 
     // Sincronia entre abas do mesmo navegador (custo zero de rede)
     const unsubscribeCrossTab = subscribeCrossTabSync((msg) => {
@@ -152,27 +175,37 @@ export function useClinicRealtimeSync(
       }
     });
 
-    // Delta ultraleve (~60 bytes por tabela ativa) para garantia multi-computador
-    // (detecta INSERT, UPDATE e DELETE via count + última data de modificação)
+    // Delta ultraleve (~60 bytes por tabela ativa) como rede de segurança para alterações
+    // externas ao app (ex.: aprovação/assinatura pelo celular do paciente ou reconexão offline->online).
+    // NÃO dispara em Alt-Tab, login inicial ou troca rápida de telas — evitando duplicidade e egress.
     const fingerprints = new Map<string, string>();
+    const inFlight = new Set<string>();
+    const TABLE_ORDER_COL: Partial<Record<SyncTableName, string>> = {
+      crm_leads: 'data_atualizacao',
+      anamneses: 'criado_em',
+      prontuarios: 'criado_em',
+    };
 
     const checkTableDelta = async (table: SyncTableName, forceReloadOnMissingFp = false) => {
+      if (inFlight.has(table)) return;
+      inFlight.add(table);
       try {
-        const orderCol = table === 'crm_leads' ? 'data_atualizacao' : 'atualizado_em';
+        const orderCol = TABLE_ORDER_COL[table] || 'atualizado_em';
         let res = await (supabase as any)
           .from(table)
           .select(`id, ${orderCol}`, { count: 'exact' })
           .order(orderCol, { ascending: false })
           .limit(1);
 
-        // Fallback caso a tabela use apenas criado_em / data_criacao
         if (res.error) {
           const fallbackCol = table === 'crm_leads' ? 'data_criacao' : 'criado_em';
-          res = await (supabase as any)
-            .from(table)
-            .select(`id, ${fallbackCol}`, { count: 'exact' })
-            .order(fallbackCol, { ascending: false })
-            .limit(1);
+          if (fallbackCol !== orderCol) {
+            res = await (supabase as any)
+              .from(table)
+              .select(`id, ${fallbackCol}`, { count: 'exact' })
+              .order(fallbackCol, { ascending: false })
+              .limit(1);
+          }
         }
         if (res.error) return;
 
@@ -187,10 +220,14 @@ export function useClinicRealtimeSync(
         }
       } catch {
         // silencioso
+      } finally {
+        inFlight.delete(table);
       }
     };
 
     const checkPermissionsDelta = async (forceInvalidate = false) => {
+      if (inFlight.has('equipe_perms')) return;
+      inFlight.add('equipe_perms');
       try {
         const { data } = await supabase
           .from('equipe')
@@ -205,7 +242,14 @@ export function useClinicRealtimeSync(
         }
       } catch {
         // silencioso
+      } finally {
+        inFlight.delete('equipe_perms');
       }
+    };
+
+    let lastVisibilityAt = Date.now();
+    const handleVisibility = () => {
+      lastVisibilityAt = Date.now();
     };
 
     let tick = 0;
@@ -213,46 +257,38 @@ export function useClinicRealtimeSync(
       if (typeof window === 'undefined') return;
       if (!force && document.visibilityState !== 'visible') return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      // Evita disparos durante alternância rápida de abas (Alt-Tab)
+      if (!force && Date.now() - lastVisibilityAt < 10_000) return;
 
       const tables = routeToActiveTables(window.location.pathname);
       await Promise.all(tables.map((t) => checkTableDelta(t, force)));
 
       tick++;
-      // Captura baseline de permissões no 1º tick e verifica alterações periodicamente / na reconexão
-      if (force || tick === 1 || tick % 3 === 0) {
+      if (force || tick % 2 === 0) {
         await checkPermissionsDelta(force);
       }
     };
 
+    // Rede de segurança a cada 30s apenas enquanto o usuário permanece ativo na aba
     const deltaInterval = setInterval(() => {
       void checkActiveRouteDeltas(false);
-    }, 6000);
-    // Captura baseline inicial rapidamente (1.2s) e sempre ao trocar de rota (popstate)
-    const initTimer = setTimeout(() => {
-      void checkActiveRouteDeltas(false);
-    }, 1200);
+    }, 30_000);
 
-    const handleRouteChange = () => {
-      setTimeout(() => {
-        void checkActiveRouteDeltas(false);
-      }, 600);
-    };
-
-    // Reconexão automática após perda de internet (offline -> online)
+    // Reconexão automática imediata após perda de internet (offline -> online)
     const handleOnline = () => {
       void checkActiveRouteDeltas(true);
     };
     if (typeof window !== 'undefined') {
       window.addEventListener('online', handleOnline);
-      window.addEventListener('popstate', handleRouteChange);
+      document.addEventListener('visibilitychange', handleVisibility);
     }
 
     return () => {
-      clearTimeout(initTimer);
+      registerRealtimeBroadcaster(null);
       clearInterval(deltaInterval);
       if (typeof window !== 'undefined') {
         window.removeEventListener('online', handleOnline);
-        window.removeEventListener('popstate', handleRouteChange);
+        document.removeEventListener('visibilitychange', handleVisibility);
       }
       timers.forEach((t) => clearTimeout(t));
       timers.clear();

@@ -63,11 +63,12 @@ const BACKUP_TABLES = [
 function parseArgs() {
   const args = process.argv.slice(2);
   const allowProd = args.includes('--allow-prod');
+  const pruneSnapshots = args.includes('--prune-snapshots');
   const outArg = args.find((a) => a.startsWith('--out='));
   const outDir = outArg
     ? path.resolve(outArg.split('=')[1])
     : path.resolve(process.cwd(), 'backups/centralizado-homologacao');
-  return { allowProd, outDir };
+  return { allowProd, pruneSnapshots, outDir };
 }
 
 function sha256(buf) {
@@ -203,7 +204,7 @@ function collectMigrationsSnapshot() {
 }
 
 async function run() {
-  const { allowProd, outDir } = parseArgs();
+  const { allowProd, pruneSnapshots, outDir } = parseArgs();
   const baseUrl = (
     process.env.SUPABASE_URL ||
     'https://fsroaymkuopapwlnknhl.supabase.co'
@@ -229,9 +230,17 @@ async function run() {
   }
 
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const snapshotDir = path.join(outDir, 'snapshots', stamp);
+  const snapshotsRoot = path.join(outDir, 'snapshots');
+  const snapshotSubdir = path.posix.join('snapshots', stamp);
+  const snapshotDir = path.join(snapshotsRoot, stamp);
   const storagePoolDir = path.join(outDir, 'storage-pool-encrypted');
   const storageIndexFile = path.join(outDir, 'manifest-storage-index.json');
+
+  if (pruneSnapshots && fs.existsSync(snapshotsRoot)) {
+    for (const entry of fs.readdirSync(snapshotsRoot)) {
+      fs.rmSync(path.join(snapshotsRoot, entry), { recursive: true, force: true });
+    }
+  }
 
   fs.mkdirSync(snapshotDir, { recursive: true });
   fs.mkdirSync(storagePoolDir, { recursive: true });
@@ -284,7 +293,9 @@ async function run() {
   const dbBundleEnc = encryptBuffer(dbBundlePlain, encryptionKey);
   fs.writeFileSync(path.join(snapshotDir, 'database-auth-rls.enc'), dbBundleEnc);
 
-  // 4. Backup INCREMENTAL de Storage (baixa apenas arquivos novos ou alterados)
+  const keyFingerprint = sha256(Buffer.from(`CRB1-KEY-FP:${encryptionKey}`, 'utf8')).slice(0, 16);
+
+  // 4. Backup INCREMENTAL de Storage (baixa apenas arquivos novos, alterados ou se a chave de criptografia for rotacionada)
   const prevStorageIndex = fs.existsSync(storageIndexFile)
     ? JSON.parse(fs.readFileSync(storageIndexFile, 'utf8'))
     : {};
@@ -307,6 +318,7 @@ async function run() {
       prev &&
       prev.updated_at === rf.updated_at &&
       prev.size === rf.size &&
+      prev.keyFingerprint === keyFingerprint &&
       fs.existsSync(encFullPath);
 
     if (unchanged) {
@@ -319,6 +331,7 @@ async function run() {
         plainBytes: prev.plainBytes,
         sha256: prev.sha256,
         encryptedFile: encFileName,
+        keyFingerprint,
         mode: 'incremental_reused',
       });
       continue;
@@ -350,6 +363,7 @@ async function run() {
       plainBytes: plainBuf.length,
       sha256: fileHash,
       encryptedFile: encFileName,
+      keyFingerprint,
       mode: 'downloaded',
     };
     nextStorageIndex[rf.path] = entry;
@@ -363,6 +377,8 @@ async function run() {
     createdAt: new Date().toISOString(),
     environment: baseUrl.includes(HOMOLOG_REF) ? 'homologacao' : 'producao',
     encryption: 'AES-256-GCM (scrypt)',
+    selfContained: true,
+    snapshotSubdir,
     snapshotDir,
     database: {
       tablesCount: Object.keys(dbTables).length,
@@ -393,7 +409,11 @@ async function run() {
   };
 
   fs.writeFileSync(path.join(snapshotDir, 'manifest-backup.json'), JSON.stringify(manifest, null, 2), 'utf8');
-  fs.writeFileSync(path.join(outDir, 'latest-snapshot.json'), JSON.stringify({ snapshotDir, createdAt: manifest.createdAt }, null, 2), 'utf8');
+  fs.writeFileSync(
+    path.join(outDir, 'latest-snapshot.json'),
+    JSON.stringify({ snapshotSubdir, snapshotDir, createdAt: manifest.createdAt, selfContained: true }, null, 2),
+    'utf8'
+  );
 
   console.log(`✓ Banco: ${manifest.database.tablesCount} tabelas | ${manifest.database.totalRows} registros | ${(totalDbPlainBytes / 1024).toFixed(1)} KB`);
   console.log(`✓ Auth: ${authUsers.length} usuários | RLS: ${migrationsSnapshot.rlsPolicyCount} declarações de política`);

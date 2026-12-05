@@ -9,7 +9,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Plus, FileText, FilePlus, Image, Download, Eye, Trash2, Loader2, UploadCloud, Sparkles, FileCheck, CheckCircle2 } from 'lucide-react';
+import { Plus, FileText, FilePlus, Image, Download, Eye, Trash2, Loader2, UploadCloud, Sparkles, FileCheck, CheckCircle2, Search } from 'lucide-react';
+import { Input } from '@/components/ui/input';
 import EmptyState from '@/components/common/EmptyState';
 import { useDentalSystem } from '@/context/DentalSystemContext';
 import { useSecurityGate } from '@/context/SecurityContext';
@@ -55,7 +56,17 @@ const PatientDocuments = ({ patient }: PatientDocumentsProps) => {
 
   const [showAllDocs, setShowAllDocs] = useState(false);
   const [visibleDocs, setVisibleDocs] = useState(20);
-  const patientDocuments = documentos.filter((d) => d.pacienteId === patient?.id);
+  const [docSearch, setDocSearch] = useState('');
+  const allPatientDocuments = documentos.filter((d) => d.pacienteId === patient?.id);
+  const patientDocuments = docSearch.trim()
+    ? allPatientDocuments.filter((d) => {
+        const q = docSearch.trim().toLowerCase();
+        return (
+          String(d.nome || '').toLowerCase().includes(q) ||
+          String(d.tipo || '').toLowerCase().includes(q)
+        );
+      })
+    : allPatientDocuments;
 
   const handleNewDocument = () => inputRef.current?.click();
 
@@ -444,6 +455,21 @@ const PatientDocuments = ({ patient }: PatientDocumentsProps) => {
       </div>
 
       {uploader}
+
+      {allPatientDocuments.length > 5 && (
+        <div className="relative">
+          <Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={docSearch}
+            onChange={(e) => {
+              setDocSearch(e.target.value);
+              setVisibleDocs(20);
+            }}
+            placeholder="Buscar documento arquivado por nome ou tipo..."
+            className="pl-9"
+          />
+        </div>
+      )}
 
       {patientDocuments.length === 0 ? (
         <EmptyState
