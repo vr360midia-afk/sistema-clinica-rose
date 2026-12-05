@@ -8,3 +8,5 @@ import { PainelContasFinanceirasV4 } from '@/components/financeiro/contas-v4/Pai
 export const ContasBancariasManager: React.FC = () => {
   return <PainelContasFinanceirasV4 />;
 };
+
+export default ContasBancariasManager;
