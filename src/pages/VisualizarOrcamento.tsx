@@ -939,11 +939,17 @@ export default function VisualizarOrcamento() {
                     <div className="space-y-0.5 flex-1 min-w-0">
                       <div className="font-semibold text-foreground truncate">{item.nome}</div>
                       <div className="text-muted-foreground text-[11px]">
-                        Quantidade: {item.quantidade || 1}x • {formatMoney(item.valor)} un.
+                        Quantidade: {item.quantidade || 1}x • {item.bonus ? 'Bônus' : `${formatMoney(item.valor)} un.`}
                       </div>
                     </div>
                     <div className="font-bold text-foreground text-sm shrink-0">
-                      {formatMoney((item.valor || 0) * (item.quantidade || 1))}
+                      {item.bonus ? (
+                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-300/70 dark:border-emerald-700 text-xs font-bold">
+                          Bônus
+                        </span>
+                      ) : (
+                        formatMoney((item.valor || 0) * (item.quantidade || 1))
+                      )}
                     </div>
                   </div>
                 ))}

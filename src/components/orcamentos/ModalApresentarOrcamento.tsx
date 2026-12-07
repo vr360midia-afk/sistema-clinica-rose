@@ -654,7 +654,7 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
         `Segue o orçamento oficial de tratamento da *${configuracoes?.nomeClinica || 'Clínica Odontológica'}*:`,
         `📋 *${orcamento.titulo}*`,
         '',
-        ...orcamento.itens.map((i) => `• ${i.nome} ${i.quantidade > 1 ? `(${i.quantidade}x) ` : ''}— ${formatMoney(i.valor * i.quantidade)}`),
+        ...orcamento.itens.map((i) => `• ${i.nome} ${i.quantidade > 1 ? `(${i.quantidade}x) ` : ''}— ${i.bonus ? '*Bônus*' : formatMoney(i.valor * i.quantidade)}`),
         !orcamento.ocultarValorTotal && desconto > 0 ? `Desconto especial: -${formatMoney(desconto)}` : null,
         !orcamento.ocultarValorTotal ? `*Valor Total: ${formatMoney(total)}*` : `_Opções terapêuticas alternativas — valores discriminados individualmente acima._`,
         '',
@@ -1082,10 +1082,20 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
                           {item.quantidade}x
                         </td>
                         <td className="p-3 text-right text-muted-foreground">
-                          {formatMoney(item.valor)}
+                          {item.bonus ? (
+                            <span className="text-emerald-600 dark:text-emerald-400 font-semibold">Bônus</span>
+                          ) : (
+                            formatMoney(item.valor)
+                          )}
                         </td>
                         <td className="p-3 text-right font-bold text-foreground">
-                          {formatMoney(item.valor * item.quantidade)}
+                          {item.bonus ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
+                              Bônus
+                            </span>
+                          ) : (
+                            formatMoney(item.valor * item.quantidade)
+                          )}
                         </td>
                       </tr>
                     ))}

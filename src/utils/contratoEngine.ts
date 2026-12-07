@@ -120,6 +120,7 @@ export interface ContratoItem {
   quantidade: number;
   valorUnitario: number;
   valorTotal: number;
+  bonus?: boolean;
   denteOuRegiao?: string;
   dente?: string;
 }
@@ -2320,8 +2321,9 @@ export const mapearDadosContrato = ({
   const itensOrcamento: ContratoItem[] = (orcamento?.itens || []).map((item: any) => {
     const nome = String(item?.nome || 'Procedimento odontológico');
     const quantidade = Number(item?.quantidade || 1);
-    const valorUnitario = Number(item?.valorUnitario ?? item?.valor ?? (item?.valorTotal ? item.valorTotal / quantidade : 0));
-    const valorTotal = Number(item?.valorTotal ?? (valorUnitario * quantidade));
+    const isBonus = Boolean(item?.bonus);
+    const valorUnitario = isBonus ? 0 : Number(item?.valorUnitario ?? item?.valor ?? (item?.valorTotal ? item.valorTotal / quantidade : 0));
+    const valorTotal = isBonus ? 0 : Number(item?.valorTotal ?? (valorUnitario * quantidade));
 
     // Detecta menção a dente ou região se presente na descrição (ex.: "Dente 16", "Região anterior")
     const denteMatch = nome.match(/(?:dente|elemento|regi[aã]o)\s*([0-9a-zA-Z\s-]+)/i);
@@ -2333,6 +2335,7 @@ export const mapearDadosContrato = ({
       valor: valorUnitario,
       valorUnitario,
       valorTotal,
+      ...(isBonus ? { bonus: true } : {}),
       denteOuRegiao,
     };
   });
@@ -3924,8 +3927,9 @@ export const gerarHtmlContrato = (snapshot: ContratoSnapshot): string => {
         <tbody>
           ${(orcamento?.itens || []).map((item, idx) => {
     const q = Number(item.quantidade) || 1;
-    const vu = Number(item.valorUnitario ?? (item as any).valor ?? ((item as any).valorTotal ? (item as any).valorTotal / q : 0));
-    const vt = Number((item as any).valorTotal ?? (vu * q));
+    const isBonus = Boolean((item as any).bonus);
+    const vu = isBonus ? 0 : Number(item.valorUnitario ?? (item as any).valor ?? ((item as any).valorTotal ? (item as any).valorTotal / q : 0));
+    const vt = isBonus ? 0 : Number((item as any).valorTotal ?? (vu * q));
     return `
             <tr class="evitar-corte" style="page-break-inside: avoid !important; break-inside: avoid !important;">
               <td class="col-num">${idx + 1}</td>
@@ -3934,8 +3938,8 @@ export const gerarHtmlContrato = (snapshot: ContratoSnapshot): string => {
                 ${item.denteOuRegiao ? `<br/><span style="font-size: 9.5px; color: #4b5563;">Região/Elemento: ${item.denteOuRegiao}</span>` : ''}
               </td>
               <td class="col-num">${q}</td>
-              <td class="col-money">${formatMoney(vu)}</td>
-              <td class="col-money">${formatMoney(vt)}</td>
+              <td class="col-money">${isBonus ? '<strong style="color: #059669;">Bônus</strong>' : formatMoney(vu)}</td>
+              <td class="col-money">${isBonus ? '<strong style="color: #059669;">Bônus</strong>' : formatMoney(vt)}</td>
             </tr>
           `;
   }).join('')}

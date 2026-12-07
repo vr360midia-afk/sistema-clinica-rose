@@ -1877,7 +1877,7 @@ function gerarPdfServidorContrato(snap: any, docClinico?: any): Uint8Array {
       const q = Number(proc.quantidade) || 1;
       const vu = Number(proc.valorUnitario ?? proc.valor ?? (proc.valorTotal ? proc.valorTotal / q : 0));
       const vt = Number(proc.valorTotal ?? (vu * q));
-      const valFmt = vt > 0 ? formatarMoedaBr(vt) : (vu > 0 ? formatarMoedaBr(vu) : (proc.valor ? String(proc.valor) : "Incluso"));
+      const valFmt = proc.bonus ? "Bônus" : (vt > 0 ? formatarMoedaBr(vt) : (vu > 0 ? formatarMoedaBr(vu) : (proc.valor ? String(proc.valor) : "Incluso")));
       pdf.text(valFmt, pageW - margin - 50, y + 10);
       y += 16;
     }

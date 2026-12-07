@@ -29,6 +29,7 @@ export interface OrcamentoItem {
   nome: string;
   quantidade: number;
   valor: number;
+  bonus?: boolean;
 }
 
 export interface Orcamento {
@@ -148,9 +149,14 @@ export const useOrcamentos = (pacienteId?: string) => {
 
   const saveOrcamento = async (o: Partial<Orcamento> & { itens: OrcamentoItem[] }) => {
     if (!user) return;
+    const itensNormalizados: OrcamentoItem[] = (o.itens || []).map((item) =>
+      item.bonus
+        ? { ...item, valor: 0, bonus: true }
+        : { nome: item.nome, quantidade: item.quantidade, valor: item.valor }
+    );
     const descontoCent = reaisParaCentavos(o.desconto || 0);
     const hierarquia = calcularHierarquiaOrcamento({
-      itens: o.itens || [],
+      itens: itensNormalizados,
       descontoGeralCentavos: Math.max(0, descontoCent),
       modoProcedimentos: o.ocultarValorTotal ? 'alternativas' : 'cumulativo',
     });
@@ -160,7 +166,7 @@ export const useOrcamentos = (pacienteId?: string) => {
     const negV3 = extrairNegociacaoV3Direta(o.formasPagamento);
     if (negV3 && negV3.modoProcedimentos === 'cumulativo' && o.status !== 'aprovado') {
       const valCompleta = validarOrcamentoCompletoV3({
-        itens: o.itens || [],
+        itens: itensNormalizados,
         descontoGeralCentavos: descontoCent,
         ocultarValorTotal: Boolean(o.ocultarValorTotal),
         propostas: negV3.propostas || [],
@@ -176,8 +182,8 @@ export const useOrcamentos = (pacienteId?: string) => {
 
     const total = o.ocultarValorTotal
       ? Number(
-          (o.itens || [])
-            .reduce((s, i) => s + (Number(i.valor) || 0) * (Number(i.quantidade) || 1), 0)
+          itensNormalizados
+            .reduce((s, i) => s + (i.bonus ? 0 : (Number(i.valor) || 0) * (Number(i.quantidade) || 1)), 0)
             .toFixed(2)
         )
       : hierarquia.valorFinalOrcamento;
@@ -186,7 +192,7 @@ export const useOrcamentos = (pacienteId?: string) => {
       paciente_id: o.pacienteId ?? pacienteId ?? null,
       paciente_nome: o.pacienteNome ?? null,
       titulo: o.titulo || 'Plano de tratamento',
-      itens: o.itens as never,
+      itens: itensNormalizados as never,
       desconto: centavosParaReais(Math.max(0, descontoCent)),
       total,
       status: o.status || 'rascunho',

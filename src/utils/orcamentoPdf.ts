@@ -16,6 +16,7 @@ interface OrcamentoItemPdf {
   nome: string;
   quantidade: number;
   valor: number;
+  bonus?: boolean;
 }
 
 export interface OrcamentoPdf {
@@ -257,7 +258,11 @@ export const construirHtmlOrcamento = (o: OrcamentoPdf, clinica: ClinicaInfo = {
         ${o.itens
           .map(
             (i) =>
-              `<tr><td>${i.nome || '-'}</td><td>${i.quantidade || 1}</td><td>${money((i.valor || 0) * (i.quantidade || 1))}</td></tr>`
+              `<tr><td>${i.nome || '-'}</td><td>${i.quantidade || 1}</td><td>${
+                i.bonus
+                  ? '<span style="color: #059669; font-weight: 700;">Bônus</span>'
+                  : money((i.valor || 0) * (i.quantidade || 1))
+              }</td></tr>`
           )
           .join('')}
       </tbody>

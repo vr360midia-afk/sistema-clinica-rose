@@ -138,8 +138,14 @@ export const ModalRevisaoItensOrcamento: React.FC<Props> = ({
                         <span>Quantidade: {item.quantidade}</span>
                         <span>•</span>
                         <span>
-                          Valor: R${' '}
-                          {item.valor.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                          {(item as any).bonus ? (
+                            <span className="text-emerald-600 dark:text-emerald-400 font-semibold">Valor: Bônus</span>
+                          ) : (
+                            <>
+                              Valor: R${' '}
+                              {item.valor.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                            </>
+                          )}
                         </span>
                         {item.dente_regiao && (
                           <>

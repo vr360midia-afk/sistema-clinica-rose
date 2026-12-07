@@ -2533,8 +2533,9 @@ export default function AssinarContrato() {
                 <tbody className="divide-y divide-border">
                   {snapshot.orcamento.itens.map((item, idx) => {
                     const q = Number(item.quantidade) || 1;
-                    const vu = Number(item.valorUnitario ?? (item as any).valor ?? ((item as any).valorTotal ? (item as any).valorTotal / q : 0));
-                    const vt = Number((item as any).valorTotal ?? (vu * q));
+                    const isBonus = Boolean((item as any).bonus);
+                    const vu = isBonus ? 0 : Number(item.valorUnitario ?? (item as any).valor ?? ((item as any).valorTotal ? (item as any).valorTotal / q : 0));
+                    const vt = isBonus ? 0 : Number((item as any).valorTotal ?? (vu * q));
                     return (
                       <tr key={idx} className="hover:bg-slate-50/50 dark:hover:bg-slate-900/50">
                         <td className="p-2 sm:p-3 font-medium text-slate-800 dark:text-slate-200 break-words">{item.nome}</td>
@@ -2542,7 +2543,13 @@ export default function AssinarContrato() {
                           {q}x {item.denteOuRegiao ? `(${item.denteOuRegiao})` : ''}
                         </td>
                         <td className="p-2 sm:p-3 text-right font-semibold text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                          {formatMoney(vt)}
+                          {isBonus ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
+                              Bônus
+                            </span>
+                          ) : (
+                            formatMoney(vt)
+                          )}
                         </td>
                       </tr>
                     );

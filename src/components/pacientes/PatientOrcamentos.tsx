@@ -7,7 +7,7 @@ import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { ClipboardList, Plus, Trash2, Ban, MessageCircle, Check, X, Handshake, FileText, Pencil, FileSignature, Sparkles, CalendarDays, Link as LinkIcon, Layers, CreditCard, Wallet, CheckCircle2, RefreshCw, Search, ChevronsUpDown, Calculator, Eye, DollarSign, Lock, AlertCircle, AlertTriangle, Clock, Download, ExternalLink, ShieldCheck, Loader2 } from 'lucide-react';
+import { ClipboardList, Plus, Trash2, Ban, MessageCircle, Check, X, Handshake, FileText, Pencil, FileSignature, Sparkles, CalendarDays, Link as LinkIcon, Layers, CreditCard, Wallet, CheckCircle2, RefreshCw, Search, ChevronsUpDown, Calculator, Eye, DollarSign, Lock, AlertCircle, AlertTriangle, Clock, Download, ExternalLink, ShieldCheck, Loader2, Gift } from 'lucide-react';
 import { ModalExcluirRegistroFinanceiro } from '@/components/financeiro/ModalExcluirRegistroFinanceiro';
 import { supabase } from '@/integrations/supabase/client';
 import ModalApresentarOrcamento from '@/components/orcamentos/ModalApresentarOrcamento';
@@ -2152,7 +2152,7 @@ const PatientOrcamentos = ({ patient }: Props) => {
       `Segue a proposta de tratamento odontológico da *${configuracoes?.nomeClinica || 'Clínica Odontológica'}*:`,
       `📋 *${o.titulo}*`,
       '',
-      ...o.itens.map((i) => `• ${i.nome} ${i.quantidade > 1 ? `(${i.quantidade}x) ` : ''}— ${formatMoney(i.valor * i.quantidade)}`),
+      ...o.itens.map((i) => `• ${i.nome} ${i.quantidade > 1 ? `(${i.quantidade}x) ` : ''}— ${i.bonus ? '*Bônus*' : formatMoney(i.valor * i.quantidade)}`),
       ...(o.ocultarValorTotal
         ? ['💡 *Proposta com opções alternativas para o mesmo protocolo (valores discriminados individualmente por opção acima).*']
         : [
@@ -2233,7 +2233,7 @@ const PatientOrcamentos = ({ patient }: Props) => {
 
     const linhas = [
       `*${o.titulo}*`,
-      ...o.itens.map((i) => `• ${i.nome} ${i.quantidade > 1 ? `(${i.quantidade}x) ` : ''}— ${formatMoney(i.valor * i.quantidade)}`),
+      ...o.itens.map((i) => `• ${i.nome} ${i.quantidade > 1 ? `(${i.quantidade}x) ` : ''}— ${i.bonus ? '*Bônus*' : formatMoney(i.valor * i.quantidade)}`),
       ...(o.ocultarValorTotal
         ? ['💡 *Proposta com opções alternativas para o mesmo protocolo (valores discriminados por opção).*']
         : [
@@ -2687,8 +2687,17 @@ const PatientOrcamentos = ({ patient }: Props) => {
                 )}
                 <ul className="text-xs text-muted-foreground space-y-0.5">
                   {(o.itens || []).map((i, idx) => (
-                    <li key={idx}>
-                      {i.nome} {i.quantidade > 1 ? `(${i.quantidade}x)` : ''} — {formatMoney(i.valor * i.quantidade)}
+                    <li key={idx} className="flex items-center gap-1.5 flex-wrap">
+                      <span>
+                        {i.nome} {i.quantidade > 1 ? `(${i.quantidade}x)` : ''} —
+                      </span>
+                      {i.bonus ? (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-semibold text-[11px]">
+                          Bônus
+                        </span>
+                      ) : (
+                        <span>{formatMoney(i.valor * i.quantidade)}</span>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -3490,13 +3499,13 @@ const PatientOrcamentos = ({ patient }: Props) => {
 
             <div className="space-y-2">
               {itens.map((i, idx) => (
-                <div key={idx} className="flex items-center gap-2">
+                <div key={idx} className="flex items-center gap-1.5 sm:gap-2 flex-wrap sm:flex-nowrap">
                   <Input
                     value={i.nome}
                     onChange={(e) =>
                       setItens((prev) => prev.map((x, k) => (k === idx ? { ...x, nome: e.target.value } : x)))
                     }
-                    className="flex-1"
+                    className="flex-1 min-w-[140px]"
                   />
                   <Input
                     type="number"
@@ -3507,20 +3516,61 @@ const PatientOrcamentos = ({ patient }: Props) => {
                         prev.map((x, k) => (k === idx ? { ...x, quantidade: Number(e.target.value) || 1 } : x))
                       )
                     }
-                    className="w-16"
+                    className="w-16 shrink-0"
                   />
-                  <CampoMoedaBRL
-                    valueCentavos={reaisParaCentavos(i.valor)}
-                    onChangeCentavos={(centavos) =>
+                  {i.bonus ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setItens((prev) =>
+                          prev.map((x, k) => (k === idx ? { ...x, bonus: false } : x))
+                        )
+                      }
+                      title="Item marcado como Bônus. Clique para informar um valor em R$"
+                      className="w-36 shrink-0 h-9 px-3 rounded-md border border-emerald-400/80 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 font-bold text-sm flex items-center justify-center gap-1.5 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition-colors"
+                    >
+                      <Gift className="h-3.5 w-3.5 shrink-0" />
+                      <span>Bônus</span>
+                    </button>
+                  ) : (
+                    <CampoMoedaBRL
+                      valueCentavos={reaisParaCentavos(i.valor)}
+                      onChangeCentavos={(centavos) =>
+                        setItens((prev) =>
+                          prev.map((x, k) => (k === idx ? { ...x, valor: centavosParaReais(centavos) } : x))
+                        )
+                      }
+                      vazioQuandoZero={true}
+                      wrapperClassName="w-36 shrink-0"
+                      className="h-9 text-sm font-semibold"
+                    />
+                  )}
+                  <Button
+                    type="button"
+                    variant={i.bonus ? 'default' : 'outline'}
+                    size="sm"
+                    onClick={() =>
                       setItens((prev) =>
-                        prev.map((x, k) => (k === idx ? { ...x, valor: centavosParaReais(centavos) } : x))
+                        prev.map((x, k) =>
+                          k === idx
+                            ? x.bonus
+                              ? { ...x, bonus: false }
+                              : { ...x, bonus: true, valor: 0 }
+                            : x
+                        )
                       )
                     }
-                    vazioQuandoZero={true}
-                    wrapperClassName="w-36 shrink-0"
-                    className="h-9 text-sm font-semibold"
-                  />
-                  <Button variant="ghost" size="icon" onClick={() => setItens((prev) => prev.filter((_, k) => k !== idx))}>
+                    title={i.bonus ? 'Remover marcação de Bônus e digitar valor' : 'Marcar este procedimento como Bônus (sem cobrança)'}
+                    className={`h-9 px-2.5 text-xs font-semibold shrink-0 gap-1 ${
+                      i.bonus
+                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600'
+                        : 'text-muted-foreground hover:text-emerald-700 hover:border-emerald-400 hover:bg-emerald-50/70 dark:hover:bg-emerald-950/40'
+                    }`}
+                  >
+                    <Gift className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Bônus</span>
+                  </Button>
+                  <Button variant="ghost" size="icon" className="shrink-0" onClick={() => setItens((prev) => prev.filter((_, k) => k !== idx))}>
                     <Trash2 className="h-4 w-4 text-destructive" />
                   </Button>
                 </div>
