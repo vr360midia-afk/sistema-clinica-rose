@@ -28,7 +28,7 @@ function isRotaPublicaDocumento(pathname) {
 }
 
 export async function onRequest(context) {
-  const { request, next } = context;
+  const { request, next, env } = context;
   const method = request.method.toUpperCase();
 
   // Apenas GET e HEAD podem retornar HTML para navegadores e crawlers (WhatsApp/Meta/Telegram)
@@ -42,7 +42,26 @@ export async function onRequest(context) {
     return next();
   }
 
-  const response = await next();
+  let response = await next();
+
+  // Em Cloudflare Pages, quando public/404.html existe, rotas SPA profundas (ex.: /:slug/contrato/:id)
+  // retornam 404 no next() antes de _redirects. Buscamos /index.html via ASSETS para responder HTTP 200
+  // imediatamente com o HTML completo + Open Graph (essencial para o crawler do WhatsApp).
+  if (response.status === 404 && env && env.ASSETS) {
+    const indexReq = new Request(new URL("/index.html", url.origin).toString(), {
+      method: "GET",
+      headers: request.headers,
+    });
+    const indexResp = await env.ASSETS.fetch(indexReq);
+    if (indexResp && indexResp.status === 200) {
+      response = new Response(indexResp.body, {
+        status: 200,
+        statusText: "OK",
+        headers: indexResp.headers,
+      });
+    }
+  }
+
   const contentType = response.headers.get("content-type") || "";
   if (!contentType.toLowerCase().includes("text/html")) {
     return response;
