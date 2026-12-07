@@ -1,0 +1,121 @@
+/**
+ * Cloudflare Pages Middleware — Open Graph V4.0.2 (Prévia de Compartilhamento WhatsApp)
+ *
+ * Responsabilidade exclusiva:
+ * - Garantir URLs absolutas válidas (https://<host>/og-share-v402.jpg) em og:image,
+ *   og:image:secure_url e twitter:image no HTML inicial (exigido pelo crawler do WhatsApp).
+ * - Sanitizar og:url para `${origin}/`, garantindo ZERO exposição de tokens, nomes de
+ *   pacientes, valores ou procedimentos nos metadados Open Graph (conformidade LGPD).
+ * - Em rotas públicas de contratos e orçamentos (atuais e legadas), alinhar também <title>
+ *   e <meta name="description"> no HTML inicial ao layout aprovado V4.0.2.
+ * - Zero chamadas ao Supabase, zero banco de dados, zero aumento de egress.
+ */
+
+const OG_TITLE = "Seu novo sorriso começa aqui! ✨";
+const OG_DESCRIPTION =
+  "Cada grande transformação começa com uma decisão. Acesse seu documento e dê mais um passo rumo à realização do seu sonho.";
+const OG_IMAGE_PATH = "/og-share-v402.jpg";
+
+function isRotaPublicaDocumento(pathname) {
+  const p = String(pathname || "").toLowerCase();
+  return (
+    /(?:^|\/)contrato(?:\/|$|-)/.test(p) ||
+    /(?:^|\/)orcamento(?:\/|$|-)/.test(p) ||
+    /(?:^|\/)assinar-contrato/.test(p) ||
+    /(?:^|\/)assinatura-?do-?contrato/.test(p) ||
+    /(?:^|\/)visualizar-orcamento/.test(p)
+  );
+}
+
+export async function onRequest(context) {
+  const { request, next } = context;
+  const method = request.method.toUpperCase();
+
+  // Apenas GET e HEAD podem retornar HTML para navegadores e crawlers (WhatsApp/Meta/Telegram)
+  if (method !== "GET" && method !== "HEAD") {
+    return next();
+  }
+
+  const url = new URL(request.url);
+  // Ignora diretamente arquivos estáticos com extensão conhecida (JS, CSS, imagens, fontes, etc.)
+  if (/\.(?:js|mjs|css|map|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|eot|pdf|json|webmanifest|txt|xml)$/i.test(url.pathname)) {
+    return next();
+  }
+
+  const response = await next();
+  const contentType = response.headers.get("content-type") || "";
+  if (!contentType.toLowerCase().includes("text/html")) {
+    return response;
+  }
+
+  const origin = url.origin;
+  const absoluteOgImage = `${origin}${OG_IMAGE_PATH}`;
+  const sanitizedOgUrl = `${origin}/`;
+  const isDocPublico = isRotaPublicaDocumento(url.pathname);
+
+  let rewriter = new HTMLRewriter()
+    .on('meta[property="og:url"]', {
+      element(el) {
+        el.setAttribute("content", sanitizedOgUrl);
+      },
+    })
+    .on('meta[property="og:title"]', {
+      element(el) {
+        el.setAttribute("content", OG_TITLE);
+      },
+    })
+    .on('meta[property="og:description"]', {
+      element(el) {
+        el.setAttribute("content", OG_DESCRIPTION);
+      },
+    })
+    .on('meta[property="og:image"]', {
+      element(el) {
+        el.setAttribute("content", absoluteOgImage);
+      },
+    })
+    .on('meta[property="og:image:secure_url"]', {
+      element(el) {
+        el.setAttribute("content", absoluteOgImage);
+      },
+    })
+    .on('meta[name="twitter:title"]', {
+      element(el) {
+        el.setAttribute("content", OG_TITLE);
+      },
+    })
+    .on('meta[name="twitter:description"]', {
+      element(el) {
+        el.setAttribute("content", OG_DESCRIPTION);
+      },
+    })
+    .on('meta[name="twitter:image"]', {
+      element(el) {
+        el.setAttribute("content", absoluteOgImage);
+      },
+    });
+
+  if (isDocPublico) {
+    rewriter = rewriter
+      .on("title", {
+        element(el) {
+          el.setInnerContent(OG_TITLE);
+        },
+      })
+      .on('meta[name="description"]', {
+        element(el) {
+          el.setAttribute("content", OG_DESCRIPTION);
+        },
+      });
+  }
+
+  const rewritten = rewriter.transform(response);
+  // Preserva headers e evita exposição de querystring com token em headers de referência
+  const newHeaders = new Headers(rewritten.headers);
+  newHeaders.set("Referrer-Policy", "no-referrer");
+  return new Response(rewritten.body, {
+    status: rewritten.status,
+    statusText: rewritten.statusText,
+    headers: newHeaders,
+  });
+}
