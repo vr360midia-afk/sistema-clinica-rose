@@ -1784,9 +1784,39 @@ export default function AssinarContrato() {
     return false;
   }, [snapshot]);
 
-  // Se a entrada já está paga/quitada, NÃO deve cobrar a entrada novamente no link de assinatura
+  // Detecta com precisão se a forma de pagamento acordada no contrato realmente inclui PIX
+  const temPixNoContrato = useMemo(() => {
+    const fin = snapshot?.financeiro;
+    if (!fin) return false;
+
+    const formaPagTexto = String(fin.formaPagamento || '');
+    const parcelas = Array.isArray(fin.parcelas) ? fin.parcelas : [];
+
+    if (parcelas.length > 0) {
+      return parcelas.some((p) => {
+        const isCartao = isMetodoCartao(p.metodo, p.descricao) || Boolean(p.vencimento && /fatura/i.test(p.vencimento));
+        const isBoleto = isMetodoBoleto(p.metodo, p.descricao);
+        const isDinheiro = /dinheiro|esp[eé]cie/i.test(p.metodo || '') || /dinheiro|esp[eé]cie/i.test(p.descricao || '');
+        const isOutroNaoPix = /capim|transfer[eê]ncia|parceria|cortesia/i.test(p.metodo || '');
+        if (isCartao || isBoleto || isDinheiro || isOutroNaoPix) return false;
+        return (
+          isMetodoPix(p.metodo, p.descricao) ||
+          ((!p.metodo || p.metodo === 'A combinar') && /\bpix\b/i.test(formaPagTexto))
+        );
+      });
+    }
+
+    const formasV3 = (fin as any)?.propostaV3?.formas || (fin as any)?.condicaoEscolhida?.propostaV3?.formas;
+    if (Array.isArray(formasV3) && formasV3.length > 0) {
+      return formasV3.some((f: any) => String(f?.meio || '').toLowerCase() === 'pix');
+    }
+
+    return isMetodoPix(fin.metodoParcelamento, formaPagTexto) || /\bpix\b/i.test(formaPagTexto);
+  }, [snapshot]);
+
+  // Se a entrada já está paga/quitada ou o contrato não possui PIX, NÃO deve exibir/cobrar PIX no topo
   const valorPixContrato = useMemo(() => {
-    if (!snapshot?.financeiro) return 0;
+    if (!snapshot?.financeiro || !temPixNoContrato) return 0;
     if (isContratoQuitado) return 0;
 
     // Se a entrada está quitada/paga:
@@ -1808,7 +1838,17 @@ export default function AssinarContrato() {
     }
 
     if (snapshot.financeiro.entrada && snapshot.financeiro.entrada > 0) {
-      return snapshot.financeiro.entrada;
+      const parcelas = snapshot.financeiro.parcelas || [];
+      const parcEntrada = parcelas.find((p) => /entrada|sinal/i.test(p.descricao || '')) || parcelas[0];
+      const entradaEhPix = parcEntrada
+        ? !isMetodoCartao(parcEntrada.metodo, parcEntrada.descricao) &&
+          !isMetodoBoleto(parcEntrada.metodo, parcEntrada.descricao) &&
+          !/dinheiro/i.test(parcEntrada.metodo || '') &&
+          isMetodoPix(parcEntrada.metodo, parcEntrada.descricao)
+        : /\bpix\b/i.test(snapshot.financeiro.formaPagamento || '');
+      if (entradaEhPix) {
+        return snapshot.financeiro.entrada;
+      }
     }
 
     // Se todo o contrato for via PIX (ex: à vista ou parcelado exclusivamente no PIX) sem boleto ou cartão
@@ -1820,7 +1860,7 @@ export default function AssinarContrato() {
     }
 
     return 0;
-  }, [snapshot, isEntradaPaga, isContratoQuitado, totalContrato]);
+  }, [snapshot, temPixNoContrato, isEntradaPaga, isContratoQuitado, totalContrato]);
 
   const payloadPixContrato = useMemo(() => {
     if (!snapshot?.clinica?.chavePix || valorPixContrato <= 0) return '';
@@ -2309,8 +2349,8 @@ export default function AssinarContrato() {
               </div>
             )}
 
-            {/* Chave PIX Oficial da Clínica */}
-            {snapshot?.clinica?.chavePix && (
+            {/* Chave PIX Oficial da Clínica (exibida exclusivamente quando houver PIX na forma de pagamento) */}
+            {temPixNoContrato && snapshot?.clinica?.chavePix && (
               <div className="mt-3 p-3.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
                   <div className="p-2 rounded bg-emerald-100 dark:bg-emerald-900 text-emerald-700 dark:text-emerald-300">
@@ -2395,9 +2435,13 @@ export default function AssinarContrato() {
               <div className="mt-3 border rounded-xl overflow-hidden bg-white dark:bg-slate-900 shadow-xs border-blue-200/80 dark:border-blue-900/60">
                 <div className="bg-slate-100/90 dark:bg-slate-800/90 px-4 py-2.5 border-b border-border flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <QrCode className="h-4 w-4 text-primary" />
+                    {temPixNoContrato ? (
+                      <QrCode className="h-4 w-4 text-primary" />
+                    ) : (
+                      <CreditCard className="h-4 w-4 text-primary" />
+                    )}
                     <span className="font-semibold text-xs text-slate-800 dark:text-slate-100 uppercase tracking-wide">
-                      Cronograma de Pagamento & PIX por Parcela
+                      {temPixNoContrato ? 'Cronograma de Pagamento & PIX por Parcela' : 'Cronograma de Pagamento'}
                     </span>
                   </div>
                   <span className="text-[11px] text-muted-foreground font-medium">
