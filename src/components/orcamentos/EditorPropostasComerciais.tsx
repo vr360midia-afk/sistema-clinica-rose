@@ -413,8 +413,8 @@ export const EditorPropostasComerciais: React.FC<EditorPropostasComerciaisProps>
 
                   {/* Hierarquia Oficial da Proposta: Base do Orçamento -> Desconto / Acréscimo -> Valor Final Calculado + Botão Ajustar Valor */}
                   <div className="rounded-xl border border-border/80 bg-muted/20 p-2.5 space-y-2.5">
-                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
-                      <div className="sm:col-span-3 space-y-1">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end">
+                      <div className="space-y-1">
                         <Label className="text-[10.5px] text-muted-foreground">Valor do orçamento</Label>
                         <div className="h-8 px-2.5 rounded-md border border-border/70 bg-muted/50 flex items-center justify-between text-xs font-bold text-foreground">
                           <span className="text-[10px] text-muted-foreground font-normal">Base</span>
@@ -424,7 +424,30 @@ export const EditorPropostasComerciais: React.FC<EditorPropostasComerciaisProps>
                         </div>
                       </div>
 
-                      <div className="sm:col-span-4 space-y-1">
+                      <div className="space-y-1">
+                        <Label className="text-[10.5px] font-bold text-primary">
+                          Valor final negociado (automático)
+                        </Label>
+                        <div className="h-8 px-2.5 rounded-md border border-primary/40 bg-primary/5 flex items-center justify-between gap-2">
+                          <span className="text-xs sm:text-sm font-black text-primary tabular-nums truncate">
+                            {formatarCentavos(prop.valorFinalCentavos)}
+                          </span>
+                          {!bloqueada && !isAjustando && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => abrirAjusteValor(prop)}
+                              className="h-6 px-2 text-[10px] gap-1 shrink-0 border-primary/40 text-primary hover:bg-primary/10"
+                            >
+                              <SlidersHorizontal className="h-3 w-3" />
+                              Ajustar valor
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1">
                         <div className="flex items-center justify-between">
                           <Label className="text-[10.5px]">Desconto da proposta (R$ / %)</Label>
                           {!bloqueada && prop.descontoCentavos > 0 && (
@@ -475,9 +498,9 @@ export const EditorPropostasComerciais: React.FC<EditorPropostasComerciaisProps>
                         </div>
                       </div>
 
-                      <div className="sm:col-span-2 space-y-1">
+                      <div className="space-y-1">
                         <div className="flex items-center justify-between">
-                          <Label className="text-[10.5px]">Acréscimo</Label>
+                          <Label className="text-[10.5px]">Acréscimo (R$)</Label>
                           {!bloqueada && prop.acrescimoCentavos > 0 && (
                             <button
                               type="button"
@@ -502,29 +525,6 @@ export const EditorPropostasComerciais: React.FC<EditorPropostasComerciaisProps>
                           }
                           className="h-8 text-xs"
                         />
-                      </div>
-
-                      <div className="sm:col-span-3 space-y-1">
-                        <Label className="text-[10.5px] font-bold text-primary">
-                          Valor final negociado (automático)
-                        </Label>
-                        <div className="h-8 px-2.5 rounded-md border border-primary/40 bg-primary/5 flex items-center justify-between gap-2">
-                          <span className="text-xs sm:text-sm font-black text-primary tabular-nums">
-                            {formatarCentavos(prop.valorFinalCentavos)}
-                          </span>
-                          {!bloqueada && !isAjustando && (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              onClick={() => abrirAjusteValor(prop)}
-                              className="h-6 px-2 text-[10px] gap-1 border-primary/40 text-primary hover:bg-primary/10"
-                            >
-                              <SlidersHorizontal className="h-3 w-3" />
-                              Ajustar valor
-                            </Button>
-                          )}
-                        </div>
                       </div>
                     </div>
 
