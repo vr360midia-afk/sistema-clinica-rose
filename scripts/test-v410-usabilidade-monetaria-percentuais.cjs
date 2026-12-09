@@ -613,13 +613,21 @@ async function runPart2RealBrowserTests() {
     );
 
     await client.eval(`
-      const cards = Array.from(document.querySelectorAll('div')).filter(d => d.innerText && d.innerText.includes('Lentes em Resina + Clareamento'));
+      const titleEl = Array.from(document.querySelectorAll('h3, h4, p, span, div')).find(
+        el => el.children.length === 0 && /Plano Rascunho Demonstra|Lentes em Resina \+ Clareamento/i.test(el.textContent || '')
+      );
+      let node = titleEl;
+      for (let i = 0; i < 8 && node; i++) {
+        const txt = node.innerText || '';
+        const btn = Array.from(node.querySelectorAll('button')).find(b => /editar/i.test(b.textContent || '') || /editar/i.test(b.getAttribute('title') || ''));
+        if (btn && !/\\bAprovado\\b/.test(txt)) { btn.click(); return true; }
+        node = node.parentElement;
+      }
+      const cards = Array.from(document.querySelectorAll('div')).filter(d => d.innerText && d.innerText.includes('Lentes em Resina + Clareamento') && !/\\bAprovado\\b/.test(d.innerText));
       for (const c of cards.reverse()) {
         const btn = Array.from(c.querySelectorAll('button')).find(b => /editar/i.test(b.textContent || '') || /editar/i.test(b.getAttribute('title') || ''));
         if (btn) { btn.click(); return true; }
       }
-      const anyEdit = Array.from(document.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Editar');
-      if (anyEdit) { anyEdit.click(); return true; }
       return false;
     `);
     await waitFor(
@@ -1007,10 +1015,15 @@ async function runPart2RealBrowserTests() {
       'Card orçamento após reload'
     );
     await client.eval(`
-      const cards = Array.from(document.querySelectorAll('div')).filter(d => d.innerText && d.innerText.includes('Lentes em Resina + Clareamento'));
-      for (const c of cards.reverse()) {
-        const btn = Array.from(c.querySelectorAll('button')).find(b => /editar/i.test(b.textContent || '') || /editar/i.test(b.getAttribute('title') || ''));
-        if (btn) { btn.click(); return true; }
+      const titleEl = Array.from(document.querySelectorAll('h3, h4, p, span, div')).find(
+        el => el.children.length === 0 && /Plano Rascunho Demonstra|Lentes em Resina \+ Clareamento/i.test(el.textContent || '')
+      );
+      let node = titleEl;
+      for (let i = 0; i < 8 && node; i++) {
+        const txt = node.innerText || '';
+        const btn = Array.from(node.querySelectorAll('button')).find(b => /editar/i.test(b.textContent || '') || /editar/i.test(b.getAttribute('title') || ''));
+        if (btn && !/\\bAprovado\\b/.test(txt)) { btn.click(); return true; }
+        node = node.parentElement;
       }
       return false;
     `);
