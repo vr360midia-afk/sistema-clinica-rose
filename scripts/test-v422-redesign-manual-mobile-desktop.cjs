@@ -149,15 +149,27 @@ async function openLoggedSession({ width, height, mobile, userAgent, port, label
 
   await client.send('Page.navigate', { url: `${PREVIEW_URL}/auth` });
   await waitFor(() => client.eval(`return Boolean(document.querySelector('input[type="email"]'));`), 25000, 'Login');
-  await sleep(800);
-  await client.eval(`document.querySelector('input[type="email"]')?.focus();`);
+  await sleep(1000);
+  await client.eval(`
+    const e = document.querySelector('input[type="email"]');
+    if (e) { e.click(); e.focus(); e.select(); }
+  `);
   await client.send('Input.insertText', { text: DEMO_EMAIL });
-  await sleep(100);
-  await client.eval(`document.querySelector('input[type="password"]')?.focus();`);
-  await client.send('Input.insertText', { text: DEMO_PASSWORD });
   await sleep(150);
+  await client.eval(`
+    const p = document.querySelector('input[type="password"]');
+    if (p) { p.click(); p.focus(); p.select(); }
+  `);
+  await client.send('Input.insertText', { text: DEMO_PASSWORD });
+  await sleep(200);
   await client.eval(`document.querySelector('button[type="submit"]')?.click();`);
-  await waitFor(() => client.eval(`return !location.pathname.includes('/auth') && (document.body?.innerText?.length || 0) > 80;`), 25000, 'Pós-login');
+  try {
+    await waitFor(() => client.eval(`return !location.pathname.includes('/auth') && (document.body?.innerText?.length || 0) > 80;`), 25000, 'Pós-login');
+  } catch (err) {
+    const diag = await client.eval(`return { url: location.href, emailVal: document.querySelector('input[type="email"]')?.value, passLen: document.querySelector('input[type="password"]')?.value?.length, body: (document.body?.innerText || '').slice(0, 400) };`);
+    console.error('DIAGNÓSTICO PÓS-LOGIN:', JSON.stringify(diag));
+    throw err;
+  }
 
   await client.send('Page.navigate', { url: `${PREVIEW_URL}/pacientes?id=${DEMO_PATIENT_ID}` });
   await waitFor(() => client.eval(`return Boolean(Array.from(document.querySelectorAll('[role="tab"]')).find(b => /or[cç]amentos/i.test(b.textContent || '')));`), 25000, 'Aba Orçamentos');
@@ -185,15 +197,26 @@ async function runTests() {
   const desk = await openLoggedSession({ width: 1366, height: 950, mobile: false, port: 9281, label: 'desk_v422' });
   try {
     // Abre edição do orçamento em rascunho de R$ 5.000,00 para validar edição + novos 4 blocos + confirmação de substituição
+    await waitFor(
+      () => desk.client.eval(`return Boolean(document.body?.innerText?.includes('Lentes em Resina + Clareamento'));`),
+      15000,
+      'Card do orçamento de demonstração'
+    );
     await desk.client.eval(`
       const titleEl = Array.from(document.querySelectorAll('h3, h4, p, span, div')).find(
-        el => el.children.length === 0 && /Plano Rascunho Demonstra/i.test(el.textContent || '')
+        el => el.children.length === 0 && /Plano Rascunho Demonstra|Lentes em Resina \\+ Clareamento/i.test(el.textContent || '')
       );
       let node = titleEl;
       for (let i = 0; i < 8 && node; i++) {
-        const btn = Array.from(node.querySelectorAll('button')).find(b => /editar/i.test(b.textContent || ''));
-        if (btn && !/\\bAprovado\\b/.test(node.innerText || '')) { btn.click(); return true; }
+        const txt = node.innerText || '';
+        const btn = Array.from(node.querySelectorAll('button')).find(b => /editar/i.test(b.textContent || '') || /editar/i.test(b.getAttribute('title') || ''));
+        if (btn && !/\\bAprovado\\b/.test(txt)) { btn.click(); return true; }
         node = node.parentElement;
+      }
+      const cards = Array.from(document.querySelectorAll('div')).filter(d => d.innerText && d.innerText.includes('Lentes em Resina + Clareamento') && !/\\bAprovado\\b/.test(d.innerText));
+      for (const c of cards.reverse()) {
+        const btn = Array.from(c.querySelectorAll('button')).find(b => /editar/i.test(b.textContent || '') || /editar/i.test(b.getAttribute('title') || ''));
+        if (btn) { btn.click(); return true; }
       }
       return false;
     `);
@@ -350,15 +373,26 @@ async function runTests() {
   for (const vp of mobileViewports) {
     const sess = await openLoggedSession({ width: vp.w, height: vp.h, mobile: true, userAgent: vp.ua, port: portBase++, label: vp.label });
     try {
+      await waitFor(
+        () => sess.client.eval(`return Boolean(document.body?.innerText?.includes('Lentes em Resina + Clareamento'));`),
+        15000,
+        `Card orçamento ${vp.w}px`
+      );
       await sess.client.eval(`
         const titleEl = Array.from(document.querySelectorAll('h3, h4, p, span, div')).find(
-          el => el.children.length === 0 && /Plano Rascunho Demonstra/i.test(el.textContent || '')
+          el => el.children.length === 0 && /Plano Rascunho Demonstra|Lentes em Resina \\+ Clareamento/i.test(el.textContent || '')
         );
         let node = titleEl;
         for (let i = 0; i < 8 && node; i++) {
-          const btn = Array.from(node.querySelectorAll('button')).find(b => /editar/i.test(b.textContent || ''));
-          if (btn && !/\\bAprovado\\b/.test(node.innerText || '')) { btn.click(); return true; }
+          const txt = node.innerText || '';
+          const btn = Array.from(node.querySelectorAll('button')).find(b => /editar/i.test(b.textContent || '') || /editar/i.test(b.getAttribute('title') || ''));
+          if (btn && !/\\bAprovado\\b/.test(txt)) { btn.click(); return true; }
           node = node.parentElement;
+        }
+        const cards = Array.from(document.querySelectorAll('div')).filter(d => d.innerText && d.innerText.includes('Lentes em Resina + Clareamento') && !/\\bAprovado\\b/.test(d.innerText));
+        for (const c of cards.reverse()) {
+          const btn = Array.from(c.querySelectorAll('button')).find(b => /editar/i.test(b.textContent || '') || /editar/i.test(b.getAttribute('title') || ''));
+          if (btn) { btn.click(); return true; }
         }
         return false;
       `);

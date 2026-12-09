@@ -556,7 +556,9 @@ export const ConstrutorPagamentoUniversal: React.FC<ConstrutorPagamentoUniversal
           const ehCartao = isMeioCartao(forma.meio);
           const temCronograma = isMeioComCronogramaParcelas(forma.meio);
           const mostrarVencimentos = Boolean(cronogramaAberto[forma.id]);
-          const valDatas = temCronograma ? validarCronogramaDatasForma(forma) : { valido: true, erros: [], avisos: [] };
+          const valDatas = temCronograma
+            ? validarCronogramaDatasForma(forma)
+            : { temAvisos: false, datasDuplicadas: [], foraDeOrdem: [], avisos: [] };
 
           const percAtual =
             forma.percentualSobreProposta != null
@@ -947,10 +949,10 @@ export const ConstrutorPagamentoUniversal: React.FC<ConstrutorPagamentoUniversal
                         )}
                       </div>
 
-                      {!valDatas.valido && (
+                      {valDatas.temAvisos && valDatas.avisos.length > 0 && (
                         <div className="text-[11px] text-amber-600 dark:text-amber-400 flex items-center gap-1.5">
                           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                          <span>{valDatas.erros[0] || valDatas.avisos[0]}</span>
+                          <span>{valDatas.avisos[0]}</span>
                         </div>
                       )}
 
