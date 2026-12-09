@@ -1,4 +1,11 @@
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { broadcastTableChange } from '@/lib/queryClient';
+import {
+  selecionarContratosDoOrcamento,
+  resolverEstadoFluxoContratual,
+} from '@/utils/contratoStatusOficial';
+import { MobileBottomSheet, StatusPill } from '@/components/mobile/MobileDesignSystem';
 import {
   Dialog,
   DialogContent,
@@ -55,6 +62,12 @@ import {
   MapPin,
   Trash2,
   ShieldAlert,
+  MoreHorizontal,
+  ZoomIn,
+  ZoomOut,
+  ArrowUp,
+  ArrowDown,
+  ChevronLeft,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
@@ -142,14 +155,30 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
   const { configContrato, autorizacaoAtiva } = useConfiguracoesContrato();
   const { dentistas } = useDentistas();
   const { transacoes, addTransacao, updateTransacao, deleteTransacao, updatePaciente, pacientes } = useDentalSystem();
-  const { documentos, salvarDocumento } = useDocumentosClinicos(patient?.id);
+  const { documentos, salvarDocumento, reload: reloadDocumentos } = useDocumentosClinicos(patient?.id);
   const { parceiros } = useParceiros();
+  const qc = useQueryClient();
+
+  const sincronizarCacheContratual = useCallback(async () => {
+    await Promise.all([
+      qc.invalidateQueries({ queryKey: ['documentos_clinicos'] }),
+      qc.invalidateQueries({ queryKey: ['orcamentos'] }),
+    ]);
+    broadcastTableChange('documentos_clinicos');
+    broadcastTableChange('orcamentos');
+    try {
+      await reloadDocumentos?.();
+    } catch (_) {}
+  }, [qc, reloadDocumentos]);
 
   // Estados principais
   const [activeTab, setActiveTab] = useState<'gerar' | 'editar' | 'historico'>('gerar');
   const [isFullScreen, setIsFullScreen] = useState<boolean>(false);
   const [isManuallyEdited, setIsManuallyEdited] = useState<boolean>(false);
   const [documentoIdSendoEditado, setDocumentoIdSendoEditado] = useState<string | null>(null);
+  const [docZoom, setDocZoom] = useState<number>(100);
+  const [mobileActionsSheetOpen, setMobileActionsSheetOpen] = useState<boolean>(false);
+  const iframeViewerRef = useRef<HTMLIFrameElement | null>(null);
 
   const [selectedOrcamentoId, setSelectedOrcamentoId] = useState<string>('');
   const [selectedDentistaNome, setSelectedDentistaNome] = useState<string>('');
@@ -259,43 +288,49 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
     return temValorZerado || divergeTotal;
   }, [orcamentoAtual, transacoesOrcamento, somaTransacoesOrcamento]);
 
-  // Localiza contrato oficial já persistido no banco para o orçamento selecionado (assinado ou pendente)
+  // Localiza contrato oficial já persistido no banco para o orçamento selecionado (Fonte Única de Verdade)
   const contratoExistenteOrcamento = useMemo(() => {
-    const targetOrcId = orcamentoAtual?.id || initialOrcamento?.id || selectedOrcamentoId;
-    const targetContratoId = orcamentoAtual?.contratoId || initialOrcamento?.contratoId || (orcamentos || []).find((o) => o?.id === targetOrcId)?.contratoId;
-    if ((!targetOrcId && !targetContratoId) || documentos.length === 0) return null;
+    const targetOrc = orcamentoAtual || initialOrcamento || (orcamentos || []).find((o) => o?.id === selectedOrcamentoId);
+    if (!targetOrc || documentos.length === 0) return null;
+    const candidatos = selecionarContratosDoOrcamento(targetOrc, documentos);
+    return candidatos[0] || null;
+  }, [documentos, orcamentoAtual, initialOrcamento, selectedOrcamentoId, orcamentos]);
 
-    const candidatos = documentos.filter(
-      (d) =>
-        d.tipo === 'contrato' &&
-        ((targetOrcId && ((d.itens as any)?.orcamentoId === targetOrcId || d.orcamentoId === targetOrcId)) ||
-          (targetContratoId &&
-            (d.id === targetContratoId ||
-              d.identificador === targetContratoId ||
-              (d.itens as any)?.contratoId === targetContratoId)))
-    );
-
-    if (candidatos.length === 0) return null;
-
-    // Prioriza formalizado com ambas assinaturas > assinado por dentista > mais recente
-    candidatos.sort((a, b) => {
-      const aSnap = (a.itens || {}) as any;
-      const bSnap = (b.itens || {}) as any;
-      const aFormalizado = Boolean(a.assinadoEm || aSnap.assinaturaPaciente?.assinaturaData || aSnap.status === 'formalizado' || a.status === 'formalizado');
-      const bFormalizado = Boolean(b.assinadoEm || bSnap.assinaturaPaciente?.assinaturaData || bSnap.status === 'formalizado' || b.status === 'formalizado');
-      if (aFormalizado !== bFormalizado) return aFormalizado ? -1 : 1;
-
-      const aDra = Boolean(aSnap.assinaturaDentista?.assinaturaData || aSnap.statusAssinaturaDentista === 'assinado');
-      const bDra = Boolean(bSnap.assinaturaDentista?.assinaturaData || bSnap.statusAssinaturaDentista === 'assinado');
-      if (aDra !== bDra) return aDra ? -1 : 1;
-
-      const aTime = new Date(a.assinadoEm || a.atualizadoEm || a.criadoEm || 0).getTime();
-      const bTime = new Date(b.assinadoEm || b.atualizadoEm || b.criadoEm || 0).getTime();
-      return bTime - aTime;
+  // Estado canônico do fluxo contratual — idêntico ao exibido nos cartões de Orçamentos (PatientOrcamentos)
+  const estadoFluxoContratual = useMemo(() => {
+    const targetOrc = orcamentoAtual || initialOrcamento || (orcamentos || []).find((o) => o?.id === selectedOrcamentoId);
+    const docsCombinados: DocumentoClinico[] = contratoVisualizacao?.id
+      ? [contratoVisualizacao, ...documentos.filter((d) => d.id !== contratoVisualizacao.id)]
+      : documentos;
+    return resolverEstadoFluxoContratual({
+      orcamento: targetOrc,
+      documentos: docsCombinados,
+      pacienteNome: patient?.nome,
     });
+  }, [orcamentoAtual, initialOrcamento, orcamentos, selectedOrcamentoId, contratoVisualizacao, documentos, patient?.nome]);
 
-    return candidatos[0];
-  }, [documentos, initialOrcamento, selectedOrcamentoId, orcamentos]);
+  // Proteção contra descarte involuntário de alterações não salvas (Seção 8)
+  const handleRequestClose = useCallback(() => {
+    if (isManuallyEdited && !estadoFluxoContratual.assinaturaPacienteConcluida) {
+      const confirmar = window.confirm(
+        'Existem alterações não salvas na minuta do contrato. Deseja realmente sair e descartar as alterações?'
+      );
+      if (!confirmar) return;
+    }
+    setMobileActionsSheetOpen(false);
+    onClose();
+  }, [isManuallyEdited, estadoFluxoContratual.assinaturaPacienteConcluida, onClose]);
+
+  const handleScrollDocumento = useCallback((destino: 'topo' | 'assinaturas') => {
+    const win = iframeViewerRef.current?.contentWindow;
+    if (!win) return;
+    try {
+      const docEl = win.document.documentElement;
+      const bodyEl = win.document.body;
+      const maxH = Math.max(docEl?.scrollHeight || 0, bodyEl?.scrollHeight || 0);
+      win.scrollTo({ top: destino === 'topo' ? 0 : maxH, behavior: 'smooth' });
+    } catch (_) {}
+  }, []);
 
   // Sincroniza contrato visualizado e snapshot oficial persistido ao abrir o modal
   useEffect(() => {
@@ -1448,6 +1483,9 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
         idParaGravar = targetIdDb || undefined;
       }
 
+      if (!snapshotParaSalvar.orcamentoId && orcamentoAtual?.id) {
+        snapshotParaSalvar.orcamentoId = orcamentoAtual.id;
+      }
       if (!snapshotParaSalvar.token) {
         snapshotParaSalvar.token = gerarTokenAcesso();
       }
@@ -1467,7 +1505,11 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
       if (!snapshotParaSalvar.tokensRevogados) {
         snapshotParaSalvar.tokensRevogados = [];
       }
+      if (snapshotParaSalvar.assinaturaDentista?.assinaturaData && !snapshotParaSalvar.statusAssinaturaDentista) {
+        (snapshotParaSalvar as any).statusAssinaturaDentista = 'assinado';
+      }
 
+      snapshotAtual.orcamentoId = snapshotParaSalvar.orcamentoId;
       snapshotAtual.token = snapshotParaSalvar.token;
       snapshotAtual.contratoId = snapshotParaSalvar.contratoId;
       snapshotAtual.versao = snapshotParaSalvar.versao;
@@ -1489,6 +1531,7 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
       const docCriado = await salvarDocumento({
         id: idParaGravar || undefined,
         identificador: snapshotParaSalvar.contratoId,
+        orcamentoId: orcamentoAtual?.id || snapshotParaSalvar.orcamentoId || null,
         pacienteId: patient?.id,
         pacienteNome: patient?.nome,
         tipo: 'contrato',
@@ -1502,17 +1545,6 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
       });
 
       if (docCriado) {
-        // Sincroniza também na tabela orçamentos
-        if (orcamentoAtual?.id && snapshotParaSalvar.token) {
-          try {
-            await supabase.from('orcamentos').update({
-              contrato_id: snapshotParaSalvar.contratoId,
-              contrato_token: snapshotParaSalvar.token,
-              token_assinatura: snapshotParaSalvar.token,
-            }).eq('id', orcamentoAtual.id);
-          } catch (_) {}
-        }
-
         try {
           const snapJson = JSON.stringify(snapshotParaSalvar);
           localStorage.setItem(`contrato_${docCriado.id}`, snapJson);
@@ -1528,6 +1560,9 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
         setDocumentoIdSendoEditado(null);
         setIsManuallyEdited(false);
         setActiveTab('gerar');
+
+        // Invalida caches de documentos_clinicos e orcamentos para sincronizar instantaneamente o cartão de acompanhamento
+        await sincronizarCacheContratual();
 
         toast.success(
           isPendenteNaoAssinado
@@ -1709,6 +1744,7 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
     if (faltaPersistirDoc || haDadosMaisCompletos || respMem !== respBanco) {
       const snapComIdToken: ContratoSnapshot = {
         ...snap,
+        orcamentoId: snap.orcamentoId || orcamentoAtual?.id || '',
         contratoId: identificador,
         token,
         pacienteId: snap.pacienteId || patient?.id || snap.paciente?.id || '',
@@ -1716,6 +1752,7 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
       };
       const targetDocId = contratoVisualizacao?.id || contratoExistenteOrcamento?.id || identificador;
       await emitirContratoPersistido(snapComIdToken, targetDocId);
+      await sincronizarCacheContratual();
     }
   };
 
@@ -1906,10 +1943,18 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
     if (!snapshotAtual) return;
 
     let novoSnapshot: ContratoSnapshot;
+    const baseOrcId = snapshotAtual.orcamentoId || orcamentoAtual?.id || '';
+    const baseContratoId = snapshotAtual.contratoId || contratoVisualizacao?.itens?.contratoId || contratoExistenteOrcamento?.itens?.contratoId || gerarIdentificadorContrato();
+    const baseToken = snapshotAtual.token || gerarTokenAcesso();
+
     if (signerRole === 'paciente') {
+      const jaTemDra = Boolean(snapshotAtual.assinaturaDentista?.assinaturaData || estadoFluxoContratual.assinaturaProfissionalConcluida);
       novoSnapshot = {
         ...snapshotAtual,
-        status: 'assinado',
+        orcamentoId: baseOrcId,
+        contratoId: baseContratoId,
+        token: baseToken,
+        status: jaTemDra ? 'formalizado' : 'assinado',
         assinaturaPaciente: {
           assinaturaData: sigData.signature,
           nome: sigData.signerName,
@@ -1922,15 +1967,21 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
       };
       toast.success('Assinatura do paciente registrada no contrato!');
     } else {
+      const jaTemPac = Boolean(snapshotAtual.assinaturaPaciente?.assinaturaData || estadoFluxoContratual.assinaturaPacienteConcluida);
       novoSnapshot = {
         ...snapshotAtual,
+        orcamentoId: baseOrcId,
+        contratoId: baseContratoId,
+        token: baseToken,
+        status: jaTemPac ? 'formalizado' : 'aguardando_assinatura_paciente',
+        statusAssinaturaDentista: 'assinado',
         assinaturaDentista: {
           assinaturaData: sigData.signature,
           nome: sigData.signerName || snapshotAtual.clinica.dentistaResponsavel,
           cro: snapshotAtual.clinica.cro,
           dataHora: new Date().toISOString(),
         },
-      };
+      } as any;
       // Salva como assinatura padrão da Dra. para os próximos contratos emitidos
       if (typeof window !== 'undefined' && window.localStorage && sigData.signature) {
         localStorage.setItem('assinatura_padrao_dentista', sigData.signature);
@@ -1946,13 +1997,16 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
       localStorage.setItem(`contrato_${novoSnapshot.contratoId}`, JSON.stringify(novoSnapshot));
     }
 
-    // Se já existe um documento emitido ou selecionado, atualiza-o imediatamente no banco
-    const docId = contratoVisualizacao?.id || documentoIdSendoEditado;
-    if (docId) {
+    // Persiste imediatamente no banco (atualizando contrato existente ou gravando contrato novo) para manter Fonte Única de Verdade
+    const docId = contratoVisualizacao?.id || contratoExistenteOrcamento?.id || documentoIdSendoEditado;
+    const podeGravarNovo = !docId && Boolean(orcamentoAtual?.id) && validarIntegridadeOrcamentoContrato(orcamentoAtual, novoSnapshot).valido;
+    if (docId || podeGravarNovo) {
       try {
         const htmlFinal = gerarHtmlContrato(novoSnapshot);
-        await salvarDocumento({
-          id: docId,
+        const docAtualizado = await salvarDocumento({
+          id: docId || undefined,
+          identificador: novoSnapshot.contratoId,
+          orcamentoId: baseOrcId || null,
           pacienteId: patient?.id,
           pacienteNome: patient?.nome,
           tipo: 'contrato',
@@ -1961,7 +2015,13 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
           itens: novoSnapshot as any,
           dentista: novoSnapshot.clinica.dentistaResponsavel || selectedDentistaNome || null,
         });
-        localStorage.setItem(`contrato_assinado_${docId}`, JSON.stringify(novoSnapshot));
+        if (docAtualizado) {
+          setContratoVisualizacao(docAtualizado);
+          setIsManuallyEdited(false);
+          setDocumentoIdSendoEditado(null);
+          localStorage.setItem(`contrato_assinado_${docAtualizado.id}`, JSON.stringify(novoSnapshot));
+        }
+        await sincronizarCacheContratual();
       } catch (err) {
         console.warn('Erro ao atualizar documento com a assinatura:', err);
       }
@@ -2666,14 +2726,15 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
 
   return (
     <>
-      <Dialog open={isOpen} onOpenChange={onClose}>
+      <Dialog open={isOpen} onOpenChange={(open) => { if (!open) handleRequestClose(); }}>
         <DialogContent
           position="center"
+          data-testid="contrato-viewer-modal"
           className={cn(
-            "flex flex-col p-0 overflow-hidden bg-background text-foreground transition-all duration-200 !z-50",
+            "flex flex-col p-0 overflow-hidden bg-background text-foreground transition-all duration-200 !z-50 [&>button:last-child]:hidden",
             isFullScreen
-              ? "!fixed !inset-0 !w-screen !h-[100dvh] !max-w-none !max-h-none !rounded-none !m-0 !p-0 !border-0 !top-0 !left-0 !translate-x-0 !translate-y-0 [&>button:last-child]:hidden"
-              : "!fixed !top-2 !bottom-2 !left-2 !right-2 sm:!top-4 sm:!bottom-4 sm:!left-4 sm:!right-4 md:!top-6 md:!bottom-6 md:!left-6 md:!right-6 lg:!top-[50px] lg:!bottom-[50px] lg:!left-[50px] lg:!right-[50px] !w-[calc(100vw-16px)] sm:!w-[calc(100vw-32px)] md:!w-[calc(100vw-48px)] lg:!w-[calc(100vw-100px)] !h-[calc(100dvh-16px)] sm:!h-[calc(100dvh-32px)] md:!h-[calc(100dvh-48px)] lg:!h-[calc(100dvh-100px)] !max-w-none !max-h-none !translate-x-0 !translate-y-0 !m-0 rounded-2xl border border-border shadow-2xl"
+              ? "!fixed !inset-0 !w-screen !h-[100dvh] !max-w-none !max-h-none !rounded-none !m-0 !p-0 !border-0 !top-0 !left-0 !translate-x-0 !translate-y-0"
+              : "!fixed !inset-0 !w-screen !h-[100dvh] !max-w-none !max-h-none !rounded-none !border-0 !m-0 !translate-x-0 !translate-y-0 sm:!top-4 sm:!bottom-4 sm:!left-4 sm:!right-4 sm:!w-[calc(100vw-32px)] sm:!h-[calc(100dvh-32px)] lg:!top-[40px] lg:!bottom-[40px] lg:!left-[40px] lg:!right-[40px] lg:!w-[calc(100vw-80px)] lg:!h-[calc(100dvh-80px)] sm:rounded-2xl sm:border sm:border-border shadow-2xl"
           )}
         >
           {isFullScreen ? (
@@ -2818,60 +2879,60 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
             </div>
           ) : (
             <>
-              {/* Header do Modal */}
-              <div className="p-3 sm:p-5 border-b border-border bg-card flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 shrink-0">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="p-2 sm:p-2.5 rounded-lg bg-primary/10 text-primary shrink-0">
-                    <FileText className="h-5 w-5 sm:h-6 sm:w-6" />
-                  </div>
-                  <div className="min-w-0">
-                    <DialogTitle className="text-base sm:text-xl font-bold flex flex-wrap items-center gap-1.5 sm:gap-2 text-foreground">
-                      <span>Contrato de Serviços</span>
-                      {isFormalizadoBilateral ? (
-                        <Badge variant="outline" className="font-semibold text-[10px] sm:text-xs border-emerald-500/30 text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 dark:text-emerald-300">
-                          ✓ Contrato Formalizado e Assinado Bilateralmente
-                        </Badge>
-                      ) : hasAssinaturaProfissional && !hasAssinaturaPaciente ? (
-                        <Badge variant="outline" className="font-semibold text-[10px] sm:text-xs border-amber-500/30 text-amber-700 bg-amber-50 dark:bg-amber-950/40 dark:text-amber-300">
-                          ⏳ Contrato Emitido — Assinado pela Profissional / Aguardando Paciente
-                        </Badge>
-                      ) : hasAssinaturaPaciente && !hasAssinaturaProfissional ? (
-                        <Badge variant="outline" className="font-semibold text-[10px] sm:text-xs border-purple-500/30 text-purple-700 bg-purple-50 dark:bg-purple-950/40 dark:text-purple-300">
-                          ⏳ Assinado pelo Paciente — Aguardando Profissional
-                        </Badge>
-                      ) : isContratoGravado ? (
-                        <Badge variant="outline" className="font-semibold text-[10px] sm:text-xs border-blue-500/30 text-blue-700 bg-blue-50 dark:bg-blue-950/40 dark:text-blue-300">
-                          ⏳ Contrato Gravado — Aguardando Assinaturas
-                        </Badge>
-                      ) : (
-                        <Badge variant="outline" className="font-semibold text-[10px] sm:text-xs border-slate-500/30 text-slate-700 bg-slate-50 dark:bg-slate-950/40 dark:text-slate-300">
-                          📝 Minuta em Elaboração — Aguardando Gravação
-                        </Badge>
-                      )}
+              {/* Header Compacto do Visualizador de Contratos (Mobile-First + Fonte Única de Verdade) */}
+              <div className="px-3 py-2.5 sm:px-5 sm:py-3.5 border-b border-border bg-card flex items-center justify-between gap-2 shrink-0 safe-top">
+                <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
+                  <button
+                    type="button"
+                    onClick={activeTab !== 'gerar' ? () => setActiveTab('gerar') : handleRequestClose}
+                    className="min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] -ml-1.5 sm:ml-0 flex items-center justify-center rounded-xl text-foreground hover:bg-muted transition-colors shrink-0"
+                    aria-label={activeTab !== 'gerar' ? 'Voltar ao documento' : 'Fechar contrato'}
+                  >
+                    {activeTab !== 'gerar' ? <ChevronLeft className="h-5 w-5" /> : <X className="h-5 w-5" />}
+                  </button>
+
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <DialogTitle className="text-sm sm:text-lg font-bold text-foreground truncate">
+                        {activeTab === 'editar'
+                          ? 'Ajustes do Contrato'
+                          : activeTab === 'historico'
+                          ? `Versões Emitidas (${contratosEmitidos.length})`
+                          : 'Contrato'}
+                      </DialogTitle>
+                      <span data-testid="contrato-modal-status-oficial" className="inline-flex">
+                        <StatusPill
+                          label={estadoFluxoContratual.rotuloStatusPrincipal}
+                          tone={
+                            estadoFluxoContratual.tomStatus === 'emerald'
+                              ? 'success'
+                              : estadoFluxoContratual.tomStatus === 'amber'
+                              ? 'warning'
+                              : estadoFluxoContratual.tomStatus === 'blue'
+                              ? 'info'
+                              : 'neutral'
+                          }
+                          className="text-[10px] sm:text-[11px]"
+                        />
+                      </span>
                       {isEmModoEdicaoOuRetificacao && (
-                        <Badge variant="outline" className="font-bold text-[10px] sm:text-xs bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500">
-                          ⚠️ Prévia não salva
-                        </Badge>
+                        <StatusPill label="Prévia não salva" tone="warning" className="text-[10px]" />
                       )}
-                      {isManuallyEdited && !isEmModoEdicaoOuRetificacao && (
-                        <Badge variant="secondary" className="font-semibold text-[10px] sm:text-xs bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/30">
-                          Edição Manual
-                        </Badge>
-                      )}
-                    </DialogTitle>
-                    <p className="text-[11px] sm:text-xs text-muted-foreground mt-0.5 truncate">
-                      Paciente: <strong className="text-foreground">{patient?.nome}</strong>
+                    </div>
+                    <p className="text-[11px] sm:text-xs text-muted-foreground truncate mt-0.5">
+                      <strong className="text-foreground font-medium">{patient?.nome}</strong>
+                      {snapshotAtual?.financeiro?.total ? ` • ${formatMoney(snapshotAtual.financeiro.total)}` : ''}
                     </p>
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 w-full sm:w-auto">
-                  {/* Botão de Tela Cheia com texto visível */}
+                {/* Abas e Tela Cheia visíveis no tablet/desktop (no mobile ficam no menu Mais ações para liberar área do documento) */}
+                <div className="hidden sm:flex items-center gap-2 shrink-0">
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    className="h-8 sm:h-9 px-2 sm:px-2.5 text-xs gap-1.5 border-border text-foreground hover:bg-muted shrink-0"
+                    className="h-9 px-2.5 text-xs gap-1.5 border-border text-foreground hover:bg-muted shrink-0"
                     onClick={() => setIsFullScreen(true)}
                     title="Visualizar Contrato em Tela Cheia"
                   >
@@ -2879,78 +2940,60 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
                     <span className="font-medium">Tela Cheia</span>
                   </Button>
 
-              {/* Abas */}
-              <Tabs value={activeTab} onValueChange={(v: any) => setActiveTab(v)} className="flex-1 sm:w-auto">
-                <TabsList className="grid grid-cols-3 h-8 sm:h-9 bg-muted p-0.5 sm:p-1 w-full">
-                  <TabsTrigger
-                    value="gerar"
-                    className="text-[11px] sm:text-xs flex items-center justify-center gap-1 sm:gap-1.5 data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm font-medium px-1 sm:px-2"
-                  >
-                    <Eye className="h-3 w-3 sm:h-3.5 sm:w-3.5 shrink-0" />
-                    <span>Visualizar</span>
-                  </TabsTrigger>
-                  <TabsTrigger
-                    value="editar"
-                    className="text-[11px] sm:text-xs flex items-center justify-center gap-1 sm:gap-1.5 data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm font-medium px-1 sm:px-2"
-                  >
-                    <Pencil className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-amber-500 shrink-0" />
-                    <span>Editar</span>
-                  </TabsTrigger>
-                  <TabsTrigger
-                    value="historico"
-                    className="text-[11px] sm:text-xs flex items-center justify-center gap-1 sm:gap-1.5 data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm font-medium px-1 sm:px-2"
-                  >
-                    <History className="h-3 w-3 sm:h-3.5 sm:w-3.5 shrink-0" />
-                    <span>Emitidos ({contratosEmitidos.length})</span>
-                  </TabsTrigger>
-                </TabsList>
-              </Tabs>
-            </div>
-          </div>
+                  <Tabs value={activeTab} onValueChange={(v: any) => setActiveTab(v)} className="w-auto">
+                    <TabsList className="grid grid-cols-3 h-9 bg-muted p-1">
+                      <TabsTrigger
+                        value="gerar"
+                        className="text-xs flex items-center justify-center gap-1.5 data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm font-medium px-2.5"
+                      >
+                        <Eye className="h-3.5 w-3.5 shrink-0" />
+                        <span>Visualizar</span>
+                      </TabsTrigger>
+                      <TabsTrigger
+                        value="editar"
+                        className="text-xs flex items-center justify-center gap-1.5 data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm font-medium px-2.5"
+                      >
+                        <Pencil className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+                        <span>Editar</span>
+                      </TabsTrigger>
+                      <TabsTrigger
+                        value="historico"
+                        className="text-xs flex items-center justify-center gap-1.5 data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm font-medium px-2.5"
+                      >
+                        <History className="h-3.5 w-3.5 shrink-0" />
+                        <span>Emitidos ({contratosEmitidos.length})</span>
+                      </TabsTrigger>
+                    </TabsList>
+                  </Tabs>
+                </div>
+              </div>
 
           {/* Conteúdo das Abas */}
           <div className="flex-1 overflow-hidden flex flex-col min-h-0 bg-muted/20">
             {/* ABA 1: VISUALIZAR CONTRATO (Layout Responsivo Especial: 2 Colunas no Desktop / Otimizado iPad e Mobile) */}
             {activeTab === 'gerar' && (
               <div className="flex-1 w-full h-full overflow-hidden flex flex-col lg:flex-row min-h-0">
-                {/* Em Mobile e iPad: Barra Superior com Resumo da Condição e Botão de Opções */}
-                <div className="lg:hidden shrink-0 bg-card border-b border-border shadow-xs">
-                  <div className="p-2 sm:p-3 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <Badge
-                        variant={orcamentoAtual?.status === 'aprovado' ? 'default' : 'secondary'}
-                        className="text-[10px] h-5 px-1.5 shrink-0 capitalize"
-                      >
-                        {orcamentoAtual?.status || 'Aprovado'}
-                      </Badge>
-                      <span className="text-xs font-bold truncate text-foreground">
-                        {formatMoney(snapshotAtual?.financeiro?.total || orcamentoAtual?.total || 0)}
+                {/* Em Mobile e iPad: Painel de Ajustes expansível sob demanda */}
+                {mobileOptionsOpen && (
+                  <div className="lg:hidden shrink-0 bg-card border-b border-border shadow-xs">
+                    <div className="px-3 py-2 flex items-center justify-between border-b border-border/60">
+                      <span className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                        <SlidersHorizontal className="h-3.5 w-3.5 text-primary" />
+                        Ajustes permitidos do contrato
                       </span>
-                      {snapshotAtual?.financeiro?.formaPagamento && (
-                        <span className="hidden sm:inline text-xs text-primary font-medium truncate">
-                          • {limparFormaPagamentoParaContrato(snapshotAtual.financeiro.formaPagamento)}
-                        </span>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => setMobileOptionsOpen(false)}
+                        className="text-xs font-medium text-primary px-2 py-1 rounded-lg hover:bg-muted"
+                      >
+                        Concluir
+                      </button>
                     </div>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      className="h-7 text-xs gap-1.5 shrink-0 border-border text-foreground hover:bg-muted"
-                      onClick={() => setMobileOptionsOpen((prev) => !prev)}
-                    >
-                      <SlidersHorizontal className="h-3.5 w-3.5 text-primary" />
-                      <span>{mobileOptionsOpen ? "Ocultar Ajustes" : "Ajustes & Opções"}</span>
-                      {mobileOptionsOpen ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-                    </Button>
-                  </div>
-
-                  {mobileOptionsOpen && (
-                    <div className="max-h-[50vh] overflow-y-auto p-3.5 bg-card/95 border-t border-border shadow-inner space-y-3.5">
+                    <div className="max-h-[45vh] overflow-y-auto p-3.5 bg-card/95 space-y-3.5">
                       {renderPainelOpcoes()}
                     </div>
-                  )}
-                </div>
+                  </div>
+                )}
 
                 {/* Em Desktop: Barra Lateral Fixa com Rolagem Independente (380px) */}
                 {sidebarOpen && (
@@ -2979,9 +3022,9 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
 
                 {/* Coluna Principal: O Visualizador do Contrato (Foco Total, Altura Máxima, 100% Visível) */}
                 <div className="flex-1 h-full flex flex-col overflow-hidden bg-slate-200/80 dark:bg-slate-950/80 min-w-0">
-                  {/* Barra de Ferramentas da Visualização */}
-                  <div className="px-3 sm:px-4 py-2 border-b border-border bg-card flex items-center justify-between text-xs text-muted-foreground shrink-0 shadow-xs">
-                    <div className="flex items-center gap-2 min-w-0">
+                  {/* Barra Compacta de Zoom e Navegação do Documento */}
+                  <div className="px-2.5 sm:px-4 py-1.5 border-b border-border bg-card/95 flex items-center justify-between gap-2 text-xs text-muted-foreground shrink-0">
+                    <div className="flex items-center gap-1.5 min-w-0">
                       {!sidebarOpen && (
                         <Button
                           type="button"
@@ -2994,48 +3037,64 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
                           <span>Exibir Ajustes</span>
                         </Button>
                       )}
-                      <span className="flex items-center gap-1.5 text-foreground font-semibold truncate text-[11px] sm:text-xs">
-                        <FileText className="h-3.5 w-3.5 text-primary shrink-0" />
-                        <span>Visualização Oficial do Contrato</span>
-                        <Badge variant="outline" className="hidden sm:inline-flex text-[10px] px-1.5 py-0 h-4 border-emerald-500/40 text-emerald-600 bg-emerald-50 dark:bg-emerald-950/30">
-                          Padrão A4
-                        </Badge>
-                      </span>
+                      {/* Controles de Zoom */}
+                      <div className="flex items-center gap-0.5 rounded-lg border border-border bg-background p-0.5" data-testid="contrato-zoom-controls">
+                        <button
+                          type="button"
+                          onClick={() => setDocZoom((z) => Math.max(70, z - 15))}
+                          className="min-h-[32px] min-w-[32px] flex items-center justify-center rounded-md text-foreground hover:bg-muted transition-colors"
+                          aria-label="Reduzir zoom"
+                        >
+                          <ZoomOut className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDocZoom(100)}
+                          className="min-h-[32px] px-2 text-[11px] font-semibold tabular-nums text-foreground hover:bg-muted rounded-md"
+                          aria-label="Restaurar zoom padrão"
+                        >
+                          {docZoom}%
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDocZoom((z) => Math.min(160, z + 15))}
+                          className="min-h-[32px] min-w-[32px] flex items-center justify-center rounded-md text-foreground hover:bg-muted transition-colors"
+                          aria-label="Aumentar zoom"
+                        >
+                          <ZoomIn className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <Button
+                    {/* Navegação rápida entre páginas / seções */}
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
                         type="button"
-                        size="sm"
-                        variant="outline"
-                        className="h-7 text-xs gap-1 border-border text-foreground hover:bg-muted"
-                        onClick={() => handleAbrirAssinatura("paciente")}
+                        onClick={() => handleScrollDocumento('topo')}
+                        className="min-h-[32px] px-2 rounded-lg border border-border bg-background text-[11px] font-medium text-foreground hover:bg-muted inline-flex items-center gap-1"
+                        title="Ir para o início do contrato"
                       >
-                        <PenTool className="h-3 w-3 text-primary" />
-                        <span className="hidden sm:inline">{snapshotAtual?.assinaturaPaciente ? "✓ Assinado Paciente" : "Assinar Paciente"}</span>
-                      </Button>
-
+                        <ArrowUp className="h-3 w-3" />
+                        <span>Topo</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleScrollDocumento('assinaturas')}
+                        className="min-h-[32px] px-2 rounded-lg border border-border bg-background text-[11px] font-medium text-foreground hover:bg-muted inline-flex items-center gap-1"
+                        title="Ir para a área de assinaturas"
+                      >
+                        <ArrowDown className="h-3 w-3" />
+                        <span>Assinaturas</span>
+                      </button>
                       <Button
                         type="button"
                         size="sm"
                         variant="outline"
-                        className="h-7 text-xs gap-1 border-border text-foreground hover:bg-muted"
+                        className="hidden sm:inline-flex h-8 text-xs gap-1 border-border text-foreground hover:bg-muted ml-1"
                         onClick={() => handleAbrirAssinatura("dentista")}
                       >
-                        <ShieldCheck className="h-3 w-3 text-emerald-600" />
-                        <span className="hidden sm:inline">{snapshotAtual?.assinaturaDentista ? "✓ Assinado Dentista" : "Assinar Profissional"}</span>
-                      </Button>
-
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        className="h-7 text-xs gap-1 border-border text-foreground hover:bg-muted"
-                        onClick={() => setIsFullScreen(true)}
-                        title="Visualizar em Tela Cheia"
-                      >
-                        <Maximize2 className="h-3 w-3 text-primary" />
-                        <span className="hidden md:inline font-medium">Tela Cheia</span>
+                        <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+                        <span>{estadoFluxoContratual.assinaturaProfissionalConcluida ? "✓ Profissional" : "Assinar Prof."}</span>
                       </Button>
                     </div>
                   </div>
@@ -3086,17 +3145,26 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
                     </div>
                   )}
 
-                  {/* O Iframe do Contrato em Destaque Absoluto */ }
+                  {/* O Iframe do Contrato ocupando a maior área útil possível com suporte a zoom */}
                   <div
-                    className="flex-1 w-full h-full p-2 sm:p-4 md:p-6 flex items-center justify-center overflow-auto"
+                    className="flex-1 w-full h-full p-1.5 sm:p-4 md:p-5 flex items-start justify-center overflow-auto"
                     style={{ WebkitOverflowScrolling: "touch" }}
                   >
-                    <iframe
-                      srcDoc={htmlPreview}
-                      title="Contrato Oficial A4"
-                      className="w-full h-full max-w-[880px] rounded-lg border border-slate-300 dark:border-slate-800 bg-white shadow-2xl transition-all"
-                      style={{ minHeight: "100%", height: "100%" }}
-                    />
+                    <div
+                      className="w-full max-w-[880px] h-full origin-top transition-transform duration-150"
+                      style={{
+                        transform: docZoom !== 100 ? `scale(${docZoom / 100})` : undefined,
+                        width: docZoom > 100 ? `${Math.round(10000 / docZoom)}%` : '100%',
+                      }}
+                    >
+                      <iframe
+                        ref={iframeViewerRef}
+                        srcDoc={htmlPreview}
+                        title="Contrato Oficial A4"
+                        className="w-full h-full rounded-lg border border-slate-300 dark:border-slate-800 bg-white shadow-xl"
+                        style={{ minHeight: "100%", height: "100%" }}
+                      />
+                    </div>
                   </div>
                 </div>
               </div>
@@ -4349,170 +4417,222 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
             )}
           </div>
 
-          {/* Rodapé de Ações do Modal */}
-          <div className="p-2.5 sm:p-4 border-t border-border bg-card flex flex-col sm:flex-row items-center justify-between gap-2.5 shrink-0">
+          {/* Rodapé Limpo: 1 Botão Principal Contextual + 1 Menu Organizado (Mais ações) */}
+          <div
+            data-testid="contrato-viewer-footer"
+            className="px-3 py-2.5 sm:px-5 sm:py-3 border-t border-border bg-card flex items-center justify-between gap-2 shrink-0 safe-bottom"
+          >
             <div className="text-xs text-muted-foreground hidden lg:flex items-center gap-1.5">
               <ShieldCheck className="h-4 w-4 text-emerald-600 shrink-0" />
-              <span>Gera documento com validade jurídica perante o CFO, CDC e Código Civil.</span>
+              <span>Documento com validade jurídica (CFO, CDC e Código Civil).</span>
             </div>
 
-            <div className="flex flex-wrap items-center justify-center sm:justify-end gap-1.5 sm:gap-2 w-full sm:w-auto">
+            <div className="flex items-center justify-end gap-2 w-full lg:w-auto">
+              {/* Botão secundário de fechar apenas no desktop (no mobile está no topo à esquerda) */}
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 size="sm"
-                className="h-8 sm:h-9 text-xs border-border text-foreground hover:bg-muted"
-                onClick={onClose}
+                className="hidden sm:inline-flex h-10 text-xs text-muted-foreground hover:text-foreground"
+                onClick={handleRequestClose}
               >
                 Fechar
               </Button>
 
+              {/* Menu Organizado de Ações Secundárias (substitui os 8+ botões simultâneos) */}
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                className="h-8 sm:h-9 text-xs gap-1.5 border-border text-foreground hover:bg-muted"
-                onClick={() => handleImprimir()}
+                data-testid="btn-contrato-mais-acoes"
+                className="min-h-[44px] sm:min-h-[40px] px-3.5 text-xs font-semibold gap-1.5 border-border text-foreground hover:bg-muted shrink-0"
+                onClick={() => setMobileActionsSheetOpen(true)}
                 disabled={!snapshotAtual}
               >
-                <Printer className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                <span>Imprimir</span>
+                <MoreHorizontal className="h-4 w-4" />
+                <span>Mais ações</span>
               </Button>
 
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-8 sm:h-9 text-xs gap-1.5 border-border text-foreground hover:bg-muted"
-                onClick={() => handleDownloadPdf()}
-                disabled={baixandoPdf || !snapshotAtual}
-              >
-                {baixandoPdf ? <Loader2 className="h-3.5 w-3.5 sm:h-4 sm:w-4 animate-spin" /> : <Download className="h-3.5 w-3.5 sm:h-4 sm:w-4" />}
-                <span>Baixar PDF</span>
-              </Button>
-
-              {temLentesResinaNoContrato && snapshotAtual && (
+              {/* Botão Principal Contextual — exatamente 1 ação prioritária conforme estado oficial */}
+              {!isContratoGravado || isManuallyEdited || Boolean(documentoIdSendoEditado) || activeTab === 'editar' ? (
                 <Button
                   type="button"
-                  variant="outline"
                   size="sm"
-                  className="h-8 sm:h-9 text-xs gap-1.5 border-sky-300 dark:border-sky-800 text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/40 hover:bg-sky-100 dark:hover:bg-sky-900/50"
-                  onClick={() => handleDownloadTermoAvulso(downloadTcleLentesResinaPdf, 'TCLE de Lentes em Resina (CFO)')}
-                  disabled={!snapshotAtual}
-                  title="Baixar Termo de Consentimento Livre e Esclarecido específico para Lentes em Resina (Recomendação CFO)"
+                  data-testid="btn-contrato-acao-principal"
+                  className="flex-1 sm:flex-initial min-h-[44px] sm:min-h-[40px] px-4 text-xs sm:text-sm gap-1.5 font-semibold bg-primary text-primary-foreground hover:bg-primary/90 shadow-xs"
+                  onClick={handleEmitirContrato}
+                  disabled={salvando || !snapshotAtual || !orcamentoAtual}
                 >
-                  <FileText className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-sky-600" />
-                  <span>TCLE Lentes (CFO)</span>
+                  {salvando ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
+                  <span>{documentoIdSendoEditado || isManuallyEdited || isContratoGravado ? 'Salvar alterações' : 'Gravar contrato'}</span>
                 </Button>
-              )}
-
-              {snapshotAtual && (
+              ) : !estadoFluxoContratual.assinaturaProfissionalConcluida ? (
                 <Button
                   type="button"
-                  variant="outline"
                   size="sm"
-                  className="h-8 sm:h-9 text-xs gap-1.5 border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50"
-                  onClick={() => handleDownloadTermoAvulso(downloadTermoUsoImagemPdf, 'Termo de Imagem e Voz (LGPD/CFO)')}
+                  data-testid="btn-contrato-acao-principal"
+                  className="flex-1 sm:flex-initial min-h-[44px] sm:min-h-[40px] px-4 text-xs sm:text-sm gap-1.5 font-semibold bg-primary text-primary-foreground hover:bg-primary/90 shadow-xs"
+                  onClick={() => handleAbrirAssinatura('dentista')}
                   disabled={!snapshotAtual}
-                  title="Baixar Termo de Autorização de Uso de Imagem, Voz e Registros Odontológicos em PDF avulso"
                 >
-                  <Camera className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-emerald-600" />
-                  <span>Termo Imagem (PDF)</span>
+                  <ShieldCheck className="h-4 w-4" />
+                  <span>Assinar como profissional</span>
                 </Button>
-              )}
-
-              {temEndodontiaNoContrato && snapshotAtual && (
+              ) : !estadoFluxoContratual.assinaturaPacienteConcluida ? (
                 <Button
                   type="button"
-                  variant="outline"
                   size="sm"
-                  className="h-8 sm:h-9 text-xs gap-1.5 border-purple-300 dark:border-purple-800 text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/40 hover:bg-purple-100 dark:hover:bg-purple-900/50"
-                  onClick={() => handleDownloadTermoAvulso(downloadContratoEndodontiaPdf, 'Contrato de Endodontia (Canal)')}
+                  data-testid="btn-contrato-acao-principal"
+                  className="flex-1 sm:flex-initial min-h-[44px] sm:min-h-[40px] px-4 text-xs sm:text-sm gap-1.5 font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs"
+                  onClick={handleEnviarWhatsApp}
                   disabled={!snapshotAtual}
-                  title="Baixar Contrato Oficial de Tratamento de Canal (Endodontia) em formato PDF A4"
                 >
-                  <Stethoscope className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-purple-600" />
-                  <span>Contrato Canal (PDF)</span>
+                  <MessageCircle className="h-4 w-4" />
+                  <span>Enviar ao paciente</span>
                 </Button>
-              )}
-
-              {temEndodontiaNoContrato && snapshotAtual && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-8 sm:h-9 text-xs gap-1.5 border-indigo-300 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/50"
-                  onClick={() => handleDownloadTermoAvulso(downloadTcleEndodontiaPdf, 'TCLE de Canal (Endodontia CFO)')}
-                  disabled={!snapshotAtual}
-                  title="Baixar Termo de Consentimento Livre e Esclarecido específico para Tratamento de Canal (TCLE Endodontia CFO) em PDF A4 de 2 páginas"
-                >
-                  <FileText className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-indigo-600" />
-                  <span>TCLE Canal (CFO)</span>
-                </Button>
-              )}
-
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-8 sm:h-9 text-xs gap-1.5 text-blue-600 dark:text-blue-400 border-blue-200 dark:border-blue-800 bg-blue-50/50 dark:bg-blue-950/30 hover:bg-blue-100 dark:hover:bg-blue-900/50"
-                onClick={handleCopiarLinkAssinatura}
-                disabled={!snapshotAtual}
-                title="Copiar link para o paciente assinar online pelo celular"
-              >
-                {copiouLink ? <Check className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-emerald-600" /> : <LinkIcon className="h-3.5 w-3.5 sm:h-4 sm:w-4" />}
-                <span>{copiouLink ? 'Link Copiado!' : 'Copiar Link'}</span>
-              </Button>
-
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-8 sm:h-9 text-xs gap-1.5 text-indigo-600 dark:text-indigo-400 border-indigo-200 dark:border-indigo-800 bg-indigo-50/50 dark:bg-indigo-950/30 hover:bg-indigo-100 dark:hover:bg-indigo-900/50"
-                onClick={handleAbrirPaginaAssinatura}
-                disabled={!snapshotAtual}
-                title="Abrir página pública de assinatura digital em nova aba"
-              >
-                <ExternalLink className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                <span>Assinatura</span>
-              </Button>
-
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-8 sm:h-9 text-xs gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-medium shadow-xs border-transparent"
-                onClick={handleEnviarWhatsApp}
-                disabled={!snapshotAtual}
-                title="Enviar contrato e link de assinatura via WhatsApp"
-              >
-                <MessageCircle className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                <span>WhatsApp</span>
-              </Button>
-
-              {isContratoGravado && !isManuallyEdited && !documentoIdSendoEditado && activeTab !== 'editar' ? (
-                <div
-                  className="flex items-center gap-1.5 px-3 h-8 sm:h-9 rounded-md bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-xs font-semibold shadow-xs select-none"
-                  title="Este contrato já está gravado no banco de dados e vinculado ao orçamento."
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  <span>Contrato Gravado</span>
-                </div>
               ) : (
                 <Button
                   type="button"
                   size="sm"
-                  className="h-8 sm:h-9 text-xs gap-1.5 font-semibold bg-primary text-primary-foreground hover:bg-primary/90 shadow-xs"
-                  onClick={handleEmitirContrato}
-                  disabled={salvando || !snapshotAtual || !orcamentoAtual}
-                  title={documentoIdSendoEditado || isManuallyEdited || isContratoGravado ? "Salvar alterações realizadas na minuta" : "Gravar contrato oficialmente no sistema"}
+                  data-testid="btn-contrato-acao-principal"
+                  className="flex-1 sm:flex-initial min-h-[44px] sm:min-h-[40px] px-4 text-xs sm:text-sm gap-1.5 font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs"
+                  onClick={() => handleDownloadPdf()}
+                  disabled={baixandoPdf || !snapshotAtual}
                 >
-                  {salvando ? <Loader2 className="h-3.5 w-3.5 sm:h-4 sm:w-4 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5 sm:h-4 sm:w-4" />}
-                  <span>{documentoIdSendoEditado || isManuallyEdited || isContratoGravado ? 'Salvar Alterações' : 'Gravar Contrato'}</span>
+                  {baixandoPdf ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+                  <span>Baixar PDF assinado</span>
                 </Button>
               )}
             </div>
           </div>
+
+          {/* Bottom Sheet de Ações Secundárias do Contrato (Seção 7) */}
+          <MobileBottomSheet
+            open={mobileActionsSheetOpen}
+            onClose={() => setMobileActionsSheetOpen(false)}
+            title="Ações do contrato"
+            subtitle={estadoFluxoContratual.rotuloStatusPrincipal}
+            testId="sheet-acoes-contrato"
+            actions={[
+              {
+                id: 'baixar-pdf',
+                label: baixandoPdf ? 'Gerando PDF...' : 'Baixar PDF',
+                description: 'Documento oficial em formato A4',
+                icon: <Download className="h-4 w-4" />,
+                disabled: baixandoPdf || !snapshotAtual,
+                onClick: () => handleDownloadPdf(),
+              },
+              {
+                id: 'imprimir',
+                label: 'Imprimir',
+                description: 'Enviar via oficial para impressão',
+                icon: <Printer className="h-4 w-4" />,
+                disabled: !snapshotAtual,
+                onClick: () => handleImprimir(),
+              },
+              {
+                id: 'copiar-link',
+                label: copiouLink ? 'Link copiado!' : 'Copiar link',
+                description: 'Link seguro de assinatura online',
+                icon: copiouLink ? <Check className="h-4 w-4 text-emerald-600" /> : <LinkIcon className="h-4 w-4" />,
+                disabled: !snapshotAtual,
+                onClick: () => handleCopiarLinkAssinatura(),
+              },
+              {
+                id: 'abrir-assinatura',
+                label: 'Abrir assinatura',
+                description: 'Abrir página pública de assinatura digital',
+                icon: <ExternalLink className="h-4 w-4" />,
+                disabled: !snapshotAtual,
+                onClick: () => handleAbrirPaginaAssinatura(),
+              },
+              {
+                id: 'whatsapp',
+                label: 'Enviar por WhatsApp',
+                description: 'Resumo e link de assinatura no WhatsApp',
+                icon: <MessageCircle className="h-4 w-4 text-emerald-600" />,
+                disabled: !snapshotAtual,
+                onClick: () => handleEnviarWhatsApp(),
+              },
+              {
+                id: 'assinar-profissional',
+                label: estadoFluxoContratual.assinaturaProfissionalConcluida ? 'Assinatura profissional registrada' : 'Assinar como profissional',
+                description: 'Assinatura digital da cirurgiã-dentista',
+                icon: <ShieldCheck className="h-4 w-4" />,
+                disabled: !snapshotAtual,
+                onClick: () => handleAbrirAssinatura('dentista'),
+              },
+              {
+                id: 'assinar-paciente',
+                label: estadoFluxoContratual.assinaturaPacienteConcluida ? 'Assinatura do paciente registrada' : 'Coletar assinatura do paciente',
+                description: 'Assinatura presencial no consultório',
+                icon: <PenTool className="h-4 w-4" />,
+                disabled: !snapshotAtual,
+                onClick: () => handleAbrirAssinatura('paciente'),
+              },
+              {
+                id: 'termo-imagem',
+                label: 'Termo de imagem',
+                description: 'PDF avulso de uso de imagem e voz (LGPD)',
+                icon: <Camera className="h-4 w-4" />,
+                disabled: !snapshotAtual,
+                onClick: () => handleDownloadTermoAvulso(downloadTermoUsoImagemPdf, 'Termo de Imagem e Voz (LGPD/CFO)'),
+              },
+              ...(temLentesResinaNoContrato
+                ? [
+                    {
+                      id: 'tcle-lentes',
+                      label: 'TCLE Lentes em Resina (CFO)',
+                      description: 'Termo específico de consentimento',
+                      icon: <FileText className="h-4 w-4" />,
+                      disabled: !snapshotAtual,
+                      onClick: () => handleDownloadTermoAvulso(downloadTcleLentesResinaPdf, 'TCLE de Lentes em Resina (CFO)'),
+                    },
+                  ]
+                : []),
+              ...(temEndodontiaNoContrato
+                ? [
+                    {
+                      id: 'contrato-canal',
+                      label: 'Contrato de Canal (PDF)',
+                      description: 'Via específica de Endodontia',
+                      icon: <Stethoscope className="h-4 w-4" />,
+                      disabled: !snapshotAtual,
+                      onClick: () => handleDownloadTermoAvulso(downloadContratoEndodontiaPdf, 'Contrato de Endodontia (Canal)'),
+                    },
+                    {
+                      id: 'tcle-canal',
+                      label: 'TCLE Canal (CFO)',
+                      description: 'Consentimento de Endodontia',
+                      icon: <FileText className="h-4 w-4" />,
+                      disabled: !snapshotAtual,
+                      onClick: () => handleDownloadTermoAvulso(downloadTcleEndodontiaPdf, 'TCLE de Canal (Endodontia CFO)'),
+                    },
+                  ]
+                : []),
+              {
+                id: 'historico-versoes',
+                label: `Histórico de versões (${contratosEmitidos.length})`,
+                description: 'Consultar vias emitidas e arquivadas',
+                icon: <History className="h-4 w-4" />,
+                onClick: () => setActiveTab('historico'),
+              },
+              {
+                id: 'ajustes-permitidos',
+                label: 'Ajustes permitidos',
+                description: 'Parâmetros, cláusulas e dados cadastrais',
+                icon: <SlidersHorizontal className="h-4 w-4" />,
+                onClick: () => {
+                  if (window.innerWidth < 1024) {
+                    setActiveTab('gerar');
+                    setMobileOptionsOpen(true);
+                  } else {
+                    setActiveTab('editar');
+                  }
+                },
+              },
+            ]}
+          />
         </>
       )}
     </DialogContent>

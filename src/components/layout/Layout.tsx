@@ -35,57 +35,60 @@ const Layout = ({ children }: LayoutProps) => {
         </main>
       </div>
 
-      {/* Barra de Navegação Inferior no Mobile (Símbolo + Texto sempre visíveis) */}
-      <nav className="fixed bottom-0 left-0 right-0 z-40 bg-card/95 backdrop-blur-md border-t border-border flex items-center justify-around px-1 lg:hidden shadow-lg nav-mobile-height">
+      {/* Barra de Navegação Inferior no Mobile (alvos >= 48px, safe-bottom iOS) */}
+      <nav
+        aria-label="Navegação principal mobile"
+        className="fixed bottom-0 left-0 right-0 z-40 bg-card/95 backdrop-blur-md border-t border-border flex items-stretch justify-around px-1 lg:hidden shadow-lg nav-mobile-height safe-bottom"
+      >
         <Link
           to="/"
           className={cn(
-            "flex flex-col items-center justify-center flex-1 h-full py-1 text-[10px] font-medium transition-colors",
+            "flex flex-col items-center justify-center flex-1 min-h-[48px] py-1.5 text-[11px] font-medium transition-colors",
             location.pathname === '/' || location.pathname === '/dashboard'
-              ? "text-primary font-bold"
+              ? "text-primary font-semibold"
               : "text-muted-foreground hover:text-foreground"
           )}
         >
-          <Home className="h-4 w-4 mb-0.5 shrink-0" />
+          <Home className="h-5 w-5 mb-0.5 shrink-0" />
           <span>Início</span>
         </Link>
 
         <Link
           to="/pacientes"
           className={cn(
-            "flex flex-col items-center justify-center flex-1 h-full py-1 text-[10px] font-medium transition-colors",
+            "flex flex-col items-center justify-center flex-1 min-h-[48px] py-1.5 text-[11px] font-medium transition-colors",
             location.pathname.startsWith('/pacientes')
-              ? "text-primary font-bold"
+              ? "text-primary font-semibold"
               : "text-muted-foreground hover:text-foreground"
           )}
         >
-          <Users className="h-4 w-4 mb-0.5 shrink-0" />
+          <Users className="h-5 w-5 mb-0.5 shrink-0" />
           <span>Pacientes</span>
         </Link>
 
         <Link
           to="/agenda"
           className={cn(
-            "flex flex-col items-center justify-center flex-1 h-full py-1 text-[10px] font-medium transition-colors",
+            "flex flex-col items-center justify-center flex-1 min-h-[48px] py-1.5 text-[11px] font-medium transition-colors",
             location.pathname.startsWith('/agenda')
-              ? "text-primary font-bold"
+              ? "text-primary font-semibold"
               : "text-muted-foreground hover:text-foreground"
           )}
         >
-          <Calendar className="h-4 w-4 mb-0.5 shrink-0" />
+          <Calendar className="h-5 w-5 mb-0.5 shrink-0" />
           <span>Agenda</span>
         </Link>
 
         <Link
           to="/tarefas"
           className={cn(
-            "flex flex-col items-center justify-center flex-1 h-full py-1 text-[10px] font-medium transition-colors",
+            "flex flex-col items-center justify-center flex-1 min-h-[48px] py-1.5 text-[11px] font-medium transition-colors",
             location.pathname.startsWith('/tarefas')
-              ? "text-primary font-bold"
+              ? "text-primary font-semibold"
               : "text-muted-foreground hover:text-foreground"
           )}
         >
-          <CalendarCheck2 className="h-4 w-4 mb-0.5 shrink-0" />
+          <CalendarCheck2 className="h-5 w-5 mb-0.5 shrink-0" />
           <span>Tarefas</span>
         </Link>
 
@@ -93,11 +96,11 @@ const Layout = ({ children }: LayoutProps) => {
           type="button"
           onClick={toggleSidebar}
           className={cn(
-            "flex flex-col items-center justify-center flex-1 h-full py-1 text-[10px] font-medium transition-colors",
-            sidebarOpen ? "text-primary font-bold" : "text-muted-foreground hover:text-foreground"
+            "flex flex-col items-center justify-center flex-1 min-h-[48px] py-1.5 text-[11px] font-medium transition-colors",
+            sidebarOpen ? "text-primary font-semibold" : "text-muted-foreground hover:text-foreground"
           )}
         >
-          <Menu className="h-4 w-4 mb-0.5 shrink-0" />
+          <Menu className="h-5 w-5 mb-0.5 shrink-0" />
           <span>Menu</span>
         </button>
       </nav>

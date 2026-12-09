@@ -234,14 +234,26 @@
 }
 
 @layer base {
-  /* Evita zoom automático em iOS ao focar campos */
+  /* Evita zoom automático em iOS ao focar campos e protege contra teclado virtual */
   @media (max-width: 768px) {
     input,
     select,
     textarea,
     [contenteditable="true"] {
       font-size: 16px !important;
+      scroll-margin-bottom: 140px;
+      scroll-margin-top: 84px;
     }
+  }
+
+  /* Suporte a Dynamic Island e altura dinâmica 100dvh no Safari iOS */
+  .h-dvh-safe {
+    height: 100vh;
+    height: 100dvh;
+  }
+  .max-h-dvh-safe {
+    max-height: 100vh;
+    max-height: 100dvh;
   }
 
   html {

@@ -1,10 +1,38 @@
-
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { ArrowLeft, CalendarPlus, Edit2, Plus, User, FileText, ClipboardList, ListChecks, FolderOpen, DollarSign, Stethoscope, MessageCircle, RotateCcw, Activity } from 'lucide-react';
+import {
+  ArrowLeft,
+  CalendarPlus,
+  Edit2,
+  Plus,
+  User,
+  FileText,
+  ClipboardList,
+  ListChecks,
+  FolderOpen,
+  DollarSign,
+  Stethoscope,
+  MessageCircle,
+  RotateCcw,
+  Activity,
+  MoreHorizontal,
+  FileSignature,
+  Pill,
+  LayoutGrid,
+  ChevronDown,
+  Phone,
+  Clock,
+} from 'lucide-react';
 import { openWhatsApp } from '@/lib/whatsapp';
+import { cn } from '@/lib/utils';
+import {
+  MobileBottomSheet,
+  StatusPill,
+  extrairIniciaisNome,
+  type SemanticTone,
+  type MobileSheetAction,
+} from '@/components/mobile/MobileDesignSystem';
 import PatientPersonalInfo from './PatientPersonalInfo';
 import PatientMedicalRecords from './PatientMedicalRecords';
 import PatientAnamnesis from './PatientAnamnesis';
@@ -13,9 +41,12 @@ import PatientFinancial from './PatientFinancial';
 import PatientOrcamentos from './PatientOrcamentos';
 import PatientDocumentosClinicos from './PatientDocumentosClinicos';
 import PatientEtapasTratamento from '../tratamentos/PatientEtapasTratamento';
-import { ImpressaoDocs } from './ImpressaoDocs';
 import ModalAgendarRetorno from './ModalAgendarRetorno';
-
+import ContratoModal from '@/components/contratos/ContratoModal';
+import { ModalGerarAtestado } from './ModalGerarAtestado';
+import { ModalGerarReceita } from './ModalGerarReceita';
+import { ModalEnviarAnamnese } from '@/components/anamnese/ModalEnviarAnamnese';
+import AnamneseModal from '@/components/anamnese/AnamneseModal';
 
 interface PatientDetailsProps {
   patient: any;
@@ -25,11 +56,123 @@ interface PatientDetailsProps {
   onAddProcedimento?: () => void;
 }
 
+interface SecaoPacienteItem {
+  id: string;
+  label: string;
+  labelCurto: string;
+  descricao: string;
+  icon: React.ReactNode;
+}
+
+const SECOES_PACIENTE: SecaoPacienteItem[] = [
+  {
+    id: 'overview',
+    label: 'Visão geral',
+    labelCurto: 'Resumo',
+    descricao: 'Atalhos e resumo rápido do paciente',
+    icon: <LayoutGrid className="h-4 w-4" />,
+  },
+  {
+    id: 'personal',
+    label: 'Dados pessoais',
+    labelCurto: 'Dados',
+    descricao: 'Cadastro, contato e endereço',
+    icon: <User className="h-4 w-4" />,
+  },
+  {
+    id: 'tratamentos',
+    label: 'Ficha clínica',
+    labelCurto: 'Ficha',
+    descricao: 'Etapas e acompanhamento do tratamento',
+    icon: <Activity className="h-4 w-4" />,
+  },
+  {
+    id: 'orcamentos',
+    label: 'Orçamentos',
+    labelCurto: 'Orçamentos',
+    descricao: 'Propostas, aprovações e fluxo contratual',
+    icon: <ListChecks className="h-4 w-4" />,
+  },
+  {
+    id: 'contratos',
+    label: 'Contratos',
+    labelCurto: 'Contratos',
+    descricao: 'Contratos emitidos, assinaturas e PDFs',
+    icon: <FileSignature className="h-4 w-4" />,
+  },
+  {
+    id: 'financial',
+    label: 'Financeiro',
+    labelCurto: 'Financeiro',
+    descricao: 'Recebimentos, parcelas e saldo',
+    icon: <DollarSign className="h-4 w-4" />,
+  },
+  {
+    id: 'records',
+    label: 'Prontuários',
+    labelCurto: 'Prontuários',
+    descricao: 'Evoluções clínicas e atendimentos',
+    icon: <FileText className="h-4 w-4" />,
+  },
+  {
+    id: 'anamnesis',
+    label: 'Anamneses',
+    labelCurto: 'Anamneses',
+    descricao: 'Questionários e histórico de saúde',
+    icon: <ClipboardList className="h-4 w-4" />,
+  },
+  {
+    id: 'documents',
+    label: 'Documentos e fotos',
+    labelCurto: 'Docs/Fotos',
+    descricao: 'Arquivos, exames e fotografias clínicas',
+    icon: <FolderOpen className="h-4 w-4" />,
+  },
+  {
+    id: 'clinicos',
+    label: 'Histórico e receitas',
+    labelCurto: 'Histórico',
+    descricao: 'Receitas, atestados e documentos emitidos',
+    icon: <Clock className="h-4 w-4" />,
+  },
+];
+
+function mapStatusTone(status?: string): { label: string; tone: SemanticTone } {
+  switch (status) {
+    case 'Ativo':
+      return { label: 'Ativo', tone: 'success' };
+    case 'Pendente':
+      return { label: 'Pendente', tone: 'warning' };
+    case 'Em Tratamento':
+      return { label: 'Em Tratamento', tone: 'info' };
+    case 'Tratamento Concluido':
+      return { label: 'Concluído', tone: 'brand' };
+    case 'Arquivado':
+      return { label: 'Arquivado', tone: 'neutral' };
+    case 'Inativo':
+      return { label: 'Inativo', tone: 'neutral' };
+    default:
+      return { label: status || 'Ativo', tone: 'success' };
+  }
+}
+
 const PatientDetails = ({ patient, onClose, onEdit, onSchedule, onAddProcedimento }: PatientDetailsProps) => {
-  const [isRetornoModalOpen, setIsRetornoModalOpen] = React.useState(false);
-  const [activeTab, setActiveTab] = React.useState<string>(() => {
-    return (patient?.id && sessionStorage.getItem(`dental_tab_${patient.id}`)) || 'personal';
+  const [activeTab, setActiveTab] = useState<string>(() => {
+    const saved = patient?.id ? sessionStorage.getItem(`dental_tab_${patient.id}`) : null;
+    if (saved && SECOES_PACIENTE.some((s) => s.id === saved)) return saved;
+    return 'overview';
   });
+
+  const [maisAcoesOpen, setMaisAcoesOpen] = useState(false);
+  const [secoesSheetOpen, setSecoesSheetOpen] = useState(false);
+
+  // Modais secundários montados sob demanda (zero egress antecipado!)
+  const [isRetornoModalOpen, setIsRetornoModalOpen] = useState(false);
+  const [contratoOpen, setContratoOpen] = useState(false);
+  const [atestadoOpen, setAtestadoOpen] = useState(false);
+  const [receitaOpen, setReceitaOpen] = useState(false);
+  const [anamneseLinkOpen, setAnamneseLinkOpen] = useState(false);
+  const [anamneseClinicaOpen, setAnamneseClinicaOpen] = useState(false);
 
   const handleTabChange = (val: string) => {
     setActiveTab(val);
@@ -38,201 +181,384 @@ const PatientDetails = ({ patient, onClose, onEdit, onSchedule, onAddProcediment
     }
   };
 
-  const renderStatusBadge = (status?: string) => {
-    switch (status) {
-      case 'Ativo':
-        return <Badge className="bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border-emerald-300">Ativo</Badge>;
-      case 'Pendente':
-        return <Badge className="bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border-amber-300">Pendente</Badge>;
-      case 'Em Tratamento':
-        return <Badge className="bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300 border-blue-300">Em Tratamento</Badge>;
-      case 'Tratamento Concluido':
-        return <Badge className="bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300 border-purple-300">Tratamento Concluído</Badge>;
-      case 'Arquivado':
-        return <Badge className="bg-muted text-foreground border-border">Arquivado</Badge>;
-      case 'Inativo':
-        return <Badge variant="secondary">Inativo</Badge>;
-      default:
-        return <Badge variant="secondary">{status || 'Ativo'}</Badge>;
+  const statusInfo = mapStatusTone(patient?.status);
+  const iniciais = extrairIniciaisNome(patient?.nome);
+  const secaoAtual = SECOES_PACIENTE.find((s) => s.id === activeTab) || SECOES_PACIENTE[0];
+
+  const acoesSecundarias: MobileSheetAction[] = useMemo(() => {
+    const lista: MobileSheetAction[] = [
+      {
+        id: 'retorno',
+        label: 'Agendar retorno',
+        description: 'Definir prazo de 15, 30, 60 dias ou personalizado',
+        icon: <RotateCcw className="h-4 w-4 text-blue-600 dark:text-blue-400" />,
+        onClick: () => setIsRetornoModalOpen(true),
+      },
+      {
+        id: 'editar',
+        label: 'Editar paciente',
+        description: 'Atualizar dados cadastrais, CPF e endereço',
+        icon: <Edit2 className="h-4 w-4 text-muted-foreground" />,
+        onClick: onEdit,
+      },
+    ];
+    if (onAddProcedimento) {
+      lista.push({
+        id: 'procedimento',
+        label: 'Adicionar procedimento',
+        description: 'Registrar procedimento clínico avulso',
+        icon: <Plus className="h-4 w-4 text-primary" />,
+        onClick: onAddProcedimento,
+      });
     }
-  };
+    lista.push(
+      {
+        id: 'anamnese',
+        label: 'Anamnese',
+        description: 'Enviar link ou preencher anamnese clínica',
+        icon: <ClipboardList className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />,
+        onClick: () => setAnamneseLinkOpen(true),
+      },
+      {
+        id: 'contrato',
+        label: 'Contrato',
+        description: 'Emitir, assinar ou visualizar contrato odontológico',
+        icon: <FileSignature className="h-4 w-4 text-primary" />,
+        onClick: () => setContratoOpen(true),
+      },
+      {
+        id: 'atestado',
+        label: 'Atestado',
+        description: 'Gerar atestado odontológico em PDF',
+        icon: <FileText className="h-4 w-4 text-sky-500" />,
+        onClick: () => setAtestadoOpen(true),
+      },
+      {
+        id: 'receita',
+        label: 'Receita',
+        description: 'Gerar prescrição odontológica em PDF',
+        icon: <Pill className="h-4 w-4 text-amber-500" />,
+        onClick: () => setReceitaOpen(true),
+      }
+    );
+    return lista;
+  }, [onEdit, onAddProcedimento]);
 
   return (
-    <div className="space-y-4 sm:space-y-6 pb-16 lg:pb-6">
-      {/* Cabeçalho do Paciente com Ações Elegantes e Responsivas */}
-      <div className="bg-card border border-border rounded-xl p-3.5 sm:p-5 shadow-xs space-y-3.5">
-        {/* Linha 1: Voltar + Dados de Identificação */}
-        <div className="flex items-start gap-3">
+    <div className="space-y-4 pb-16 lg:pb-6" data-testid="ficha-paciente-v430">
+      {/* CABEÇALHO COMPACTO MOBILE-FIRST (Seção 3) */}
+      <div
+        data-testid="cabecalho-paciente-compacto"
+        className="bg-card border border-border rounded-2xl p-3.5 sm:p-5 shadow-xs space-y-3"
+      >
+        {/* Linha 1: Voltar + Avatar + Nome + Status + Contato */}
+        <div className="flex items-center gap-2.5 sm:gap-3.5">
           <Button
+            type="button"
             variant="ghost"
             size="icon"
             onClick={onClose}
-            className="h-9 w-9 shrink-0 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground mt-0.5"
+            className="h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 rounded-xl hover:bg-muted text-muted-foreground hover:text-foreground"
             title="Voltar para a lista de pacientes"
+            aria-label="Voltar"
           >
             <ArrowLeft className="h-5 w-5" />
           </Button>
 
+          {/* Avatar / Iniciais */}
+          <div className="h-11 w-11 sm:h-12 sm:w-12 rounded-full bg-primary/12 border border-primary/25 text-primary font-bold text-sm sm:text-base flex items-center justify-center shrink-0 select-none">
+            {iniciais}
+          </div>
+
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="text-lg sm:text-2xl font-bold text-foreground leading-tight truncate">
+              <h1 className="text-base sm:text-xl font-bold text-foreground leading-tight truncate max-w-full">
                 {patient?.nome}
               </h1>
-              {renderStatusBadge(patient?.status || 'Ativo')}
+              <StatusPill label={statusInfo.label} tone={statusInfo.tone} />
             </div>
-            <div className="flex items-center gap-2.5 mt-1 text-xs sm:text-sm text-muted-foreground flex-wrap">
-              {patient.telefone && (
+
+            <div className="flex items-center gap-2 mt-0.5 text-xs text-muted-foreground min-w-0">
+              {patient?.telefone ? (
                 <button
                   type="button"
                   onClick={() => openWhatsApp(patient.telefone, '')}
-                  className="inline-flex items-center gap-1 font-medium text-emerald-600 dark:text-emerald-400 hover:underline"
-                  title="Abrir conversa no WhatsApp"
+                  className="inline-flex items-center gap-1 font-medium text-emerald-600 dark:text-emerald-400 hover:underline min-h-0 py-0.5 truncate"
+                  style={{ minHeight: 'auto' }}
                 >
-                  <MessageCircle className="h-3.5 w-3.5" />
-                  <span>{patient.telefone}</span>
+                  <Phone className="h-3 w-3 shrink-0" />
+                  <span className="truncate">{patient.telefone}</span>
                 </button>
+              ) : (
+                <span className="truncate">Sem telefone cadastrado</span>
               )}
-              {patient.telefone && patient.email && <span>•</span>}
-              {patient.email && (
-                <span className="truncate max-w-[200px] sm:max-w-none text-muted-foreground/90">
-                  {patient.email}
-                </span>
+              {patient?.email && (
+                <span className="hidden sm:inline truncate text-muted-foreground/80">• {patient.email}</span>
               )}
             </div>
           </div>
         </div>
 
-        {/* Linha 2: Barra de Ações Rápida e Elegante */}
-        <div className="pt-3 border-t border-border/60 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-          {/* Ações Principais: Agendar, Retorno, Procedimento, Editar */}
-          <div className="grid grid-cols-2 sm:flex sm:items-center gap-1.5 sm:gap-2 w-full sm:w-auto">
-            <Button
-              onClick={onSchedule}
-              size="sm"
-              className="h-9 px-2 sm:px-3 text-xs font-semibold gap-1.5 shadow-xs justify-center"
-            >
-              <CalendarPlus className="h-3.5 w-3.5 shrink-0" />
-              <span>Agendar Consulta</span>
-            </Button>
+        {/* Linha 2: Exatamente as 4 ações rápidas essenciais (WhatsApp, Agendar, Novo orçamento, Mais) */}
+        <div
+          data-testid="acoes-rapidas-paciente-v430"
+          className="grid grid-cols-4 gap-1.5 sm:gap-2 pt-2.5 border-t border-border/60"
+        >
+          <button
+            type="button"
+            data-testid="acao-rapida-whatsapp"
+            disabled={!patient?.telefone}
+            onClick={() => patient?.telefone && openWhatsApp(patient.telefone, '')}
+            className="min-h-[48px] px-1.5 py-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs font-semibold transition-colors disabled:opacity-40"
+          >
+            <MessageCircle className="h-4 w-4 shrink-0" />
+            <span className="truncate">WhatsApp</span>
+          </button>
 
-            <Button
-              onClick={() => setIsRetornoModalOpen(true)}
-              variant="outline"
-              size="sm"
-              className="h-9 px-2 sm:px-3 text-xs font-semibold gap-1.5 border-blue-200 text-blue-700 hover:bg-blue-50 dark:border-blue-900 dark:text-blue-300 dark:hover:bg-blue-950/50 justify-center shadow-xs"
-              title="Agendar retorno com prazos de 15, 30, 60, 90, 120 dias, 6 meses ou data personalizada"
-            >
-              <RotateCcw className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
-              <span>Agendar Retorno</span>
-            </Button>
+          <button
+            type="button"
+            data-testid="acao-rapida-agendar"
+            onClick={onSchedule}
+            className="min-h-[48px] px-1.5 py-2 rounded-xl border border-border bg-background hover:bg-muted text-foreground flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs font-semibold transition-colors"
+          >
+            <CalendarPlus className="h-4 w-4 shrink-0 text-primary" />
+            <span className="truncate">Agendar</span>
+          </button>
 
-            {onAddProcedimento && (
-              <Button
-                onClick={onAddProcedimento}
-                variant="secondary"
-                size="sm"
-                className="h-9 px-2 sm:px-3 text-xs font-semibold gap-1.5 border border-border/80 shadow-xs justify-center"
-              >
-                <Plus className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">Procedimento</span>
-              </Button>
-            )}
+          <button
+            type="button"
+            data-testid="acao-rapida-orcamento"
+            onClick={() => handleTabChange('orcamentos')}
+            className="min-h-[48px] px-1.5 py-2 rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs font-semibold transition-colors shadow-2xs"
+          >
+            <Plus className="h-4 w-4 shrink-0" />
+            <span className="truncate">Orçamento</span>
+          </button>
 
-            <Button
-              onClick={onEdit}
-              variant="outline"
-              size="sm"
-              className="h-9 px-2 sm:px-3 text-xs font-medium gap-1.5 hover:bg-muted justify-center"
-              title="Editar dados cadastrais"
-            >
-              <Edit2 className="h-3.5 w-3.5 shrink-0" />
-              <span>Editar</span>
-            </Button>
-          </div>
-
-          {/* Documentos & Assinaturas: Anamnese, Contrato, Atestado, Receita */}
-          <div className="grid grid-cols-4 sm:flex sm:items-center gap-1.5 sm:gap-2 w-full sm:w-auto">
-            <ImpressaoDocs patient={patient} />
-          </div>
+          <button
+            type="button"
+            data-testid="acao-rapida-mais"
+            onClick={() => setMaisAcoesOpen(true)}
+            className="min-h-[48px] px-1.5 py-2 rounded-xl border border-border bg-background hover:bg-muted text-foreground flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs font-semibold transition-colors"
+          >
+            <MoreHorizontal className="h-4 w-4 shrink-0 text-muted-foreground" />
+            <span className="truncate">Mais</span>
+          </button>
         </div>
       </div>
 
-      <Tabs value={activeTab} onValueChange={handleTabChange} className="space-y-4 sm:space-y-6">
-        <TabsList className="flex overflow-x-auto sm:grid w-full sm:grid-cols-4 lg:grid-cols-8 h-auto p-1 gap-1 border border-border bg-muted/60 no-scrollbar">
-          <TabsTrigger value="personal" className="flex items-center gap-1.5 shrink-0 text-xs py-2">
-            <User className="h-4 w-4" />
-            <span>Dados Pessoais</span>
-          </TabsTrigger>
-          <TabsTrigger value="tratamentos" className="flex items-center gap-1.5 shrink-0 text-xs py-2 font-medium">
-            <Activity className="h-4 w-4 text-purple-600 dark:text-purple-400" />
-            <span>Ficha do Paciente</span>
-          </TabsTrigger>
-          <TabsTrigger value="records" className="flex items-center gap-1.5 shrink-0 text-xs py-2">
-            <FileText className="h-4 w-4" />
-            <span>Prontuários</span>
-          </TabsTrigger>
-          <TabsTrigger value="anamnesis" className="flex items-center gap-1.5 shrink-0 text-xs py-2">
-            <ClipboardList className="h-4 w-4" />
-            <span>Anamneses</span>
-          </TabsTrigger>
-          <TabsTrigger value="financial" className="flex items-center gap-1.5 shrink-0 text-xs py-2">
-            <DollarSign className="h-4 w-4" />
-            <span>Financeiro</span>
-          </TabsTrigger>
-          <TabsTrigger value="orcamentos" className="flex items-center gap-1.5 shrink-0 text-xs py-2">
-            <ListChecks className="h-4 w-4" />
-            <span>Orçamentos</span>
-          </TabsTrigger>
-          <TabsTrigger value="clinicos" className="flex items-center gap-1.5 shrink-0 text-xs py-2">
-            <Stethoscope className="h-4 w-4" />
-            <span>Receitas</span>
-          </TabsTrigger>
-          <TabsTrigger value="documents" className="flex items-center gap-1.5 shrink-0 text-xs py-2">
-            <FolderOpen className="h-4 w-4" />
-            <span>Documentos</span>
-          </TabsTrigger>
+      {/* NAVEGAÇÃO ORGANIZADA DAS SEÇÕES (Mobile seletor rápido + pílulas limpas + Radix tabs preservados) */}
+      <Tabs value={activeTab} onValueChange={handleTabChange} className="space-y-4">
+        {/* Seletor rápido mobile estilo app nativo (acesso em 1 toque a todas as 10 seções) */}
+        <div className="flex items-center gap-2 sm:hidden">
+          <button
+            type="button"
+            data-testid="btn-seletor-secoes-mobile"
+            onClick={() => setSecoesSheetOpen(true)}
+            className="flex-1 min-h-[44px] px-3.5 rounded-xl border border-border bg-card flex items-center justify-between gap-2 text-xs font-semibold text-foreground shadow-2xs"
+          >
+            <span className="flex items-center gap-2 truncate">
+              <span className="text-primary shrink-0">{secaoAtual.icon}</span>
+              <span className="truncate">{secaoAtual.label}</span>
+            </span>
+            <span className="flex items-center gap-1 text-[11px] text-muted-foreground shrink-0">
+              <span>Trocar</span>
+              <ChevronDown className="h-3.5 w-3.5" />
+            </span>
+          </button>
+        </div>
+
+        {/* Barra de abas acessíveis (preserva [role="tab"] em todas as larguras sem cortar texto) */}
+        <TabsList className="flex overflow-x-auto w-full h-auto p-1 gap-1 border border-border bg-card/80 rounded-xl no-scrollbar justify-start">
+          {SECOES_PACIENTE.map((sec) => (
+            <TabsTrigger
+              key={sec.id}
+              value={sec.id}
+              className="flex items-center gap-1.5 shrink-0 text-xs py-2 px-3 rounded-lg min-h-[40px] data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-xs"
+            >
+              {sec.icon}
+              <span>{sec.label}</span>
+            </TabsTrigger>
+          ))}
         </TabsList>
 
+        {/* 1. VISÃO GERAL — Resumo limpo e acesso rápido sem poluição */}
+        {activeTab === 'overview' && (
+          <TabsContent value="overview" className="space-y-3 mt-0">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
+              {SECOES_PACIENTE.filter((s) => s.id !== 'overview').map((sec) => (
+                <button
+                  key={sec.id}
+                  type="button"
+                  onClick={() => handleTabChange(sec.id)}
+                  className="p-3.5 rounded-2xl border border-border bg-card hover:border-primary/40 hover:bg-muted/30 text-left space-y-1.5 transition-all min-h-[84px]"
+                >
+                  <div className="h-8 w-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
+                    {sec.icon}
+                  </div>
+                  <div className="text-xs sm:text-sm font-semibold text-foreground leading-tight">
+                    {sec.label}
+                  </div>
+                  <p className="text-[11px] text-muted-foreground line-clamp-2 leading-snug">
+                    {sec.descricao}
+                  </p>
+                </button>
+              ))}
+            </div>
+          </TabsContent>
+        )}
 
-        <TabsContent value="personal" className="space-y-6">
-          <PatientPersonalInfo patient={patient} onSchedule={onSchedule} />
-        </TabsContent>
+        {/* 2. DADOS PESSOAIS */}
+        {activeTab === 'personal' && (
+          <TabsContent value="personal" className="space-y-4 mt-0">
+            <PatientPersonalInfo patient={patient} onSchedule={onSchedule} />
+          </TabsContent>
+        )}
 
-        <TabsContent value="tratamentos" className="space-y-6">
-          <PatientEtapasTratamento patient={patient} onTabChange={handleTabChange} />
-        </TabsContent>
+        {/* 3. FICHA CLÍNICA */}
+        {activeTab === 'tratamentos' && (
+          <TabsContent value="tratamentos" className="space-y-4 mt-0">
+            <PatientEtapasTratamento patient={patient} onTabChange={handleTabChange} />
+          </TabsContent>
+        )}
 
-        <TabsContent value="records" className="space-y-6">
-          <PatientMedicalRecords patient={patient} />
-        </TabsContent>
+        {/* 4. ORÇAMENTOS */}
+        {activeTab === 'orcamentos' && (
+          <TabsContent value="orcamentos" className="space-y-4 mt-0">
+            <PatientOrcamentos patient={patient} />
+          </TabsContent>
+        )}
 
-        <TabsContent value="anamnesis" className="space-y-6">
-          <PatientAnamnesis patient={patient} />
-        </TabsContent>
+        {/* 5. CONTRATOS (foco direto em contratos & emissão/assinatura) */}
+        {activeTab === 'contratos' && (
+          <TabsContent value="contratos" className="space-y-4 mt-0">
+            <div className="rounded-2xl border border-border bg-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
+                  <FileSignature className="h-4 w-4 text-primary" />
+                  Contratos do paciente
+                </h3>
+                <p className="text-xs text-muted-foreground">
+                  Acompanhe status oficiais, emita novos contratos ou visualize documentos assinados.
+                </p>
+              </div>
+              <Button size="sm" onClick={() => setContratoOpen(true)} className="h-10 text-xs font-semibold gap-1.5 shrink-0">
+                <FileSignature className="h-4 w-4" />
+                Abrir central de contratos
+              </Button>
+            </div>
+            <PatientDocumentosClinicos patient={patient} />
+          </TabsContent>
+        )}
 
-        <TabsContent value="financial" className="space-y-6">
-          <PatientFinancial patient={patient} />
-        </TabsContent>
+        {/* 6. FINANCEIRO */}
+        {activeTab === 'financial' && (
+          <TabsContent value="financial" className="space-y-4 mt-0">
+            <PatientFinancial patient={patient} />
+          </TabsContent>
+        )}
 
-        <TabsContent value="orcamentos" className="space-y-6">
-          <PatientOrcamentos patient={patient} />
-        </TabsContent>
+        {/* 7. PRONTUÁRIOS */}
+        {activeTab === 'records' && (
+          <TabsContent value="records" className="space-y-4 mt-0">
+            <PatientMedicalRecords patient={patient} />
+          </TabsContent>
+        )}
 
-        <TabsContent value="clinicos" className="space-y-6">
-          <PatientDocumentosClinicos patient={patient} />
-        </TabsContent>
+        {/* 8. ANAMNESES */}
+        {activeTab === 'anamnesis' && (
+          <TabsContent value="anamnesis" className="space-y-4 mt-0">
+            <PatientAnamnesis patient={patient} />
+          </TabsContent>
+        )}
 
-        <TabsContent value="documents" className="space-y-6">
-          <PatientDocuments patient={patient} />
-        </TabsContent>
+        {/* 9. DOCUMENTOS E FOTOS */}
+        {activeTab === 'documents' && (
+          <TabsContent value="documents" className="space-y-4 mt-0">
+            <PatientDocuments patient={patient} />
+          </TabsContent>
+        )}
+
+        {/* 10. HISTÓRICO E RECEITAS */}
+        {activeTab === 'clinicos' && (
+          <TabsContent value="clinicos" className="space-y-4 mt-0">
+            <PatientDocumentosClinicos patient={patient} />
+          </TabsContent>
+        )}
       </Tabs>
 
-      <ModalAgendarRetorno
-        isOpen={isRetornoModalOpen}
-        onClose={() => setIsRetornoModalOpen(false)}
-        patient={patient}
-
+      {/* Bottom Sheet: Mais ações do paciente */}
+      <MobileBottomSheet
+        open={maisAcoesOpen}
+        onClose={() => setMaisAcoesOpen(false)}
+        title="Ações do paciente"
+        subtitle={patient?.nome}
+        actions={acoesSecundarias}
+        testId="sheet-mais-acoes-paciente"
       />
+
+      {/* Bottom Sheet: Navegação rápida entre as 10 seções no celular */}
+      <MobileBottomSheet
+        open={secoesSheetOpen}
+        onClose={() => setSecoesSheetOpen(false)}
+        title="Seções da ficha"
+        subtitle={patient?.nome}
+        testId="sheet-secoes-paciente"
+        actions={SECOES_PACIENTE.map((sec) => ({
+          id: sec.id,
+          label: sec.label,
+          description: sec.descricao,
+          icon: <span className={cn(activeTab === sec.id ? 'text-primary' : 'text-muted-foreground')}>{sec.icon}</span>,
+          tone: activeTab === sec.id ? 'primary' : 'default',
+          badge: activeTab === sec.id ? 'Atual' : null,
+          onClick: () => handleTabChange(sec.id),
+        }))}
+      />
+
+      {/* Modais sob demanda (zero custo quando fechados) */}
+      {isRetornoModalOpen && (
+        <ModalAgendarRetorno
+          isOpen={isRetornoModalOpen}
+          onClose={() => setIsRetornoModalOpen(false)}
+          patient={patient}
+        />
+      )}
+      {anamneseLinkOpen && (
+        <ModalEnviarAnamnese
+          isOpen={anamneseLinkOpen}
+          onClose={() => setAnamneseLinkOpen(false)}
+          patient={patient}
+          onOpenClinicaModal={() => setAnamneseClinicaOpen(true)}
+        />
+      )}
+      {anamneseClinicaOpen && (
+        <AnamneseModal
+          isOpen={anamneseClinicaOpen}
+          onClose={() => setAnamneseClinicaOpen(false)}
+          preSelectedPatient={patient?.id}
+        />
+      )}
+      {contratoOpen && (
+        <ContratoModal
+          isOpen={contratoOpen}
+          onClose={() => setContratoOpen(false)}
+          patient={patient}
+        />
+      )}
+      {atestadoOpen && (
+        <ModalGerarAtestado
+          isOpen={atestadoOpen}
+          onClose={() => setAtestadoOpen(false)}
+          patient={patient}
+        />
+      )}
+      {receitaOpen && (
+        <ModalGerarReceita
+          isOpen={receitaOpen}
+          onClose={() => setReceitaOpen(false)}
+          patient={patient}
+        />
+      )}
     </div>
   );
 };

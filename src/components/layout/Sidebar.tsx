@@ -67,7 +67,9 @@ const Sidebar = ({ isOpen, onClose }: SidebarProps) => {
       >
         <div className="flex items-center justify-between h-14 sm:h-16 px-4 border-b border-border lg:hidden shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <img src="/logo.png" alt="Dra. Rosangela Santos" className="h-9 sm:h-10 object-contain" />
+            <span className="inline-flex items-center rounded-lg bg-[#FAF6EE] px-2 py-1 border border-[#E4D7C1]/80 shrink-0">
+              <img src="/logo-dra-rosangela-oficial.png" alt="Dra. Rosângela Duracenski" className="h-6 sm:h-7 w-auto object-contain" />
+            </span>
           </div>
           <button
             onClick={onClose}

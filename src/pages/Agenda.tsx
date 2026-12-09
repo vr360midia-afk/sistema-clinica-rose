@@ -4,7 +4,8 @@ import { Calendar } from '@/components/ui/calendar';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { CalendarDays, Plus, Bell, Lock, CalendarCheck2, RotateCcw, RefreshCw, Smartphone } from 'lucide-react';
+import { CalendarDays, Plus, Bell, Lock, CalendarCheck2, RotateCcw, RefreshCw, Smartphone, MoreHorizontal } from 'lucide-react';
+import { MobileBottomSheet } from '@/components/mobile/MobileDesignSystem';
 import { format } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { useDentalSystem } from '@/context/DentalSystemContext';
@@ -66,6 +67,7 @@ const Agenda = () => {
   const [retornoPatient, setRetornoPatient] = useState<any>(null);
   const [retornoConsultaOrigem, setRetornoConsultaOrigem] = useState<any>(null);
   const [isSyncModalOpen, setIsSyncModalOpen] = useState(false);
+  const [agendaMaisAcoesOpen, setAgendaMaisAcoesOpen] = useState(false);
 
   const handleOpenNewRetorno = (patient?: any, consultaOrigem?: any) => {
     setRetornoPatient(patient || null);
@@ -496,7 +498,90 @@ const Agenda = () => {
             <h1 className="text-xl sm:text-2xl lg:text-3xl font-bold text-foreground">Agenda</h1>
             <p className="text-sm sm:text-base text-muted-foreground">Gerencie seus agendamentos e consultas</p>
           </div>
-          <div className="flex flex-wrap gap-2 w-full sm:w-auto">
+          {/* Ações Mobile Compactas (Seção 9): 1 ação principal + Mais ações em Bottom Sheet */}
+          <div className="flex sm:hidden items-center gap-2 w-full">
+            <Button
+              className="flex items-center gap-1.5 flex-1 justify-center min-h-[44px] font-semibold"
+              onClick={handleNewAppointment}
+            >
+              <Plus className="h-4 w-4" />
+              Nova Consulta
+            </Button>
+            {pendentes.length > 0 && (
+              <Button
+                variant="destructive"
+                className="min-h-[44px] px-3 gap-1 shrink-0"
+                onClick={() => setIsPendentesModalOpen(true)}
+                aria-label="Aprovações pendentes"
+              >
+                <Bell className="h-4 w-4" />
+                <span>{pendentes.length}</span>
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              data-testid="btn-agenda-mais-mobile"
+              className="min-h-[44px] px-3 gap-1.5 shrink-0"
+              onClick={() => setAgendaMaisAcoesOpen(true)}
+            >
+              <MoreHorizontal className="h-4 w-4" />
+              <span>Mais</span>
+            </Button>
+          </div>
+
+          <MobileBottomSheet
+            open={agendaMaisAcoesOpen}
+            onClose={() => setAgendaMaisAcoesOpen(false)}
+            title="Ações da Agenda"
+            testId="sheet-acoes-agenda"
+            actions={[
+              {
+                id: 'agendar-retorno',
+                label: 'Agendar retorno',
+                icon: <RotateCcw className="h-4 w-4 text-blue-500" />,
+                onClick: () => handleOpenNewRetorno(),
+              },
+              {
+                id: 'bloquear-horario',
+                label: 'Bloquear horário',
+                icon: <Lock className="h-4 w-4 text-amber-500" />,
+                onClick: handleOpenNewBloqueio,
+              },
+              {
+                id: 'tarefas-equipe',
+                label: 'Tarefas da equipe',
+                icon: <CalendarCheck2 className="h-4 w-4 text-teal-600" />,
+                onClick: () => navigate('/tarefas'),
+              },
+              {
+                id: 'sincronizar-banco',
+                label: isSyncing ? 'Sincronizando...' : 'Sincronizar agenda',
+                icon: <RefreshCw className={`h-4 w-4 text-emerald-500 ${isSyncing ? 'animate-spin' : ''}`} />,
+                disabled: isSyncing,
+                onClick: async () => {
+                  setIsSyncing(true);
+                  try {
+                    await loadAllData(true);
+                    toast.success('Agenda sincronizada com o banco!');
+                  } catch {
+                    toast.error('Erro ao sincronizar agenda');
+                  } finally {
+                    setIsSyncing(false);
+                  }
+                },
+              },
+              {
+                id: 'sincronizar-celular',
+                label: 'Sincronizar celular (iPhone / Google)',
+                icon: <Smartphone className="h-4 w-4 text-emerald-600" />,
+                onClick: () => setIsSyncModalOpen(true),
+              },
+            ]}
+          />
+
+          {/* Barra Desktop/Tablet */}
+          <div className="hidden sm:flex flex-wrap gap-2 w-full sm:w-auto">
             {pendentes.length > 0 && (
               <Button
                 variant="destructive"

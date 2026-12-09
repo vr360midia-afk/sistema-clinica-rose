@@ -10,8 +10,9 @@ import {
   DollarSign, TrendingUp, TrendingDown, Plus, CreditCard, Receipt, 
   Pencil, Trash2, Handshake, Target, CheckCircle2, QrCode, Search, 
   Filter, Clock, Check, AlertCircle, ArrowUpRight, ArrowDownRight, Wallet,
-  ArrowRightLeft, ChevronRight, ChevronLeft, Calendar, FileSpreadsheet, FileText, Building2, LayoutGrid, Eye, Sparkles
+  ArrowRightLeft, ChevronRight, ChevronLeft, Calendar, FileSpreadsheet, FileText, Building2, LayoutGrid, Eye, Sparkles, MoreHorizontal
 } from 'lucide-react';
+import { MobileBottomSheet } from '@/components/mobile/MobileDesignSystem';
 import TransactionForm from '@/components/financeiro/TransactionForm';
 import { ModalScannerDespesa } from '@/components/financeiro/ModalScannerDespesa';
 import { ModalReceberPagamento } from '@/components/financeiro/ModalReceberPagamento';
@@ -65,6 +66,7 @@ const Financeiro = () => {
   const [modalVendasFechadasTab, setModalVendasFechadasTab] = useState<'parcelas_mes' | 'contratos_fechados'>('parcelas_mes');
   const [apresentarOrcamento, setApresentarOrcamento] = useState<any | null>(null);
   const [modalRelatorioOpen, setModalRelatorioOpen] = useState(false);
+  const [financeiroMaisAcoesOpen, setFinanceiroMaisAcoesOpen] = useState(false);
 
   const [showTransactionForm, setShowTransactionForm] = useState(false);
   const [tipoInicialTransacao, setTipoInicialTransacao] = useState<'receita' | 'despesa'>('receita');
@@ -466,6 +468,87 @@ const Financeiro = () => {
               </Button>
             </div>
 
+            {/* Ações Mobile Compactas (Seção 9): Receber + Despesa + Mais em Bottom Sheet */}
+            <div className="flex sm:hidden items-center gap-2 w-full">
+              <Button
+                onClick={() => {
+                  setTransacaoParaReceber(null);
+                  setShowModalReceber(true);
+                }}
+                className="flex-1 min-h-[44px] bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs gap-1.5 shadow-sm"
+              >
+                <QrCode className="h-4 w-4" />
+                Receber
+              </Button>
+              <Button
+                onClick={() => {
+                  setEditingTransacao(null);
+                  setTipoInicialTransacao('despesa');
+                  setShowTransactionForm(true);
+                }}
+                variant="outline"
+                className="flex-1 min-h-[44px] border-rose-500/40 text-rose-700 dark:text-rose-300 font-semibold text-xs gap-1.5"
+              >
+                <TrendingDown className="h-4 w-4" />
+                Despesa
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                data-testid="btn-financeiro-mais-mobile"
+                className="min-h-[44px] px-3 text-xs font-semibold gap-1 shrink-0"
+                onClick={() => setFinanceiroMaisAcoesOpen(true)}
+              >
+                <MoreHorizontal className="h-4 w-4" />
+                Mais
+              </Button>
+            </div>
+
+            <MobileBottomSheet
+              open={financeiroMaisAcoesOpen}
+              onClose={() => setFinanceiroMaisAcoesOpen(false)}
+              title="Ações do Financeiro"
+              testId="sheet-acoes-financeiro"
+              actions={[
+                {
+                  id: 'nova-receita',
+                  label: 'Nova receita',
+                  icon: <Plus className="h-4 w-4 text-emerald-600" />,
+                  onClick: () => {
+                    setEditingTransacao(null);
+                    setTipoInicialTransacao('receita');
+                    setShowTransactionForm(true);
+                  },
+                },
+                {
+                  id: 'escanear-nota',
+                  label: 'Escanear nota / cupom (IA)',
+                  icon: <Sparkles className="h-4 w-4 text-indigo-600" />,
+                  onClick: () => setModalScannerDespesaOpen(true),
+                },
+                {
+                  id: 'contas-conciliacao',
+                  label: 'Contas & Conciliação',
+                  icon: <Building2 className="h-4 w-4 text-primary" />,
+                  onClick: () => setActiveTab('contas'),
+                },
+                {
+                  id: 'relatorio-executivo',
+                  label: 'Relatório executivo',
+                  icon: <FileSpreadsheet className="h-4 w-4 text-indigo-500" />,
+                  onClick: () => setModalRelatorioOpen(true),
+                },
+                {
+                  id: 'nota-fiscal',
+                  label: 'Exportar nota fiscal',
+                  icon: <FileText className="h-4 w-4 text-amber-500" />,
+                  onClick: () => setModalNotaFiscalMensalOpen(true),
+                },
+              ]}
+            />
+
+            {/* Ações Desktop / Tablet */}
+            <div className="hidden sm:flex flex-wrap items-center gap-2">
             <Button
               onClick={() => setModalRelatorioOpen(true)}
               variant="outline"
@@ -540,6 +623,7 @@ const Financeiro = () => {
               <Plus className="h-4 w-4" />
               Nova Receita
             </Button>
+            </div>
           </div>
         </div>
 

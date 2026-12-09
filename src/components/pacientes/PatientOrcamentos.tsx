@@ -7,7 +7,9 @@ import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { ClipboardList, Plus, Trash2, Ban, MessageCircle, Check, X, Handshake, FileText, Pencil, FileSignature, Sparkles, CalendarDays, Link as LinkIcon, Layers, CreditCard, Wallet, CheckCircle2, RefreshCw, Search, ChevronsUpDown, Calculator, Eye, DollarSign, Lock, AlertCircle, AlertTriangle, Clock, Download, ExternalLink, ShieldCheck, Loader2, Gift } from 'lucide-react';
+import { ClipboardList, Plus, Trash2, Ban, MessageCircle, Check, X, Handshake, FileText, Pencil, FileSignature, Sparkles, CalendarDays, Link as LinkIcon, Layers, CreditCard, Wallet, CheckCircle2, RefreshCw, Search, ChevronsUpDown, Calculator, Eye, DollarSign, Lock, AlertCircle, AlertTriangle, Clock, Download, ExternalLink, ShieldCheck, Loader2, Gift, MoreVertical, ChevronDown, ChevronUp } from 'lucide-react';
+import { resolverEstadoFluxoContratual } from '@/utils/contratoStatusOficial';
+import { CompactContractTimeline, MobileBottomSheet, type MobileSheetAction } from '@/components/mobile/MobileDesignSystem';
 import { ModalExcluirRegistroFinanceiro } from '@/components/financeiro/ModalExcluirRegistroFinanceiro';
 import { supabase } from '@/integrations/supabase/client';
 import ModalApresentarOrcamento from '@/components/orcamentos/ModalApresentarOrcamento';
@@ -196,13 +198,16 @@ const PatientOrcamentos = ({ patient }: Props) => {
   const { parceiros, addParceiro, refetch: refetchParceiros } = useParceiros();
   const { configuracoes } = useConfiguracoes();
   const { configContrato } = useConfiguracoesContrato();
-  const { documentos, salvarDocumento } = useDocumentosClinicos(patient?.id);
+  const { documentos, salvarDocumento, reload: reloadDocumentos } = useDocumentosClinicos(patient?.id);
+  const [detalhesOrcamentoAberto, setDetalhesOrcamentoAberto] = useState<Record<string, boolean>>({});
+  const [sheetAcoesOrcamento, setSheetAcoesOrcamento] = useState<Orcamento | null>(null);
   const { dentistas } = useDentistas();
   const { transacoes, addTransacao, updateTransacao, deleteTransacao, updatePaciente, reloadTransacoes } = useDentalSystem();
   const { operadoras, operadoraPadrao, config: configMaquinas } = useMaquinasCartao();
   const { contasAtivas: contasFinanceirasV4Ativas, obterResolucaoPadraoParaMeio } = useContasFinanceirasV4();
 
   const [open, setOpen] = useState(false);
+  const orcamentoFormSnapshotInicialRef = useRef<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [titulo, setTitulo] = useState('Plano de tratamento');
   const [itens, setItens] = useState<OrcamentoItem[]>([]);
@@ -236,6 +241,31 @@ const PatientOrcamentos = ({ patient }: Props) => {
   const [modoCriacaoModal, setModoCriacaoModal] = useState<'manual' | 'inteligente'>('manual');
   const [pendenteSubstituirInteligente, setPendenteSubstituirInteligente] =
     useState<ResultadoInterpretacaoInteligente | null>(null);
+
+  // Captura estado inicial ao abrir o modal de criação/edição para proteger contra descarte acidental (Seção 8)
+  useEffect(() => {
+    if (!open) {
+      orcamentoFormSnapshotInicialRef.current = null;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      orcamentoFormSnapshotInicialRef.current = JSON.stringify({
+        titulo,
+        itens,
+        desconto,
+        observacoes,
+        propostas: propostasV3.map((p) => ({
+          id: p.id,
+          titulo: p.titulo,
+          descontoCentavos: p.descontoCentavos,
+          acrescimoCentavos: p.acrescimoCentavos,
+          formas: p.formas.map((f) => ({ m: f.meio, v: f.valorCentavos, n: f.parcelas })),
+        })),
+      });
+    }, 60);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, editingId]);
 
   const aplicarResultadoInteligenteNoFormulario = (res: ResultadoInterpretacaoInteligente) => {
     if (!res.validoParaAplicar || res.propostas.length === 0) return;
@@ -2613,209 +2643,162 @@ const PatientOrcamentos = ({ patient }: Props) => {
           <p className="text-sm text-muted-foreground">Nenhum orçamento criado para este paciente.</p>
         ) : (
           (orcamentos || []).filter(Boolean).map((o) => {
-            // Vínculo rigoroso e exclusivo: contrato vinculado diretamente ao orçamento selecionado
-            const isContratoDoOrcamento = (d: any) => {
-              if (d.tipo !== 'contrato') return false;
+            // Fonte única de verdade para o fluxo contratual (idêntica ao ContratoModal!)
+            const fluxoContrato = resolverEstadoFluxoContratual({
+              orcamento: o,
+              documentos: documentos || [],
+              pacienteNome: patient.nome,
+            });
+            const contObj = fluxoContrato.contratoVigente;
+            const temAmbiguidadeContrato = fluxoContrato.temAmbiguidadeReal;
+            const idsDistintosContratos = fluxoContrato.idsDistintosContratos;
+            const isContratoTotalmenteAssinado = fluxoContrato.contratoFinalizado;
+            const temContratoEmitido = fluxoContrato.contratoEmitido;
+            const idContratoExibicao = fluxoContrato.idContratoExibicao || 'Emitido';
+            const linkContratoPublico = fluxoContrato.linkContratoPublico;
 
-              const currentOrcId = String(o.id || '').trim().toLowerCase();
-              const dOrcId = String(d.orcamentoId || d.orcamento_id || '').trim().toLowerCase();
-              const snapOrcId = String((d.itens as any)?.orcamentoId || (d.itens as any)?.orcamento_id || (d.itens as any)?.orcamento?.id || '').trim().toLowerCase();
+            const conds = o.formasPagamento ? parseCondicoesPagamento(o.formasPagamento, o.total) : [];
+            const isAprovado = o.status === 'aprovado' || (o.status as string) === 'concluido';
+            const detalhesAbertos = Boolean(detalhesOrcamentoAberto[o.id]);
 
-              // 1. Vínculo direto por ID do orçamento registrado no documento ou snapshot
-              if (currentOrcId && (dOrcId === currentOrcId || snapOrcId === currentOrcId)) {
-                return true;
-              }
-
-              // 2. Vínculo direto por identificador/ID do contrato registrado no orçamento
-              if (o.contratoId) {
-                const cid = String(o.contratoId).trim().toLowerCase();
-                const dId = String(d.id || '').trim().toLowerCase();
-                const dIdent = String(d.identificador || '').trim().toLowerCase();
-                const snapContratoId = String((d.itens as any)?.contratoId || '').trim().toLowerCase();
-                const snapIdent = String((d.itens as any)?.identificador || '').trim().toLowerCase();
-
-                if (dId === cid || dIdent === cid || snapContratoId === cid || snapIdent === cid) {
-                  return true;
+            // Resumo conciso da condição de pagamento sem repetir valores já exibidos
+            const resumoPagamentoCurto = (() => {
+              if (!o.formasPagamento) return 'Condições de pagamento não configuradas';
+              if (isAprovado) {
+                const snapAprov = (o.snapshotAprovacao || (o as any).snapshot_aprovacao || {}) as any;
+                const escolhida =
+                  (o.condicaoEscolhida && typeof o.condicaoEscolhida === 'object' ? o.condicaoEscolhida : null) ||
+                  (snapAprov?.condicaoEscolhida && typeof snapAprov.condicaoEscolhida === 'object' ? snapAprov.condicaoEscolhida : null) ||
+                  conds.find((c) => c.selecionada) ||
+                  (conds.length === 1 ? conds[0] : null);
+                if (escolhida) {
+                  return `${escolhida.titulo}${escolhida.descricao ? ` — ${escolhida.descricao}` : ''}`;
                 }
+                return 'Condição aprovada registrada';
               }
+              if (conds.length > 1) {
+                return `${conds.length} condições disponíveis • Padrão: ${conds[0]?.titulo || 'Opção 1'}`;
+              }
+              return conds[0]?.descricao || conds[0]?.titulo || o.formasPagamento;
+            })();
 
-              return false;
+            const handleExecutarProximaAcaoContrato = async () => {
+              if (fluxoContrato.proximaAcaoTipo === 'verificar_ambiguidade') {
+                toast.warning('Ambiguidade de contratos formalizados', {
+                  description: `Existem múltiplos contratos distintos (${idsDistintosContratos.join(', ')}). Verifique na aba Documentos.`,
+                });
+                return;
+              }
+              if (fluxoContrato.proximaAcaoTipo === 'visualizar_assinado') {
+                handleAbrirVisualizadorPdfAssinado(o, contObj, idContratoExibicao);
+                return;
+              }
+              if (fluxoContrato.proximaAcaoTipo === 'enviar_paciente' && linkContratoPublico) {
+                const copiou = await copiarTextoParaClipboard(linkContratoPublico);
+                if (copiou) {
+                  toast.success('Link de assinatura do contrato copiado!', {
+                    description: 'Envie ao paciente pelo WhatsApp para assinatura digital.',
+                  });
+                } else {
+                  window.open(linkContratoPublico, '_blank');
+                }
+                return;
+              }
+              setContratoOrcamento(o);
+              setContratoModalOpen(true);
             };
 
-            const contratosCandidatos = (documentos || []).filter(isContratoDoOrcamento);
-
-            // Identifica ambiguidade real (múltiplos contratos com IDs distintos vinculados a este mesmo orçamento)
-            const idsDistintosContratos = Array.from(
-              new Set(
-                contratosCandidatos
-                  .map((d) => (d.itens as any)?.contratoId || d.identificador || d.id)
-                  .filter(Boolean)
-              )
+            const subtotalItens = (o.itens || []).reduce(
+              (s, i: any) => s + (i.bonus ? 0 : Number(i.valor ?? i.valorUnitario ?? i.preco ?? 0) * Math.max(1, Number(i.quantidade || 1))),
+              0
             );
-            const temAmbiguidadeContrato = idsDistintosContratos.length > 1;
-
-            // Se não houver ambiguidade, ordena para priorizar a versão VIGENTE formalizada (com ambas assinaturas) e mais recente (V2 > V1)
-            if (!temAmbiguidadeContrato && contratosCandidatos.length > 1) {
-              contratosCandidatos.sort((a, b) => {
-                const aSnap = (a.itens || {}) as any;
-                const bSnap = (b.itens || {}) as any;
-                const aFormalizado = Boolean(a.assinadoEm || aSnap.assinaturaPaciente?.assinaturaData || aSnap.status === 'formalizado' || a.status === 'formalizado');
-                const bFormalizado = Boolean(b.assinadoEm || bSnap.assinaturaPaciente?.assinaturaData || bSnap.status === 'formalizado' || b.status === 'formalizado');
-                if (aFormalizado !== bFormalizado) return aFormalizado ? -1 : 1;
-
-                const aVersao = Number(aSnap.versao || (a.titulo?.match(/v(\d+)/i) ? a.titulo.match(/v(\d+)/i)[1] : 1));
-                const bVersao = Number(bSnap.versao || (b.titulo?.match(/v(\d+)/i) ? b.titulo.match(/v(\d+)/i)[1] : 1));
-                if (aVersao !== bVersao) return bVersao - aVersao;
-
-                const aTime = new Date(a.assinadoEm || a.atualizadoEm || a.criadoEm || 0).getTime();
-                const bTime = new Date(b.assinadoEm || b.atualizadoEm || b.criadoEm || 0).getTime();
-                return bTime - aTime;
-              });
-            }
-
-            const contObj = temAmbiguidadeContrato ? null : (contratosCandidatos[0] || null);
-
-            const temAssinaturaDra = Boolean(
-              (o as any).assinaturaDraStatus === 'concluida' ||
-              o.snapshotAprovacao?.assinaturaDraStatus === 'concluida' ||
-              (o.assinaturaPaciente as any)?.assinaturaDraStatus === 'concluida' ||
-              o.snapshotAprovacao?.assinaturaDentista ||
-              (contObj?.itens as any)?.assinaturaDentista?.assinaturaData ||
-              (contObj?.itens as any)?.statusAssinaturaDentista === 'assinado' ||
-              contObj?.conteudo?.assinaturaDentista
-            );
-
-            const temAssinaturaPaciente = Boolean(
-              (o as any).assinaturaPacienteStatus === 'concluida' ||
-              (o.assinaturaPaciente as any)?.assinaturaPacienteStatus === 'concluida' ||
-              o.snapshotAprovacao?.assinaturaPaciente ||
-              contObj?.assinadoEm ||
-              (contObj?.itens as any)?.assinaturaPaciente?.assinaturaData ||
-              (contObj?.itens as any)?.statusAssinaturaPaciente === 'assinado' ||
-              contObj?.conteudo?.assinaturaPaciente ||
-              contObj?.status === 'assinado' ||
-              contObj?.status === 'formalizado' ||
-              (contObj?.itens as any)?.status === 'assinado' ||
-              (contObj?.itens as any)?.status === 'formalizado'
-            );
-
-            const isContratoTotalmenteAssinado = Boolean(temAssinaturaDra && temAssinaturaPaciente);
-
-            const temContratoEmitido = Boolean(o.contratoId || contObj);
-            const idContratoExibicao = o.contratoId || contObj?.identificador || contObj?.id || 'Emitido';
-
-            const tokenContrato = o.contratoToken || contObj?.tokenAssinatura || (contObj?.itens as any)?.token;
-            const linkContratoPublico = temContratoEmitido && tokenContrato
-              ? construirUrlPublicaContrato({
-                pacienteNome: patient.nome,
-                identificador: idContratoExibicao,
-                token: tokenContrato,
-              })
-              : null;
-
-            const dataFormalizacao = (o as any).contratoFormalizadoEm ||
-              (o.assinaturaPaciente as any)?.contratoFormalizadoEm ||
-              (contObj?.itens as any)?.assinaturaPaciente?.dataHora ||
-              contObj?.assinadoEm ||
-              o.aprovadoEm;
 
             return (
-              <div key={o.id} className="rounded-lg border border-border p-3 space-y-2">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="font-medium truncate">{o.titulo}</p>
-                    <p className="text-xs text-muted-foreground flex items-center gap-1.5 flex-wrap">
-                      <span>{(o.itens || []).length} procedimento(s)</span>
-                      <span>•</span>
-                      {o.ocultarValorTotal ? (
-                        <span className="text-primary font-medium">Opções alternativas (Total oculto)</span>
-                      ) : (
-                        <span>{formatMoney(o.total || 0)}</span>
+              <div
+                key={o.id}
+                data-testid={`cartao-orcamento-v430-${o.id}`}
+                className="rounded-2xl border border-border bg-card p-3.5 sm:p-4 space-y-3 shadow-2xs"
+              >
+                {/* Cabeçalho enxuto: Nome do tratamento + Status + Valor Final */}
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {renderStatusBadge(o?.status, o?.versao)}
+                      {temAmbiguidadeContrato && (
+                        <Badge className="bg-amber-600 text-white font-semibold text-[10px] px-2 py-0.5 flex items-center gap-1">
+                          <AlertTriangle className="h-3 w-3" /> Revisar contratos
+                        </Badge>
                       )}
-                    </p>
+                    </div>
+                    <h4 className="font-bold text-sm sm:text-base text-foreground leading-snug line-clamp-2">
+                      {o.titulo}
+                    </h4>
                   </div>
-                  <div className="flex items-center gap-1.5 flex-wrap justify-end">
-                    {renderStatusBadge(o?.status, o?.versao)}
-                    {temAmbiguidadeContrato ? (
-                      <Badge className="bg-amber-600 hover:bg-amber-700 text-white font-bold text-[10px] px-2 py-0.5 flex items-center gap-1" title="Múltiplos contratos encontrados para este orçamento. Verifique na aba Documentos.">
-                        <AlertTriangle className="h-3 w-3" /> Ambiguidade de Contratos
-                      </Badge>
-                    ) : isContratoTotalmenteAssinado && (
-                      <Badge className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10px] px-2 py-0.5 flex items-center gap-1">
-                        <CheckCircle2 className="h-3 w-3" /> Assinaturas realizadas
-                      </Badge>
+
+                  <div className="text-right shrink-0">
+                    {o.ocultarValorTotal ? (
+                      <span className="text-xs font-semibold text-primary">Opções alternativas</span>
+                    ) : (
+                      <span className="text-base sm:text-lg font-extrabold text-foreground tabular-nums whitespace-nowrap block">
+                        {formatMoney(o.total || 0)}
+                      </span>
                     )}
+                    <span className="text-[11px] text-muted-foreground">
+                      {(o.itens || []).length} {(o.itens || []).length === 1 ? 'procedimento' : 'procedimentos'}
+                    </span>
                   </div>
                 </div>
 
+                {/* Resumo curto da condição de pagamento */}
+                <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed">
+                  {resumoPagamentoCurto}
+                </p>
+
+                {/* Alerta compacto de ajuste solicitado pelo paciente */}
                 {o.status === 'ajuste_solicitado' && (() => {
-                  const ultAjuste = Array.isArray(o.solicitacoesAjuste) && o.solicitacoesAjuste.length > 0
-                    ? o.solicitacoesAjuste[o.solicitacoesAjuste.length - 1]
-                    : null;
-
+                  const ultAjuste =
+                    Array.isArray(o.solicitacoesAjuste) && o.solicitacoesAjuste.length > 0
+                      ? o.solicitacoesAjuste[o.solicitacoesAjuste.length - 1]
+                      : null;
                   return (
-                    <div className="p-3.5 rounded-xl bg-amber-500/10 border-2 border-amber-500/30 text-amber-950 dark:text-amber-200 space-y-2.5 my-2">
-                      <div className="flex items-start justify-between gap-2 flex-wrap">
-                        <div className="flex items-center gap-2">
-                          <div className="h-7 w-7 rounded-lg bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-xs">
-                            <AlertCircle className="h-4 w-4" />
-                          </div>
-                          <div>
-                            <h4 className="font-bold text-xs sm:text-sm text-amber-900 dark:text-amber-200">
-                              Paciente solicitou ajuste no orçamento
-                            </h4>
-                            <span className="text-[10px] text-amber-800/80 dark:text-amber-300/80 block">
-                              {ultAjuste?.solicitadaEm ? `Recebido em ${new Date(ultAjuste.solicitadaEm).toLocaleString('pt-BR')}` : 'Solicitação recente'} • Versão {ultAjuste?.versaoOrcamento || o.versao || 1}
-                            </span>
-                          </div>
+                    <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 space-y-2 text-xs">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-1.5 font-semibold text-amber-800 dark:text-amber-300">
+                          <AlertCircle className="h-4 w-4 shrink-0" />
+                          <span>Paciente solicitou ajuste</span>
                         </div>
-                        <Badge className="bg-amber-600 text-white text-[9px] px-2 py-0.5 font-bold">
-                          Ação Comercial Necessária
-                        </Badge>
-                      </div>
-
-                      <div className="p-2.5 rounded-lg bg-background/90 border border-amber-500/20 text-xs space-y-1">
-                        <div>
-                          <span className="text-muted-foreground">Motivo selecionado:</span>{' '}
-                          <strong className="text-foreground">{ultAjuste?.motivo || 'Ajuste solicitado pelo paciente'}</strong>
-                        </div>
-                        {ultAjuste?.mensagem && (
-                          <div className="pt-1 border-t border-border/50">
-                            <span className="text-muted-foreground">Mensagem:</span>{' '}
-                            <span className="text-foreground italic">"{ultAjuste.mensagem}"</span>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* 4 Botões Administrativos */}
-                      <div className="flex flex-wrap gap-2 pt-1">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="h-7 text-xs border-amber-400 text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-950/40"
+                        <button
+                          type="button"
                           onClick={() => {
                             setOrcamentoVisualizandoAjuste(o);
                             setModalDetalhesAjusteOpen(true);
                           }}
+                          className="text-[11px] font-semibold text-amber-800 dark:text-amber-300 underline shrink-0"
+                          style={{ minHeight: 'auto' }}
                         >
-                          <Eye className="h-3.5 w-3.5 mr-1 text-amber-600" /> Visualizar solicitação
-                        </Button>
-
+                          Ver pedido
+                        </button>
+                      </div>
+                      {ultAjuste?.motivo && (
+                        <p className="text-[11px] text-foreground/90">
+                          <strong>Motivo:</strong> {ultAjuste.motivo}
+                        </p>
+                      )}
+                      <div className="flex flex-wrap gap-1.5">
                         <Button
                           size="sm"
                           variant="outline"
-                          className="h-7 text-xs border-amber-400 text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-950/40"
+                          className="h-8 text-xs border-amber-400"
                           onClick={() => {
                             updateStatus(o.id, 'em_revisao');
                             abrirEdicao(o);
                           }}
                         >
-                          <Pencil className="h-3.5 w-3.5 mr-1 text-primary" /> Revisar orçamento
+                          <Pencil className="h-3.5 w-3.5 mr-1" /> Revisar orçamento
                         </Button>
-
                         <Button
                           size="sm"
-                          className="h-7 text-xs bg-indigo-600 hover:bg-indigo-700 text-white font-semibold gap-1 shadow-xs"
+                          className="h-8 text-xs bg-indigo-600 hover:bg-indigo-700 text-white font-semibold gap-1"
                           onClick={() => {
                             setOrcamentoParaNovaProposta(o);
                             setModalEnviarNovaPropostaOpen(true);
@@ -2823,622 +2806,169 @@ const PatientOrcamentos = ({ patient }: Props) => {
                         >
                           <Sparkles className="h-3.5 w-3.5" /> Enviar nova proposta
                         </Button>
-
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="h-7 text-xs border-emerald-400 text-emerald-700 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 font-semibold gap-1"
-                          onClick={() => {
-                            const tel = patient?.telefone || patient?.whatsapp || '';
-                            const primNome = patient?.nome ? patient.nome.split(' ')[0] : 'Olá';
-                            const ref = o.identificador || `ORC-${o.id.slice(0, 8).toUpperCase()}`;
-                            const mot = ultAjuste?.motivo || 'sua proposta';
-                            const msg = `Olá, ${primNome}! Recebemos seu pedido de ajuste sobre "${mot}" referente ao orçamento ${ref}. Nossa equipe está avaliando as melhores condições e em breve enviaremos a nova proposta!`;
-                            openWhatsApp(tel, msg);
-                          }}
-                        >
-                          <MessageCircle className="h-3.5 w-3.5 text-emerald-600" /> Responder ao paciente
-                        </Button>
                       </div>
                     </div>
                   );
                 })()}
-                {o.parceiroNome && (
-                  <p className="text-xs text-muted-foreground">
-                    Parceiro: <span className="text-foreground">{o.parceiroNome}</span>
-                    {o.parceiroTipoRepasse === 'percentual'
-                      ? ` — ${o.parceiroValorRepasse}%`
-                      : o.parceiroValorRepasse
-                        ? ` — ${formatMoney(o.parceiroValorRepasse)}`
-                        : ''}
-                  </p>
+
+                {/* Linha compacta de acompanhamento de contratos (5 etapas — substitui os 4 cartões grandes!) */}
+                {isAprovado && (
+                  <CompactContractTimeline
+                    estado={fluxoContrato}
+                    onExecutarProximaAcao={handleExecutarProximaAcaoContrato}
+                    onAbrirMaisAcoesContrato={() => {
+                      setContratoOrcamento(o);
+                      setContratoModalOpen(true);
+                    }}
+                  />
                 )}
-                <ul className="text-xs text-muted-foreground space-y-0.5">
-                  {(o.itens || []).map((i, idx) => (
-                    <li key={idx} className="flex items-center gap-1.5 flex-wrap">
-                      <span>
-                        {i.nome} {i.quantidade > 1 ? `(${i.quantidade}x)` : ''} —
+
+                {/* Seção expansível sob demanda: procedimentos, subtotal/desconto e todas as propostas */}
+                {detalhesAbertos && (
+                  <div
+                    data-testid={`detalhes-orcamento-expandido-${o.id}`}
+                    className="rounded-xl border border-border/70 bg-muted/25 p-3 space-y-2.5 text-xs animate-in fade-in duration-150"
+                  >
+                    <div className="space-y-1">
+                      <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground block">
+                        Procedimentos
                       </span>
-                      {i.bonus ? (
-                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-semibold text-[11px]">
-                          Bônus
-                        </span>
-                      ) : (
-                        <span>{formatMoney(i.valor * i.quantidade)}</span>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-
-                <div className="rounded-md bg-muted/40 p-2 space-y-1 text-xs">
-                  {o.ocultarValorTotal ? (
-                    <div className="p-2 rounded bg-primary/10 border border-primary/20 space-y-1 text-xs">
-                      <div className="flex items-center gap-1.5 font-semibold text-primary">
-                        <Sparkles className="h-3.5 w-3.5" />
-                        <span>Opções Alternativas do Mesmo Protocolo</span>
-                      </div>
-                      <p className="text-muted-foreground text-[11px] leading-relaxed">
-                        Total cumulativo oculto para avaliação de procedimentos alternativos para o mesmo protocolo.
-                      </p>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="flex justify-between text-muted-foreground">
-                        <span>Subtotal</span>
-                        <span>{formatMoney((o.itens || []).reduce((s, i) => s + (i.valor || 0) * (i.quantidade || 1), 0))}</span>
-                      </div>
-                      <div className="flex justify-between text-muted-foreground">
-                        <span>Desconto</span>
-                        <span>- {formatMoney(o.desconto || 0)}</span>
-                      </div>
-                      <div className="flex justify-between text-sm font-semibold text-foreground border-t border-border pt-1">
-                        <span>Total</span>
-                        <span>{formatMoney(o.total || 0)}</span>
-                      </div>
-                    </>
-                  )}
-                  {o.formasPagamento && (() => {
-                    const conds = parseCondicoesPagamento(o.formasPagamento, o.total);
-                    const isAprovado = o.status === 'aprovado' || o.status === 'concluido';
-
-                    // Orçamento Aprovado: exibe EXCLUSIVAMENTE a condição aprovada pelo paciente
-                    if (isAprovado) {
-                      const snapAprov = (o.snapshotAprovacao || (o as any).snapshot_aprovacao || {}) as any;
-                      const snapAssinatura = (o.assinaturaPaciente || (o as any).assinatura_paciente || {}) as any;
-
-                      // Busca condição aprovada persistida de forma confiável
-                      let condEscolhida: CondicaoPagamento | null = null;
-                      if (o.condicaoEscolhida && typeof o.condicaoEscolhida === 'object' && o.condicaoEscolhida.titulo) {
-                        condEscolhida = o.condicaoEscolhida;
-                      } else if (snapAprov?.condicaoEscolhida && typeof snapAprov.condicaoEscolhida === 'object' && snapAprov.condicaoEscolhida.titulo) {
-                        condEscolhida = snapAprov.condicaoEscolhida;
-                      } else if (snapAssinatura?.condicaoEscolhida && typeof snapAssinatura.condicaoEscolhida === 'object' && snapAssinatura.condicaoEscolhida.titulo) {
-                        condEscolhida = snapAssinatura.condicaoEscolhida;
-                      } else {
-                        const encontrada = conds.find((c) => c.selecionada);
-                        if (encontrada) {
-                          condEscolhida = encontrada;
-                        } else if (snapAprov?.condicaoEscolhidaId) {
-                          const matchId = conds.find((c) => String(c.id) === String(snapAprov.condicaoEscolhidaId));
-                          if (matchId) condEscolhida = matchId;
-                        } else if (snapAssinatura?.condicaoEscolhidaId) {
-                          const matchId = conds.find((c) => String(c.id) === String(snapAssinatura.condicaoEscolhidaId));
-                          if (matchId) condEscolhida = matchId;
-                        } else if (conds.length === 1 && !o.formasPagamento.includes('Opção 2') && !o.formasPagamento.includes('"id":"2"')) {
-                          // Se o orçamento só possui uma única condição configurada desde a criação, ela é a acordada
-                          condEscolhida = conds[0];
-                        }
-                      }
-
-                      // Se não existir identificação confiável da condição aprovada, exibe mensagem clara sem escolher automaticamente a primeira
-                      if (!condEscolhida) {
-                        return (
-                          <div className="pt-2 border-t border-border/60 space-y-1.5">
-                            <span className="text-[11px] font-bold text-foreground flex items-center gap-1.5">
-                              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                              Condição de Pagamento Aprovada:
-                            </span>
-                            <div className="p-3 rounded-xl border border-amber-500/30 bg-amber-50/50 dark:bg-amber-950/20 text-xs space-y-1">
-                              <p className="font-semibold text-amber-700 dark:text-amber-400">Condição aprovada não identificada</p>
-                              <p className="text-[11px] text-muted-foreground leading-relaxed">
-                                O orçamento foi marcado como aprovado, mas a opção específica não foi registrada nos metadados deste documento histórico.
-                              </p>
-                              {o.formasPagamento && !o.formasPagamento.includes('{') && (
-                                <p className="text-[11px] text-foreground font-medium pt-1">
-                                  Registro original: {o.formasPagamento}
-                                </p>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      }
-
-                      // Detalhamento financeiro da condição contratada
-                      const valFinal = typeof condEscolhida.valorTotal === 'number' && condEscolhida.valorTotal > 0
-                        ? condEscolhida.valorTotal
-                        : o.total;
-                      const descVal = condEscolhida.descontoValor ?? (condEscolhida as any).valorDesconto ?? 0;
-                      const descPct = condEscolhida.descontoPercentual ?? (condEscolhida as any).percentualDesconto ?? 0;
-                      const temDesc = Boolean(descVal > 0 || descPct > 0);
-                      const valOriginal = temDesc && descVal > 0 ? valFinal + descVal : (o.total > valFinal ? o.total : null);
-
-                      return (
-                        <div className="pt-2 border-t border-border/60 space-y-2">
-                          <div className="flex items-center justify-between gap-2 flex-wrap">
-                            <span className="text-[11px] font-bold text-foreground flex items-center gap-1.5">
-                              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                              Condição de Pagamento Aprovada:
-                            </span>
-                            <Badge className="bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] px-2 py-0.5 font-semibold flex items-center gap-1 shadow-xs">
-                              <Check className="h-3 w-3 stroke-[3]" /> Opção Contratada pelo Paciente
-                            </Badge>
-                          </div>
-
-                          {/* Card Responsivo da Condição Aprovada */}
-                          <div className="p-3.5 rounded-xl border border-emerald-500/40 bg-emerald-500/5 dark:bg-emerald-950/30 text-xs space-y-2.5">
-                            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 pb-2 border-b border-emerald-500/20">
-                              <div className="flex items-center gap-2">
-                                {condEscolhida.tipo === 'a_vista' && <Wallet className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />}
-                                {condEscolhida.tipo === 'cartao' && <CreditCard className="h-4 w-4 text-primary shrink-0" />}
-                                {condEscolhida.tipo === 'entrada_saldo' && <Layers className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />}
-                                <span className="font-bold text-sm text-foreground">{condEscolhida.titulo}</span>
-                              </div>
-
-                              <span className="text-xs font-mono font-extrabold text-emerald-700 dark:text-emerald-300">
-                                Valor Aprovado: {formatMoney(valFinal)}
+                      <ul className="space-y-1">
+                        {(o.itens || []).map((i: any, idx) => {
+                          const unit = Number(i.valor ?? i.valorUnitario ?? i.preco ?? 0);
+                          const qtd = Math.max(1, Number(i.quantidade || 1));
+                          return (
+                            <li key={idx} className="flex items-center justify-between gap-2 text-foreground">
+                              <span className="truncate">
+                                {i.nome || i.procedimento || 'Procedimento'} {qtd > 1 ? `(${qtd}x)` : ''}
                               </span>
-                            </div>
+                              <span className="font-semibold tabular-nums shrink-0">
+                                {i.bonus ? (
+                                  <span className="text-emerald-600 dark:text-emerald-400">Bônus</span>
+                                ) : (
+                                  formatMoney(unit * qtd)
+                                )}
+                              </span>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
 
-                            {/* Detalhamento Financeiro (Original, Desconto, Entrada / Parcelas) */}
-                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
-                              {valOriginal && valOriginal > valFinal && (
-                                <div className="p-2 rounded-lg bg-card/60 border border-border/60">
-                                  <span className="text-[10px] text-muted-foreground block">Valor Original</span>
-                                  <span className="line-through text-muted-foreground font-medium">{formatMoney(valOriginal)}</span>
-                                </div>
-                              )}
+                    {!o.ocultarValorTotal && (o.desconto || 0) > 0 && (
+                      <div className="pt-2 border-t border-border/60 flex items-center justify-between text-[11px] text-muted-foreground">
+                        <span>Subtotal: {formatMoney(subtotalItens || o.total)}</span>
+                        <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+                          Desconto: -{formatMoney(o.desconto || 0)}
+                        </span>
+                      </div>
+                    )}
 
-                              {temDesc && (
-                                <div className="p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30">
-                                  <span className="text-[10px] text-emerald-700 dark:text-emerald-400 block font-medium">Desconto Aplicado</span>
-                                  <span className="font-bold text-emerald-700 dark:text-emerald-300">
-                                    {descVal > 0 ? `- ${formatMoney(descVal)}` : ''} {descPct ? `(${descPct}% OFF)` : ''}
-                                  </span>
-                                </div>
-                              )}
+                    {o.parceiroNome && (
+                      <div className="pt-2 border-t border-border/60 text-[11px] text-muted-foreground">
+                        Parceiro: <strong className="text-foreground">{o.parceiroNome}</strong>
+                      </div>
+                    )}
 
-                              {condEscolhida.tipo === 'entrada_saldo' && (
-                                <>
-                                  <div className="p-2 rounded-lg bg-card/60 border border-border/60">
-                                    <span className="text-[10px] text-muted-foreground block">Entrada</span>
-                                    <span className="font-semibold text-foreground">
-                                      {formatMoney(condEscolhida.valorEntrada || valFinal * 0.5)}
-                                    </span>
-                                  </div>
-                                  <div className="p-2 rounded-lg bg-card/60 border border-border/60">
-                                    <span className="text-[10px] text-muted-foreground block">Saldo Restante</span>
-                                    <span className="font-semibold text-foreground">
-                                      {formatMoney(valFinal - (condEscolhida.valorEntrada || valFinal * 0.5))}
-                                    </span>
-                                  </div>
-                                </>
-                              )}
-
-                              {condEscolhida.tipo === 'cartao' && condEscolhida.parcelas && condEscolhida.parcelas > 1 && (
-                                <div className="p-2 rounded-lg bg-card/60 border border-border/60 col-span-2 sm:col-span-1">
-                                  <span className="text-[10px] text-muted-foreground block">Parcelamento</span>
-                                  <span className="font-semibold text-foreground">
-                                    {condEscolhida.parcelas}x de {formatMoney(condEscolhida.valorParcela || valFinal / condEscolhida.parcelas)}
-                                  </span>
-                                </div>
-                              )}
-                            </div>
-
-                            {/* Descrição Completa Registrada */}
-                            <p className="text-[11px] text-muted-foreground leading-relaxed pt-1.5 border-t border-emerald-500/15">
-                              {condEscolhida.descricao}
-                            </p>
-                          </div>
-                        </div>
-                      );
-                    }
-
-                    // Fluxo para orçamento NÃO aprovado (pendente, rascunho, enviado): exibe todas as opções
-                    if (conds.length > 1) {
-                      return (
-                        <div className="pt-2 border-t border-border/60 space-y-1.5">
-                          <span className="text-[11px] font-semibold text-foreground flex items-center gap-1">
-                            <Wallet className="h-3 w-3 text-primary" />
-                            {conds.length} Condições de Pagamento Disponíveis:
-                          </span>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                            {conds.map((c, i) => (
-                              <div
-                                key={c.id || i}
-                                className="p-2.5 rounded-xl border border-border/70 bg-card/60 text-foreground text-[11px] space-y-1.5 flex flex-col justify-between transition-all"
-                              >
-                                <div className="space-y-1">
-                                  <div className="flex justify-between items-center gap-1">
-                                    <span className="font-bold text-foreground truncate">{c.titulo}</span>
-                                  </div>
-                                  <div className="flex items-center justify-between text-[10px] font-extrabold text-emerald-600 dark:text-emerald-400">
-                                    <span>Total: {formatMoney(c.valorTotal || o.total)}</span>
-                                  </div>
-                                  <p className="line-clamp-2 text-[10px] text-muted-foreground leading-tight">{c.descricao}</p>
-                                </div>
-
+                    {!isAprovado && conds.length > 1 && (
+                      <div className="pt-2 border-t border-border/60 space-y-1.5">
+                        <span className="text-[11px] font-semibold text-foreground block">
+                          Opções de pagamento ({conds.length})
+                        </span>
+                        <div className="space-y-1.5">
+                          {conds.map((c, idx) => (
+                            <div
+                              key={c.id || idx}
+                              className="p-2.5 rounded-lg border border-border/70 bg-background flex items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0">
+                                <p className="font-semibold text-foreground truncate">{c.titulo}</p>
+                                <p className="text-[11px] text-muted-foreground line-clamp-1">{c.descricao}</p>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <span className="font-bold tabular-nums">{formatMoney(c.valorTotal || o.total)}</span>
                                 {o.status !== 'recusado' && (
                                   <Button
                                     type="button"
                                     size="sm"
                                     onClick={() => handleIniciarAprovacao(o, c.id)}
-                                    className="w-full h-6 text-[10px] font-bold gap-1 bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs mt-1"
-                                    title={`Aprovar este orçamento escolhendo a ${c.titulo}`}
+                                    className="h-8 px-2.5 text-[11px] bg-emerald-600 hover:bg-emerald-700 text-white"
                                   >
-                                    <Check className="h-3 w-3" /> Aprovar esta opção
+                                    Aprovar
                                   </Button>
                                 )}
                               </div>
-                            ))}
-                          </div>
+                            </div>
+                          ))}
                         </div>
-                      );
-                    }
-                    return (
-                      <p className="text-muted-foreground pt-1 text-xs">
-                        Pagamento: <span className="text-foreground">{conds[0]?.descricao || o.formasPagamento}</span>
-                      </p>
-                    );
-                  })()}
-                </div>
-
-                {/* Painel Administrativo de Status Pós-Aprovação e Contrato */}
-                {o.status === 'aprovado' && (
-                  <div className="p-3 rounded-xl border border-emerald-500/30 bg-emerald-50/50 dark:bg-emerald-950/20 space-y-2.5 my-2">
-                    <div className="flex items-center justify-between gap-2 flex-wrap pb-1.5 border-b border-emerald-500/20">
-                      <div className="flex items-center gap-2">
-                        <div className="h-6 w-6 rounded-md bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-xs">
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                        </div>
-                        <span className="font-bold text-xs text-emerald-950 dark:text-emerald-100">
-                          Fluxo de Contrato & Assinatura Digital
-                        </span>
-                      </div>
-                      <Badge className={`${isContratoTotalmenteAssinado ? 'bg-emerald-600' : 'bg-amber-600'} text-white text-[9px] px-2.5 py-0.5 font-bold flex items-center gap-1`}>
-                        {isContratoTotalmenteAssinado ? (
-                          <>
-                            <CheckCircle2 className="h-3 w-3" /> ASSINATURAS REALIZADAS
-                          </>
-                        ) : (
-                          <>
-                            <Clock className="h-3 w-3" /> Aguardando assinatura do paciente
-                          </>
-                        )}
-                      </Badge>
-                    </div>
-
-                    {/* Os 4 Status Administrativos Exigidos */}
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                      {/* 1. Status do orçamento: Aprovado */}
-                      <div className="p-2 rounded-lg bg-background/90 border border-emerald-500/30 space-y-0.5">
-                        <span className="text-[10px] uppercase font-bold text-muted-foreground block">
-                          Status do orçamento
-                        </span>
-                        <div className="flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-400">
-                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                          <span>Aprovado</span>
-                        </div>
-                      </div>
-
-                      {/* 2. Status do contrato: Assinaturas realizadas / Emitido */}
-                      <div className="p-2 rounded-lg bg-background/90 border border-emerald-500/30 space-y-0.5">
-                        <span className="text-[10px] uppercase font-bold text-muted-foreground block">
-                          Status do contrato
-                        </span>
-                        <div className="flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-400 truncate">
-                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                          <span className="truncate">
-                            {isContratoTotalmenteAssinado ? 'Assinaturas realizadas' : (temContratoEmitido ? `Emitido (${idContratoExibicao})` : 'Pendente de emissão')}
-                          </span>
-                        </div>
-                      </div>
-
-                      {/* 3. Assinatura da profissional: Concluída (ou Pendente) */}
-                      <div className="p-2 rounded-lg bg-background/90 border border-border space-y-0.5">
-                        <span className="text-[10px] uppercase font-bold text-muted-foreground block">
-                          Assinatura profissional
-                        </span>
-                        {temAssinaturaDra ? (
-                          <div className="flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-400">
-                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                            <span>Concluída</span>
-                          </div>
-                        ) : (
-                          <div className="flex items-center gap-1 font-bold text-amber-600 dark:text-amber-400">
-                            <Clock className="h-3.5 w-3.5 shrink-0" />
-                            <span>Pendente</span>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* 4. Assinatura do paciente: Concluída (ou Pendente) */}
-                      <div className="p-2 rounded-lg bg-background/90 border border-border space-y-0.5">
-                        <span className="text-[10px] uppercase font-bold text-muted-foreground block">
-                          Assinatura paciente
-                        </span>
-                        {temAssinaturaPaciente ? (
-                          <div className="flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-400">
-                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                            <span>Concluída</span>
-                          </div>
-                        ) : (
-                          <div className="flex items-center gap-1 font-bold text-amber-600 dark:text-amber-400">
-                            <Clock className="h-3.5 w-3.5 shrink-0" />
-                            <span>Pendente</span>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Data de Formalização */}
-                    {isContratoTotalmenteAssinado && dataFormalizacao && (
-                      <div className="text-[11px] text-emerald-800 dark:text-emerald-200 bg-emerald-100/60 dark:bg-emerald-950/40 px-2.5 py-1.5 rounded-lg flex items-center justify-between flex-wrap gap-1">
-                        <span><strong>Data de formalização:</strong> {new Date(dataFormalizacao).toLocaleString('pt-BR')}</span>
-                        <span className="text-[10px] text-emerald-700/80 dark:text-emerald-400/80">Contrato formalizado e válido juridicamente</span>
                       </div>
                     )}
-
-                    {/* Ações Rápidas do Contrato */}
-                    <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-emerald-500/20">
-                      {linkContratoPublico && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          className="h-7 text-xs border-emerald-400 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100/50 gap-1"
-                          onClick={async () => {
-                            const copiou = await copiarTextoParaClipboard(linkContratoPublico);
-                            if (copiou) {
-                              toast.success('Link do contrato copiado para a área de transferência!');
-                            } else {
-                              toast.error('Não foi possível copiar o link.');
-                            }
-                          }}
-                        >
-                          <LinkIcon className="h-3.5 w-3.5" />
-                          Copiar Link do Contrato
-                        </Button>
-                      )}
-
-                      {linkContratoPublico && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          className="h-7 text-xs border-emerald-400 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100/50 gap-1"
-                          onClick={() => {
-                            window.open(linkContratoPublico, '_blank');
-                          }}
-                        >
-                          <Eye className="h-3.5 w-3.5 text-primary" />
-                          Abrir Contrato como Paciente
-                        </Button>
-                      )}
-
-                      {!temAssinaturaDra && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          className="h-7 text-xs bg-amber-600 hover:bg-amber-700 text-white font-semibold gap-1 shadow-xs"
-                          onClick={() => {
-                            setContratoOrcamento(o);
-                            setContratoModalOpen(true);
-                          }}
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                          Assinar como Dra. Responsável
-                        </Button>
-                      )}
-                    </div>
                   </div>
                 )}
 
-                <div className="flex flex-wrap gap-2">
+                {/* Barra compacta de ações do cartão (ações essenciais + Detalhes + Menu Mais) */}
+                <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-border/50">
                   <Button
+                    type="button"
                     size="sm"
-                    className="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold shadow-xs gap-1.5"
+                    className="h-10 px-3 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold shadow-2xs gap-1.5 text-xs flex-1 sm:flex-none"
                     onClick={() => setApresentarOrcamento(o)}
-                    title="Apresentar este plano de tratamento na frente do paciente no consultório"
+                    title="Apresentar este plano de tratamento ao paciente"
                   >
-                    <Eye className="h-4 w-4" /> Apresentar ao Paciente
-                  </Button>
-                  <Button size="sm" variant="outline" onClick={() => abrirEdicao(o)}>
-                    <Pencil className="h-4 w-4 mr-1" /> Editar
-                  </Button>
-                  <Button size="sm" variant="outline" onClick={() => baixarPdf(o)}>
-                    <FileText className="h-4 w-4 mr-1" /> PDF
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => enviarWhatsApp(o)}
-                    className="text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 dark:hover:bg-emerald-950/30"
-                    title="Enviar orçamento com condições e link de assinatura digital via WhatsApp"
-                  >
-                    <MessageCircle className="h-4 w-4 mr-1" /> WhatsApp
+                    <Eye className="h-3.5 w-3.5 shrink-0" />
+                    <span>Apresentar ao Paciente</span>
                   </Button>
 
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="text-blue-600 hover:text-blue-700 hover:bg-blue-50 dark:hover:bg-blue-950/30"
-                    onClick={() => copiarLinkOrcamento(o)}
-                    title="Copiar link seguro do orçamento para envio ao paciente"
-                  >
-                    <LinkIcon className="h-4 w-4 mr-1" /> Link Orçamento
-                  </Button>
-
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => visualizarComoPaciente(o)}
-                    title="Visualizar a página pública exatamente como o paciente vê"
-                  >
-                    <Eye className="h-4 w-4 mr-1 text-primary" /> Como Paciente
-                  </Button>
-
-                  {/* Botão Dinâmico de Contrato conforme Estado Real */}
-                  {temAmbiguidadeContrato ? (
+                  {!isAprovado && o?.status !== 'recusado' && (o?.status as string) !== 'cancelado' && (
                     <Button
+                      type="button"
                       size="sm"
                       variant="outline"
-                      className="border-amber-500 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-700 font-semibold gap-1.5"
-                      onClick={() => {
-                        toast.warning('Ambiguidade de contratos detectada para este orçamento', {
-                          description: `Existem múltiplos contratos distintos vinculados (${idsDistintosContratos.join(', ')}). Por segurança jurídica, acesse e baixe o contrato correto diretamente na aba Documentos do Paciente.`,
-                          duration: 8000,
-                        });
-                      }}
-                      title="Ambiguidade detectada: múltiplos contratos distintos associados a este orçamento. Clique para orientações."
-                    >
-                      <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" /> Ambiguidade de Contratos
-                    </Button>
-                  ) : isContratoTotalmenteAssinado ? (
-                    <>
-                      <Button
-                        size="sm"
-                        className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-xs gap-1.5"
-                        onClick={() => handleAbrirVisualizadorPdfAssinado(o, contObj, idContratoExibicao)}
-                        title="Ver o PDF oficial bilateral definitivo arquivado no Storage com ambas as assinaturas"
-                      >
-                        <CheckCircle2 className="h-4 w-4 text-white" /> Ver Contrato Assinado
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="border-emerald-500/50 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 gap-1"
-                        onClick={async () => {
-                          const t = toast.loading('Localizando PDF assinado oficial...');
-                          try {
-                            const res = await obterPdfContratoOficial(o, contObj, idContratoExibicao);
-                            if (res?.blob) {
-                              const url = URL.createObjectURL(res.blob);
-                              const a = document.createElement('a');
-                              a.href = url;
-                              a.download = `Contrato_Assinado_${idContratoExibicao}.pdf`;
-                              document.body.appendChild(a);
-                              a.click();
-                              document.body.removeChild(a);
-                              URL.revokeObjectURL(url);
-                              toast.dismiss(t);
-                              toast.success('PDF oficial assinado baixado com sucesso!');
-                              return;
-                            }
-
-                            if (res?.signedUrl) {
-                              window.open(res.signedUrl, '_blank');
-                              toast.dismiss(t);
-                              toast.success('PDF oficial assinado aberto para download!');
-                              return;
-                            }
-
-                            // Se não foi localizado no Storage, nunca gera um documento sem assinaturas sob o nome 'PDF Assinado'
-                            toast.dismiss(t);
-                            toast.error('O PDF definitivo com as assinaturas arquivadas não foi localizado no Storage.', {
-                              description: 'Abra o contrato formalizado pelo botão "Ver Contrato Assinado" para verificar o status.',
-                            });
-                          } catch (err) {
-                            toast.dismiss(t);
-                            toast.error('Erro ao baixar o PDF assinado oficial.');
-                          }
-                        }}
-                        title="Baixar PDF oficial do contrato formalizado"
-                      >
-                        <Download className="h-4 w-4" /> Baixar PDF Assinado
-                      </Button>
-                    </>
-                  ) : temContratoEmitido ? (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="border-amber-400 text-amber-700 hover:bg-amber-50 dark:text-amber-300 dark:hover:bg-amber-950/30 gap-1.5"
-                      onClick={() => {
-                        setContratoOrcamento(o);
-                        setContratoModalOpen(true);
-                      }}
-                      title={
-                        temAssinaturaDra && !temAssinaturaPaciente
-                          ? "Ver contrato emitido com assinatura profissional - aguardando paciente"
-                          : temAssinaturaPaciente && !temAssinaturaDra
-                            ? "Ver contrato emitido com assinatura do paciente - aguardando profissional"
-                            : "Ver contrato emitido gravado - aguardando assinaturas"
-                      }
-                    >
-                      <Clock className="h-4 w-4 text-amber-600" />
-                      {temAssinaturaDra && !temAssinaturaPaciente
-                        ? "Ver Contrato — Aguardando Paciente"
-                        : temAssinaturaPaciente && !temAssinaturaDra
-                          ? "Ver Contrato — Aguardando Profissional"
-                          : "Ver Contrato — Aguardando Assinaturas"}
-                    </Button>
-                  ) : (
-                    <Button
-                      size="sm"
-                      variant={o?.status === 'aprovado' ? 'default' : 'outline'}
-                      className={o?.status === 'aprovado' ? 'bg-primary text-primary-foreground hover:bg-primary/90 gap-1.5' : 'gap-1.5'}
-                      onClick={() => {
-                        if (o?.status !== 'aprovado') {
-                          toast.info('Aprove o orçamento primeiro para gerar o contrato formal sem inconsistências.');
-                          handleIniciarAprovacao(o);
-                          return;
-                        }
-                        setContratoOrcamento(o);
-                        setContratoModalOpen(true);
-                      }}
-                      title={
-                        o?.status === 'aprovado'
-                          ? 'Gerar contrato formal com base neste orçamento aprovado'
-                          : 'Requer aprovação prévia antes de emitir contrato'
-                      }
-                    >
-                      <FileSignature className="h-4 w-4" /> Gerar Contrato
-                    </Button>
-                  )}
-
-                  {o?.status === 'aprovado' && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50"
                       onClick={() => handleIniciarAprovacao(o)}
-                      title="Sincronizar ou relançar parcelas no Contas a Receber"
+                      className="h-10 px-3 text-xs font-semibold border-emerald-500/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10 gap-1"
                     >
-                      <RefreshCw className="h-4 w-4 mr-1" /> Financeiro
+                      <Check className="h-3.5 w-3.5 shrink-0" />
+                      <span>Aprovar</span>
                     </Button>
                   )}
 
-                  {o?.status !== 'aprovado' && o?.status !== 'recusado' && o?.status !== 'cancelado' && (
-                    <>
-                      <Button size="sm" variant="outline" onClick={() => handleIniciarAprovacao(o)}>
-                        <Check className="h-4 w-4 mr-1 text-emerald-600" /> Aprovar
-                      </Button>
-                      <Button size="sm" variant="outline" onClick={() => updateStatus(o.id, 'recusado')}>
-                        <X className="h-4 w-4 mr-1" /> Recusar
-                      </Button>
-                    </>
-                  )}
                   <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => abrirEdicao(o)}
+                    className="h-10 px-3 text-xs gap-1"
+                    title="Editar orçamento"
+                  >
+                    <Pencil className="h-3.5 w-3.5 shrink-0" />
+                    <span>Editar</span>
+                  </Button>
+
+                  <Button
+                    type="button"
                     size="sm"
                     variant="ghost"
-                    onClick={() => handleSolicitarExclusaoOrcamento(o)}
-                    title={
-                      o?.status === 'aprovado' || isContratoTotalmenteAssinado
-                        ? "Cancelar ou arquivar tratamento formalizado (Preserva contrato e histórico)"
-                        : "Excluir orçamento"
+                    data-testid={`btn-detalhes-orcamento-${o.id}`}
+                    onClick={() =>
+                      setDetalhesOrcamentoAberto((prev) => ({ ...prev, [o.id]: !prev[o.id] }))
                     }
-                    className="text-muted-foreground hover:text-destructive"
+                    className="h-10 px-2.5 text-xs text-muted-foreground hover:text-foreground gap-1"
                   >
-                    <Trash2 className="h-4 w-4" />
+                    <span>{detalhesAbertos ? 'Ocultar' : 'Detalhes'}</span>
+                    {detalhesAbertos ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                  </Button>
+
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    data-testid={`btn-mais-orcamento-${o.id}`}
+                    onClick={() => setSheetAcoesOrcamento(o)}
+                    className="h-10 w-10 p-0 ml-auto text-muted-foreground hover:text-foreground"
+                    title="Mais ações do orçamento"
+                    aria-label="Mais ações do orçamento"
+                  >
+                    <MoreVertical className="h-4 w-4" />
                   </Button>
                 </div>
               </div>
@@ -3446,6 +2976,115 @@ const PatientOrcamentos = ({ patient }: Props) => {
           })
         )}
       </CardContent>
+
+      {/* Bottom Sheet de ações secundárias do orçamento selecionado */}
+      {sheetAcoesOrcamento && (() => {
+        const o = sheetAcoesOrcamento;
+        const fluxo = resolverEstadoFluxoContratual({
+          orcamento: o,
+          documentos: documentos || [],
+          pacienteNome: patient.nome,
+        });
+        const isAprov = o.status === 'aprovado' || (o.status as string) === 'concluido';
+        const acoes: MobileSheetAction[] = [
+          {
+            id: 'pdf',
+            label: 'Baixar PDF comercial',
+            icon: <FileText className="h-4 w-4 text-muted-foreground" />,
+            onClick: () => baixarPdf(o),
+          },
+          {
+            id: 'whatsapp',
+            label: 'Enviar via WhatsApp',
+            icon: <MessageCircle className="h-4 w-4 text-emerald-600" />,
+            tone: 'success',
+            onClick: () => enviarWhatsApp(o),
+          },
+          {
+            id: 'link',
+            label: 'Copiar link do orçamento',
+            icon: <LinkIcon className="h-4 w-4 text-blue-600" />,
+            onClick: () => copiarLinkOrcamento(o),
+          },
+          {
+            id: 'como-paciente',
+            label: 'Abrir como paciente',
+            icon: <ExternalLink className="h-4 w-4 text-primary" />,
+            onClick: () => visualizarComoPaciente(o),
+          },
+          {
+            id: 'contrato',
+            label: fluxo.contratoFinalizado
+              ? 'Visualizar contrato assinado'
+              : fluxo.contratoEmitido
+                ? 'Abrir contrato emitido'
+                : 'Emitir contrato',
+            icon: <FileSignature className="h-4 w-4 text-primary" />,
+            onClick: () => {
+              if (fluxo.contratoFinalizado && fluxo.idContratoExibicao) {
+                handleAbrirVisualizadorPdfAssinado(o, fluxo.contratoVigente, fluxo.idContratoExibicao);
+                return;
+              }
+              if (!isAprov) {
+                toast.info('Aprove o orçamento primeiro para emitir o contrato formal.');
+                handleIniciarAprovacao(o);
+                return;
+              }
+              setContratoOrcamento(o);
+              setContratoModalOpen(true);
+            },
+          },
+        ];
+
+        if (fluxo.linkContratoPublico) {
+          acoes.push({
+            id: 'link-contrato',
+            label: 'Copiar link de assinatura do contrato',
+            icon: <LinkIcon className="h-4 w-4 text-emerald-600" />,
+            onClick: async () => {
+              const ok = await copiarTextoParaClipboard(fluxo.linkContratoPublico!);
+              if (ok) toast.success('Link do contrato copiado!');
+            },
+          });
+        }
+
+        if (isAprov) {
+          acoes.push({
+            id: 'financeiro',
+            label: 'Sincronizar financeiro',
+            description: 'Conferir ou relançar parcelas no Contas a Receber',
+            icon: <RefreshCw className="h-4 w-4 text-emerald-600" />,
+            onClick: () => handleIniciarAprovacao(o),
+          });
+        } else if (o.status !== 'recusado' && (o.status as string) !== 'cancelado') {
+          acoes.push({
+            id: 'recusar',
+            label: 'Marcar como recusado',
+            icon: <X className="h-4 w-4 text-amber-600" />,
+            tone: 'warning',
+            onClick: () => updateStatus(o.id, 'recusado'),
+          });
+        }
+
+        acoes.push({
+          id: 'excluir',
+          label: isAprov || fluxo.contratoFinalizado ? 'Cancelar / arquivar tratamento' : 'Excluir orçamento',
+          icon: <Trash2 className="h-4 w-4 text-rose-600" />,
+          tone: 'danger',
+          onClick: () => handleSolicitarExclusaoOrcamento(o),
+        });
+
+        return (
+          <MobileBottomSheet
+            open={true}
+            onClose={() => setSheetAcoesOrcamento(null)}
+            title={o.titulo || 'Ações do orçamento'}
+            subtitle={o.ocultarValorTotal ? 'Opções alternativas' : formatMoney(o.total || 0)}
+            actions={acoes}
+            testId="sheet-acoes-orcamento"
+          />
+        );
+      })()}
 
       {/* Modal de Governança para Exclusão / Cancelamento Seguro de Orçamentos */}
       <ModalExcluirRegistroFinanceiro
@@ -3461,8 +3100,40 @@ const PatientOrcamentos = ({ patient }: Props) => {
         }}
       />
 
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto w-full">
+      <Dialog
+        open={open}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) {
+            const assinaturaAtual = JSON.stringify({
+              titulo,
+              itens,
+              desconto,
+              observacoes,
+              propostas: propostasV3.map((p) => ({
+                id: p.id,
+                titulo: p.titulo,
+                descontoCentavos: p.descontoCentavos,
+                acrescimoCentavos: p.acrescimoCentavos,
+                formas: p.formas.map((f) => ({ m: f.meio, v: f.valorCentavos, n: f.parcelas })),
+              })),
+            });
+            if (
+              orcamentoFormSnapshotInicialRef.current &&
+              orcamentoFormSnapshotInicialRef.current !== assinaturaAtual
+            ) {
+              const confirmar = window.confirm(
+                'Existem alterações não salvas neste orçamento. Deseja realmente fechar e descartar?'
+              );
+              if (!confirmar) return;
+            }
+          }
+          setOpen(nextOpen);
+        }}
+      >
+        <DialogContent
+          position="center"
+          className="!w-screen sm:!w-[96vw] sm:max-w-2xl !h-[100dvh] sm:!h-auto sm:max-h-[92dvh] overflow-y-auto !rounded-none sm:rounded-2xl safe-top safe-bottom"
+        >
           <DialogHeader>
             <DialogTitle>{editingId ? 'Editar orçamento' : 'Novo orçamento'}</DialogTitle>
           </DialogHeader>
@@ -4367,7 +4038,11 @@ const PatientOrcamentos = ({ patient }: Props) => {
       {contratoModalOpen && (
         <ContratoModal
           isOpen={contratoModalOpen}
-          onClose={() => setContratoModalOpen(false)}
+          onClose={() => {
+            setContratoModalOpen(false);
+            void reloadDocumentos?.();
+            void reload?.();
+          }}
           patient={patient}
           initialOrcamento={contratoOrcamento}
         />
