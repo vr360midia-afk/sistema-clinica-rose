@@ -70,6 +70,7 @@ import {
   gerarDescricaoEstruturadaProposta,
   sanitizarPropostaParaPublico,
   converterCondicaoLegadaParaPropostaV3,
+  validarConsistenciaFinanceiraContrato,
   reaisParaCentavos,
   formatarCentavos,
   isMeioCartao,
@@ -1995,6 +1996,18 @@ export function validarCronogramaFinanceiroContrato(
   const forma = String(fin.formaPagamento || '').trim();
   if (!forma || /a\s*combinar/i.test(forma) || /a\s*definir/i.test(forma) || /^condi[çc][aã]o de pagamento$/i.test(forma)) {
     erros.push('Condição de pagamento aprovada não foi especificada (consta "A combinar" ou "Condição de Pagamento")');
+  }
+
+  // Validação rigorosa de consistência da Composição Financeira Oficial (previne divergências como R$ 460 vs R$ 5.000)
+  if (fin.propostaV3 || fin.resumoContratual) {
+    const consistencia = validarConsistenciaFinanceiraContrato({
+      totalContratoCentavos: reaisParaCentavos(total),
+      propostaV3: fin.propostaV3 || null,
+      resumoContratual: fin.resumoContratual || null,
+    });
+    if (!consistencia.valido) {
+      erros.push(...consistencia.erros);
+    }
   }
 
   return {
@@ -4035,6 +4048,7 @@ export const gerarHtmlContrato = (snapshot: ContratoSnapshot): string => {
               ${blocosHtml}
               <div style="margin-top: 8px; padding-top: 8px; border-top: 1px solid #cbd5e1; font-size: 10.5px; color: #111827; line-height: 1.55;">
                 <div style="display: flex; justify-content: space-between;"><span><strong>Total contratado:</strong></span><strong>${formatarCentavos(resumoV3Html.totalContratadoCentavos)}</strong></div>
+                ${resumoV3Html.valorRecebidoEfetivoCentavos > 0 ? `<div style="display: flex; justify-content: space-between; color: #047857;"><span>Valor já recebido:</span><strong>${formatarCentavos(resumoV3Html.valorRecebidoEfetivoCentavos)}</strong></div>` : ''}
                 ${resumoV3Html.valorAutorizadoCartaoCentavos > 0 ? `<div style="display: flex; justify-content: space-between; color: #0369a1;"><span>Valor autorizado no cartão:</span><strong>${formatarCentavos(resumoV3Html.valorAutorizadoCartaoCentavos)}</strong></div>` : ''}
                 ${resumoV3Html.valorLiquidadoCartaoCentavos > 0 ? `<div style="display: flex; justify-content: space-between; color: #047857;"><span>Valor liquidado no cartão pela operadora:</span><strong>${formatarCentavos(resumoV3Html.valorLiquidadoCartaoCentavos)}</strong></div>` : ''}
                 ${resumoV3Html.valorFinanciamentoExternoCentavos > 0 ? `<div style="display: flex; justify-content: space-between; color: #1d4ed8;"><span>Financiamento externo (obrigação perante a financeira Capim):</span><strong>${formatarCentavos(resumoV3Html.valorFinanciamentoExternoCentavos)}</strong></div>` : ''}

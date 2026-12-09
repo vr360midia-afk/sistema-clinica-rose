@@ -1264,6 +1264,7 @@ Deno.serve(async (req) => {
           descontoValor: Number((Math.round(Number(encontrada.descontoCentavos || 0)) / 100).toFixed(2)),
           descricao: condCompativelBanco?.descricao || encontrada.titulo,
           propostaV3: encontrada,
+          resumoContratual: condCompativelBanco?.resumoContratual || undefined,
           selecionada: true,
         };
       } else if (Array.isArray(parsedFormasBanco?.condicoes) && parsedFormasBanco.condicoes.length > 0) {
@@ -1658,6 +1659,11 @@ Deno.serve(async (req) => {
         financeiro: (() => {
           const condicaoPublica = sanitizarObjetoPublicoServidor(condicaoEscolhida);
           const parcelasGeradas = gerarParcelasServidor(condicaoPublica, totalFinal, nowIso);
+          const resumoValidado =
+            condicaoPublica?.resumoContratual &&
+            Math.abs(Number(condicaoPublica.resumoContratual.totalContratado || 0) - totalFinal) <= 0.02
+              ? condicaoPublica.resumoContratual
+              : undefined;
           return {
             total: totalFinal,
             valorTotal: totalFinal,
@@ -1667,6 +1673,7 @@ Deno.serve(async (req) => {
             totalExtenso: valorPorExtensoServidor(totalFinal),
             condicaoEscolhida: condicaoPublica,
             propostaV3: condicaoPublica?.propostaV3 || undefined,
+            ...(resumoValidado ? { resumoContratual: resumoValidado } : {}),
             formaPagamento: sanitizarTextoPublicoServidor(condicaoPublica.descricao || condicaoPublica.titulo || "Conforme aprovado"),
             detalhes: sanitizarTextoPublicoServidor(condicaoPublica.descricao),
             parcelas: parcelasGeradas,

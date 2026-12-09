@@ -65,7 +65,23 @@ export type SituacaoPagamentoCanonico =
   | SituacaoCapim
   | SituacaoParceria;
 
-export type FrequenciaParcelas = 'unico' | 'semanal' | 'quinzenal' | 'mensal';
+export type FrequenciaParcelas =
+  | 'unico'
+  | 'semanal'
+  | 'quinzenal'
+  | 'a_cada_10_dias'
+  | 'a_cada_15_dias'
+  | 'a_cada_20_dias'
+  | 'a_cada_30_dias'
+  | 'mensal'
+  | 'personalizado_dias'
+  | 'manual';
+
+export type ReferenciaDataVencimento = 'primeira_parcela' | 'data_entrada';
+
+export type ModoValorForma = 'automatico' | 'manual';
+
+export type RegraDistribuicaoAutomatica = 'ultimo_automatico' | 'igualitario_automaticos';
 
 export type TipoPrazoPagamento = 'data_fixa' | 'dias_corridos' | 'mensal';
 
@@ -99,6 +115,13 @@ export interface ParcelaComposicao {
   situacao: SituacaoPagamentoCanonico;
   valorRecebidoCentavos?: number;
   dataRecebimento?: string | null;
+  /** Indica se a data desta parcela foi editada manualmente pelo usuário (preservada em recálculos automáticos) */
+  dataEditadaManualmente?: boolean;
+  /** Última data calculada automaticamente antes de eventual edição manual */
+  dataAutomaticaOriginal?: string | null;
+  /** Conta financeira V4 vinculada à parcela (opcional) */
+  contaFinanceiraId?: string | null;
+  contaFinanceiraNome?: string | null;
 }
 
 export interface FormaPagamentoComposicao {
@@ -106,16 +129,33 @@ export interface FormaPagamentoComposicao {
   obrigacaoId: string;
   meio: MeioPagamentoCanonico;
   finalidade?: FinalidadePagamento | null;
+  /** Define se esta forma absorve o saldo restante automaticamente ou preserva um valor manual fixo */
+  modoValor?: ModoValorForma;
   valorCentavos: number;
   valor: number;
   situacao: SituacaoPagamentoCanonico;
   valorRecebidoCentavos?: number;
+  /** Data efetiva de recebimento (especialmente para entradas quitadas ou parcialmente recebidas) */
+  dataRecebimento?: string | null;
+  /** Conta financeira V4 de destino do recebimento (nunca inventada silenciosamente) */
+  contaFinanceiraId?: string | null;
+  contaFinanceiraNome?: string | null;
+  /** True apenas após efetivação financeira real no caixa/conciliação (no rascunho de orçamento permanece false e editável) */
+  confirmadoFinanceiramente?: boolean;
 
   // Datas, prazo e parcelamento
   dataPrevista?: string | null; // YYYY-MM-DD
   prazoTipo?: TipoPrazoPagamento | null;
   prazoDiasCorridos?: number | null;
   frequencia?: FrequenciaParcelas | null;
+  /** Referência para cálculo automático das parcelas: 'primeira_parcela' (padrão) ou 'data_entrada' */
+  referenciaDataVencimento?: ReferenciaDataVencimento | null;
+  /** Intervalo em dias quando frequencia === 'personalizado_dias' */
+  intervaloDiasPersonalizado?: number | null;
+  /** Deslocamento para dia útil desativado por padrão (só aplica se expressamente habilitado) */
+  deslocarParaDiaUtil?: boolean;
+  /** Confirmação expressa do usuário para datas duplicadas ou fora de ordem justificadas */
+  confirmarExcecoesCronograma?: boolean;
   diaVencimento?: number | null;
   quantidadeParcelas: number;
   parcelas: ParcelaComposicao[];
@@ -189,6 +229,8 @@ export interface PropostaComercialCanonica {
   aprovadaEm?: string | null;
   /** ID da forma de pagamento que absorve automaticamente o saldo restante (padrão: última forma editável) */
   formaSaldoId?: string | null;
+  /** Regra quando há múltiplas formas em modo automático: 'igualitario_automaticos' (padrão) ou 'ultimo_automatico' */
+  regraDistribuicaoAutomatica?: RegraDistribuicaoAutomatica;
   /** Quando false/undefined, o título atualiza automaticamente conforme os meios de pagamento */
   tituloEditadoManualmente?: boolean;
   descontoElevadoConfirmado?: boolean;
@@ -303,6 +345,14 @@ export interface ResumoFinanceiroContratual {
   valorAReceberOperadoras: number;
   valorAReceberFinanceirasCentavos: number;
   valorAReceberFinanceiras: number;
+  valorEntradaCentavos?: number;
+  valorEntrada?: number;
+  valorDistribuidoCentavos?: number;
+  valorDistribuido?: number;
+  saldoADistribuirCentavos?: number;
+  saldoADistribuir?: number;
+  valorAReceberTotalCentavos?: number;
+  valorAReceberTotal?: number;
   blocos: Array<{
     id: string;
     meio: MeioPagamentoCanonico;
@@ -546,38 +596,130 @@ export function normalizarDataParaIso(data?: string | Date | null): string | nul
   return null;
 }
 
+export function diasNoMesCalendario(ano: number, mes1a12: number): number {
+  const m = Math.max(1, Math.min(12, Math.round(mes1a12)));
+  if (m === 2) {
+    const bissexto = (ano % 4 === 0 && ano % 100 !== 0) || ano % 400 === 0;
+    return bissexto ? 29 : 28;
+  }
+  if (m === 4 || m === 6 || m === 9 || m === 11) return 30;
+  return 31;
+}
+
+/**
+ * Soma meses inteiros em aritmética pura de calendário (YYYY-MM-DD), preservando o dia-âncora
+ * original (ex: dia 31 -> 28/29 fev -> 31 mar -> 30 abr -> 31 mai) sem deslocamento de fuso horário.
+ */
+export function adicionarMesesCalendarioIso(
+  dataBaseIso: string,
+  qtdMeses: number,
+  diaAncora?: number | null
+): string {
+  const norm = normalizarDataParaIso(dataBaseIso) || obterHojeIso();
+  const [y, m, d] = norm.split('-').map(Number);
+  const diaAlvo = Math.max(1, Math.min(31, Math.round(diaAncora || d)));
+  const totalMeses = (y * 12 + (m - 1)) + Math.round(qtdMeses);
+  const novoAno = Math.floor(totalMeses / 12);
+  const novoMes = ((totalMeses % 12) + 12) % 12 + 1;
+  const maxDia = diasNoMesCalendario(novoAno, novoMes);
+  const novoDia = Math.min(diaAlvo, maxDia);
+  return `${String(novoAno).padStart(4, '0')}-${String(novoMes).padStart(2, '0')}-${String(novoDia).padStart(2, '0')}`;
+}
+
 export function somarDiasCorridosIso(dataBaseIso: string, diasCorridos: number): string {
   const norm = normalizarDataParaIso(dataBaseIso) || obterHojeIso();
   const [y, m, d] = norm.split('-').map(Number);
-  const dt = new Date(y, m - 1, d, 12, 0, 0);
-  dt.setDate(dt.getDate() + Math.round(diasCorridos));
-  return normalizarDataParaIso(dt) || norm;
+  const dtUtc = new Date(Date.UTC(y, m - 1, d + Math.round(diasCorridos)));
+  const ry = dtUtc.getUTCFullYear();
+  const rm = String(dtUtc.getUTCMonth() + 1).padStart(2, '0');
+  const rd = String(dtUtc.getUTCDate()).padStart(2, '0');
+  return `${ry}-${rm}-${rd}`;
 }
 
-export function somarFrequenciaIso(
-  dataBaseIso: string,
-  indiceParcelaZeroBased: number,
-  frequencia: FrequenciaParcelas = 'mensal',
-  diaFixo?: number | null
-): string {
-  const norm = normalizarDataParaIso(dataBaseIso) || obterHojeIso();
-  if (indiceParcelaZeroBased <= 0) return norm;
+/**
+ * Desloca sábado/domingo para a próxima segunda-feira SOMENTE quando expressamente habilitado.
+ */
+export function deslocarParaProximoDiaUtilIso(dataIso: string): string {
+  const norm = normalizarDataParaIso(dataIso) || obterHojeIso();
   const [y, m, d] = norm.split('-').map(Number);
-  const base = new Date(y, m - 1, d, 12, 0, 0);
-  if (frequencia === 'semanal') {
-    return somarDiasCorridosIso(norm, indiceParcelaZeroBased * 7);
-  }
-  if (frequencia === 'quinzenal') {
-    return somarDiasCorridosIso(norm, indiceParcelaZeroBased * 15);
-  }
-  if (frequencia === 'mensal') {
-    const prox = somarMesesSeguro(base, indiceParcelaZeroBased, diaFixo || d);
-    return normalizarDataParaIso(prox) || norm;
-  }
+  const diaSemana = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); // 0=Dom, 6=Sáb
+  if (diaSemana === 6) return somarDiasCorridosIso(norm, 2);
+  if (diaSemana === 0) return somarDiasCorridosIso(norm, 1);
   return norm;
 }
 
+export function obterIntervaloDiasDaFrequencia(
+  frequencia: FrequenciaParcelas = 'mensal',
+  intervaloPersonalizado?: number | null
+): number | null {
+  switch (frequencia) {
+    case 'semanal':
+      return 7;
+    case 'a_cada_10_dias':
+      return 10;
+    case 'quinzenal':
+    case 'a_cada_15_dias':
+      return 15;
+    case 'a_cada_20_dias':
+      return 20;
+    case 'a_cada_30_dias':
+      return 30;
+    case 'personalizado_dias': {
+      const n = Math.round(Number(intervaloPersonalizado || 0));
+      return n > 0 ? Math.min(365, n) : 30;
+    }
+    default:
+      return null;
+  }
+}
+
+export const LABELS_FREQUENCIA_PARCELAS: Record<FrequenciaParcelas, string> = {
+  unico: 'Pagamento único',
+  mensal: 'Mensal (mesmo dia do mês)',
+  semanal: 'Semanal (a cada 7 dias)',
+  quinzenal: 'A cada 15 dias',
+  a_cada_10_dias: 'A cada 10 dias',
+  a_cada_15_dias: 'A cada 15 dias',
+  a_cada_20_dias: 'A cada 20 dias',
+  a_cada_30_dias: 'A cada 30 dias',
+  personalizado_dias: 'Intervalo personalizado (em dias)',
+  manual: 'Datas totalmente manuais',
+};
+
+export function somarFrequenciaIso(
+  dataBaseIso: string,
+  passos: number,
+  frequencia: FrequenciaParcelas = 'mensal',
+  diaFixo?: number | null,
+  intervaloPersonalizado?: number | null,
+  deslocarDiaUtil: boolean = false
+): string {
+  const norm = normalizarDataParaIso(dataBaseIso) || obterHojeIso();
+  let resultado = norm;
+  if (passos > 0) {
+    const intervaloDias = obterIntervaloDiasDaFrequencia(frequencia, intervaloPersonalizado);
+    if (intervaloDias !== null) {
+      resultado = somarDiasCorridosIso(norm, passos * intervaloDias);
+    } else if (frequencia === 'mensal') {
+      const [, , d] = norm.split('-').map(Number);
+      resultado = adicionarMesesCalendarioIso(norm, passos, diaFixo || d);
+    }
+  }
+  return deslocarDiaUtil ? deslocarParaProximoDiaUtilIso(resultado) : resultado;
+}
+
 export function obterHojeIso(): string {
+  try {
+    const brt = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Sao_Paulo',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+    if (/^\d{4}-\d{2}-\d{2}$/.test(brt)) return brt;
+  } catch (_) {
+    // fallback local abaixo
+  }
   const now = new Date();
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, '0');
@@ -693,6 +835,15 @@ export function gerarIdEstavel(prefixo: string): string {
 // 5. CONSTRUTOR DE FORMAS E RECALCULO DE PARCELAS
 // ============================================================================
 
+export interface OpcoesGerarParcelas {
+  /** Preserva datas já editadas manualmente (padrão: true) */
+  preservarManuais?: boolean;
+  /** Força recálculo de datas automáticas (padrão: false, usa data existente quando válida) */
+  recalcularDatasAutomaticas?: boolean;
+  /** Data da entrada quando `referenciaDataVencimento === 'data_entrada'` */
+  dataEntradaReferenciaIso?: string | null;
+}
+
 export function gerarParcelasForma(
   forma: Pick<
     FormaPagamentoComposicao,
@@ -705,21 +856,39 @@ export function gerarParcelasForma(
     | 'prazoTipo'
     | 'prazoDiasCorridos'
     | 'frequencia'
+    | 'referenciaDataVencimento'
+    | 'intervaloDiasPersonalizado'
+    | 'deslocarParaDiaUtil'
     | 'diaVencimento'
     | 'situacao'
     | 'valorRecebidoCentavos'
+    | 'dataRecebimento'
+    | 'contaFinanceiraId'
+    | 'contaFinanceiraNome'
   >,
-  parcelasExistentes?: ParcelaComposicao[]
+  parcelasExistentes?: ParcelaComposicao[],
+  opcoes?: OpcoesGerarParcelas
 ): ParcelaComposicao[] {
   const maxParcelas = forma.meio === 'cartao_credito' ? 24 : forma.meio === 'cartao_debito' || forma.meio === 'pix' || forma.meio === 'dinheiro' || forma.meio === 'parceria' ? 1 : 60;
   const qtd = Math.max(1, Math.min(maxParcelas, Math.round(forma.quantidadeParcelas || 1)));
   const valoresCentavos = distribuirParcelasCentavos(forma.valorCentavos, qtd);
   const freq: FrequenciaParcelas = forma.frequencia || (qtd > 1 ? 'mensal' : 'unico');
+  const preservarManuais = opcoes?.preservarManuais !== false;
+  const recalcularDatasAutomaticas = Boolean(opcoes?.recalcularDatasAutomaticas);
+  const deslocarDiaUtil = Boolean(forma.deslocarParaDiaUtil);
 
-  let baseData = normalizarDataParaIso(forma.dataPrevista) || obterHojeIso();
+  const usarRefEntrada =
+    forma.referenciaDataVencimento === 'data_entrada' &&
+    Boolean(normalizarDataParaIso(opcoes?.dataEntradaReferenciaIso || forma.dataPrevista));
+
+  let baseData = normalizarDataParaIso(
+    usarRefEntrada ? (opcoes?.dataEntradaReferenciaIso || forma.dataPrevista) : forma.dataPrevista
+  ) || obterHojeIso();
   if (forma.prazoTipo === 'dias_corridos' && forma.prazoDiasCorridos && forma.prazoDiasCorridos > 0 && !forma.dataPrevista) {
     baseData = somarDiasCorridosIso(obterHojeIso(), forma.prazoDiasCorridos);
   }
+
+  const diaAncora = forma.diaVencimento || Number(baseData.split('-')[2]) || null;
 
   return valoresCentavos.map((valCent, idx) => {
     const numero = idx + 1;
@@ -727,24 +896,64 @@ export function gerarParcelasForma(
     const parcelaId = existente?.id || `${forma.id}-p${numero}`;
     const obrigacaoId = existente?.obrigacaoId || `${forma.obrigacaoId}-p${numero}`;
 
-    let dataVenc: string | null = null;
-    if (isMeioCartao(forma.meio)) {
-      dataVenc = null; // Cartão segue fatura do cartão
-    } else if (existente?.dataVencimento && validarDataIso(existente.dataVencimento)) {
-      dataVenc = existente.dataVencimento;
-    } else if (qtd === 1) {
-      dataVenc =
-        forma.prazoTipo === 'dias_corridos' && forma.prazoDiasCorridos && forma.prazoDiasCorridos > 0
-          ? somarDiasCorridosIso(normalizarDataParaIso(forma.dataPrevista) || obterHojeIso(), forma.prazoDiasCorridos)
-          : baseData;
-    } else {
-      dataVenc = somarFrequenciaIso(baseData, idx, freq, forma.diaVencimento);
-    }
-
     const situacaoValida =
       existente?.situacao && SITUACOES_POR_MEIO[forma.meio].includes(existente.situacao)
         ? existente.situacao
         : forma.situacao;
+
+    const parcelaJaRecebida =
+      situacaoValida === 'recebido' ||
+      situacaoValida === 'liquidado_operadora' ||
+      situacaoValida === 'repasse_recebido';
+
+    // Calcula data automática de referência para esta parcela
+    let dataAuto: string | null = null;
+    if (isMeioCartao(forma.meio)) {
+      dataAuto = null; // Cartão segue fatura do cartão
+    } else if (qtd === 1) {
+      if (forma.prazoTipo === 'dias_corridos' && forma.prazoDiasCorridos && forma.prazoDiasCorridos > 0) {
+        dataAuto = somarDiasCorridosIso(normalizarDataParaIso(forma.dataPrevista) || obterHojeIso(), forma.prazoDiasCorridos);
+      } else if (usarRefEntrada && freq !== 'unico' && freq !== 'manual') {
+        dataAuto = somarFrequenciaIso(baseData, 1, freq, diaAncora, forma.intervaloDiasPersonalizado, deslocarDiaUtil);
+      } else {
+        dataAuto = deslocarDiaUtil ? deslocarParaProximoDiaUtilIso(baseData) : baseData;
+      }
+    } else if (freq === 'manual') {
+      dataAuto = existente?.dataVencimento && validarDataIso(existente.dataVencimento)
+        ? existente.dataVencimento
+        : somarFrequenciaIso(baseData, usarRefEntrada ? idx + 1 : idx, 'mensal', diaAncora, null, deslocarDiaUtil);
+    } else {
+      const passos = usarRefEntrada ? idx + 1 : idx;
+      dataAuto = somarFrequenciaIso(baseData, passos, freq, diaAncora, forma.intervaloDiasPersonalizado, deslocarDiaUtil);
+    }
+
+    let dataVenc: string | null = dataAuto;
+    let dataEditadaManualmente = Boolean(existente?.dataEditadaManualmente);
+
+    if (isMeioCartao(forma.meio)) {
+      dataVenc = null;
+      dataEditadaManualmente = false;
+    } else if (parcelaJaRecebida && existente?.dataVencimento && validarDataIso(existente.dataVencimento)) {
+      // NUNCA alterar automaticamente vencimentos de parcelas já recebidas!
+      dataVenc = existente.dataVencimento;
+    } else if (preservarManuais && dataEditadaManualmente && existente?.dataVencimento && validarDataIso(existente.dataVencimento)) {
+      // Preserva datas editadas manualmente pelo usuário
+      dataVenc = existente.dataVencimento;
+    } else if (!recalcularDatasAutomaticas && existente?.dataVencimento && validarDataIso(existente.dataVencimento)) {
+      dataVenc = existente.dataVencimento;
+    } else {
+      dataVenc = dataAuto;
+      dataEditadaManualmente = freq === 'manual' ? Boolean(existente?.dataEditadaManualmente) : false;
+    }
+
+    const valorRecParc =
+      existente?.valorRecebidoCentavos !== undefined
+        ? existente.valorRecebidoCentavos
+        : qtd === 1
+          ? (situacaoValida === 'recebido' ? valCent : forma.valorRecebidoCentavos)
+          : situacaoValida === 'recebido'
+            ? valCent
+            : undefined;
 
     return {
       id: parcelaId,
@@ -755,21 +964,226 @@ export function gerarParcelasForma(
       valor: centavosParaReais(valCent),
       dataVencimento: dataVenc,
       situacao: situacaoValida,
-      valorRecebidoCentavos: existente?.valorRecebidoCentavos ?? (qtd === 1 ? forma.valorRecebidoCentavos : undefined),
-      dataRecebimento: existente?.dataRecebimento ?? null,
+      valorRecebidoCentavos: valorRecParc,
+      dataRecebimento:
+        existente?.dataRecebimento ??
+        (qtd === 1 && situacaoValida === 'recebido' ? (forma.dataRecebimento || obterHojeIso()) : null),
+      dataEditadaManualmente,
+      dataAutomaticaOriginal: dataAuto,
+      contaFinanceiraId: existente?.contaFinanceiraId ?? forma.contaFinanceiraId ?? null,
+      contaFinanceiraNome: existente?.contaFinanceiraNome ?? forma.contaFinanceiraNome ?? null,
     };
   });
+}
+
+/**
+ * Recalcula TODAS as datas de vencimento das parcelas ainda NÃO recebidas,
+ * removendo a marcação de edição manual nas parcelas pendentes e preservando parcelas já recebidas.
+ */
+export function recalcularTodasDatasForma(
+  forma: FormaPagamentoComposicao,
+  dataEntradaReferenciaIso?: string | null
+): FormaPagamentoComposicao {
+  const parcelasSemFlagManualEmPendentes = (forma.parcelas || []).map((p) =>
+    p.situacao === 'recebido' ? p : { ...p, dataEditadaManualmente: false }
+  );
+  const novasParcelas = gerarParcelasForma(forma, parcelasSemFlagManualEmPendentes, {
+    preservarManuais: false,
+    recalcularDatasAutomaticas: true,
+    dataEntradaReferenciaIso,
+  });
+  return {
+    ...forma,
+    parcelas: novasParcelas,
+  };
+}
+
+/**
+ * Recalcula SOMENTE as datas posteriores a uma parcela alterada (`indiceBase`),
+ * mediante escolha explícita do usuário, preservando parcelas anteriores e já recebidas.
+ */
+export function recalcularDatasPosterioresForma(
+  forma: FormaPagamentoComposicao,
+  indiceBase: number
+): FormaPagamentoComposicao {
+  const parcelasAtuais = forma.parcelas || [];
+  if (indiceBase < 0 || indiceBase >= parcelasAtuais.length) return forma;
+  const dataAncoraBase = normalizarDataParaIso(parcelasAtuais[indiceBase]?.dataVencimento);
+  if (!dataAncoraBase) return forma;
+
+  const freq: FrequenciaParcelas =
+    forma.frequencia && forma.frequencia !== 'manual' && forma.frequencia !== 'unico'
+      ? forma.frequencia
+      : 'mensal';
+  const diaAncora = Number(dataAncoraBase.split('-')[2]) || forma.diaVencimento || null;
+  const deslocarDiaUtil = Boolean(forma.deslocarParaDiaUtil);
+
+  const novasParcelas = parcelasAtuais.map((p, idx) => {
+    if (idx <= indiceBase) return p;
+    if (p.situacao === 'recebido' || p.situacao === 'liquidado_operadora' || p.situacao === 'repasse_recebido') {
+      return p;
+    }
+    const passos = idx - indiceBase;
+    const novaData = somarFrequenciaIso(
+      dataAncoraBase,
+      passos,
+      freq,
+      diaAncora,
+      forma.intervaloDiasPersonalizado,
+      deslocarDiaUtil
+    );
+    return {
+      ...p,
+      dataVencimento: novaData,
+      dataAutomaticaOriginal: novaData,
+      dataEditadaManualmente: false,
+    };
+  });
+
+  return {
+    ...forma,
+    parcelas: novasParcelas,
+  };
+}
+
+/**
+ * Restaura todas as datas automáticas das parcelas ainda não recebidas de uma forma.
+ */
+export function restaurarDatasAutomaticasForma(
+  forma: FormaPagamentoComposicao,
+  dataEntradaReferenciaIso?: string | null
+): FormaPagamentoComposicao {
+  const freqEfetiva: FrequenciaParcelas =
+    forma.frequencia === 'manual' ? (forma.quantidadeParcelas > 1 ? 'mensal' : 'unico') : (forma.frequencia || 'mensal');
+  return recalcularTodasDatasForma({ ...forma, frequencia: freqEfetiva }, dataEntradaReferenciaIso);
+}
+
+export interface ValidacaoCronogramaDatas {
+  temAvisos: boolean;
+  datasDuplicadas: string[];
+  foraDeOrdem: Array<{ parcelaAnterior: number; parcelaAtual: number; dataAnterior: string; dataAtual: string }>;
+  avisos: string[];
+}
+
+/**
+ * Detecta vencimentos duplicados ou fora da ordem cronológica no cronograma de parcelas.
+ */
+export function validarCronogramaDatasForma(forma: FormaPagamentoComposicao): ValidacaoCronogramaDatas {
+  const datasDuplicadas: string[] = [];
+  const foraDeOrdem: ValidacaoCronogramaDatas['foraDeOrdem'] = [];
+  const avisos: string[] = [];
+
+  if (isMeioCartao(forma.meio) || forma.meio === 'parceria' || forma.meio === 'financiamento_capim') {
+    return { temAvisos: false, datasDuplicadas, foraDeOrdem, avisos };
+  }
+
+  const parcelas = forma.parcelas || [];
+  const vistas = new Map<string, number>();
+
+  for (let i = 0; i < parcelas.length; i++) {
+    const atual = parcelas[i];
+    const dt = normalizarDataParaIso(atual.dataVencimento);
+    if (!dt) continue;
+
+    if (vistas.has(dt)) {
+      if (!datasDuplicadas.includes(dt)) datasDuplicadas.push(dt);
+      avisos.push(
+        `Vencimento duplicado em ${formatarDataIsoParaBr(dt)} (parcelas ${vistas.get(dt)} e ${atual.numero}).`
+      );
+    } else {
+      vistas.set(dt, atual.numero);
+    }
+
+    if (i > 0) {
+      const anterior = parcelas[i - 1];
+      const dtAnt = normalizarDataParaIso(anterior.dataVencimento);
+      if (dtAnt && dt < dtAnt) {
+        foraDeOrdem.push({
+          parcelaAnterior: anterior.numero,
+          parcelaAtual: atual.numero,
+          dataAnterior: dtAnt,
+          dataAtual: dt,
+        });
+        avisos.push(
+          `Parcela ${atual.numero} (${formatarDataIsoParaBr(dt)}) está anterior à parcela ${anterior.numero} (${formatarDataIsoParaBr(dtAnt)}).`
+        );
+      }
+    }
+  }
+
+  return {
+    temAvisos: avisos.length > 0,
+    datasDuplicadas,
+    foraDeOrdem,
+    avisos,
+  };
+}
+
+/**
+ * Aplica os padrões obrigatórios quando uma forma de pagamento é identificada como ENTRADA:
+ * - Status: Recebido / Quitado (para meios diretos)
+ * - Data de recebimento: data atual (BRT)
+ * - Valor recebido: valor integral informado na entrada
+ * - Conta de recebimento: conta padrão configurada para a modalidade, quando existente (NUNCA inventa conta!)
+ * - Permanece 100% editável antes da confirmação financeira efetiva (`confirmadoFinanceiramente = false`).
+ */
+export function aplicarPadraoEntradaQuitada(
+  forma: FormaPagamentoComposicao,
+  opcoes?: {
+    contaPadraoId?: string | null;
+    contaPadraoNome?: string | null;
+    dataHojeIso?: string;
+  }
+): FormaPagamentoComposicao {
+  if (!isMeioPagamentoDiretoClinica(forma.meio)) {
+    return { ...forma, finalidade: 'entrada' };
+  }
+  const hoje = opcoes?.dataHojeIso || obterHojeIso();
+  const contaId = opcoes?.contaPadraoId ?? forma.contaFinanceiraId ?? null;
+  const contaNome = opcoes?.contaPadraoNome ?? forma.contaFinanceiraNome ?? null;
+  const atualizada: FormaPagamentoComposicao = {
+    ...forma,
+    finalidade: 'entrada',
+    situacao: 'recebido',
+    dataPrevista: forma.dataPrevista || hoje,
+    dataRecebimento: forma.dataRecebimento || hoje,
+    valorRecebidoCentavos: forma.valorCentavos,
+    contaFinanceiraId: contaId,
+    contaFinanceiraNome: contaNome,
+    confirmadoFinanceiramente: Boolean(forma.confirmadoFinanceiramente),
+  };
+  atualizada.parcelas = (atualizada.parcelas || []).map((p, idx) =>
+    idx === 0 && atualizada.quantidadeParcelas === 1
+      ? {
+          ...p,
+          situacao: 'recebido',
+          valorRecebidoCentavos: p.valorCentavos,
+          dataRecebimento: atualizada.dataRecebimento || hoje,
+          contaFinanceiraId: contaId,
+          contaFinanceiraNome: contaNome,
+        }
+      : p
+  );
+  return atualizada;
 }
 
 export function criarFormaPagamento(params: {
   meio: MeioPagamentoCanonico;
   valorCentavos: number;
   finalidade?: FinalidadePagamento | null;
+  modoValor?: ModoValorForma;
   quantidadeParcelas?: number;
   dataPrevista?: string | null;
+  dataRecebimento?: string | null;
+  contaFinanceiraId?: string | null;
+  contaFinanceiraNome?: string | null;
+  confirmadoFinanceiramente?: boolean;
   prazoTipo?: TipoPrazoPagamento | null;
   prazoDiasCorridos?: number | null;
   frequencia?: FrequenciaParcelas | null;
+  referenciaDataVencimento?: ReferenciaDataVencimento | null;
+  intervaloDiasPersonalizado?: number | null;
+  deslocarParaDiaUtil?: boolean;
   diaVencimento?: number | null;
   situacao?: SituacaoPagamentoCanonico;
   valorRecebidoCentavos?: number;
@@ -788,6 +1202,7 @@ export function criarFormaPagamento(params: {
   _interno?: DadosInternosForma | null;
   id?: string;
   obrigacaoId?: string;
+  dataEntradaReferenciaIso?: string | null;
 }): FormaPagamentoComposicao {
   const id = params.id || gerarIdEstavel('fp');
   const obrigacaoId = params.obrigacaoId || `obr_${id}`;
@@ -800,9 +1215,11 @@ export function criarFormaPagamento(params: {
         : 60;
   const quantidadeParcelas = Math.max(1, Math.min(maxParcelas, Math.round(params.quantidadeParcelas || 1)));
 
-  let situacao = params.situacao || obterSituacaoPadraoPorMeio(params.meio);
+  const isEntradaDireta = params.finalidade === 'entrada' && isMeioPagamentoDiretoClinica(params.meio);
+  let situacao =
+    params.situacao || (isEntradaDireta ? 'recebido' : obterSituacaoPadraoPorMeio(params.meio));
   if (!SITUACOES_POR_MEIO[params.meio].includes(situacao)) {
-    situacao = obterSituacaoPadraoPorMeio(params.meio);
+    situacao = isEntradaDireta ? 'recebido' : obterSituacaoPadraoPorMeio(params.meio);
   }
   // Cartão só pode ser 'autorizado' se houver confirmação expressa da transação
   if (isMeioCartao(params.meio) && situacao === 'autorizado' && params.transacaoConfirmada === false) {
@@ -818,12 +1235,27 @@ export function criarFormaPagamento(params: {
       )
     : undefined;
 
+  const hojeIso = obterHojeIso();
   const dataPrevista =
     params.dataPrevista !== undefined
       ? normalizarDataParaIso(params.dataPrevista)
       : params.meio === 'parceria' || params.meio === 'financiamento_capim'
         ? null
-        : obterHojeIso();
+        : hojeIso;
+
+  const dataRecebimento =
+    params.dataRecebimento !== undefined
+      ? normalizarDataParaIso(params.dataRecebimento)
+      : situacao === 'recebido'
+        ? hojeIso
+        : null;
+
+  const valorRecebidoCentavos =
+    params.valorRecebidoCentavos !== undefined
+      ? params.valorRecebidoCentavos
+      : situacao === 'recebido'
+        ? valorCentavos
+        : undefined;
 
   const frequencia: FrequenciaParcelas =
     params.frequencia || (quantidadeParcelas > 1 ? 'mensal' : 'unico');
@@ -833,14 +1265,22 @@ export function criarFormaPagamento(params: {
     obrigacaoId,
     meio: params.meio,
     finalidade: params.finalidade ?? null,
+    modoValor: params.modoValor,
     valorCentavos,
     valor: centavosParaReais(valorCentavos),
     situacao,
-    valorRecebidoCentavos: params.valorRecebidoCentavos,
+    valorRecebidoCentavos,
+    dataRecebimento,
+    contaFinanceiraId: params.contaFinanceiraId ?? null,
+    contaFinanceiraNome: params.contaFinanceiraNome ?? null,
+    confirmadoFinanceiramente: Boolean(params.confirmadoFinanceiramente),
     dataPrevista,
     prazoTipo: params.prazoTipo ?? (quantidadeParcelas > 1 ? 'mensal' : 'data_fixa'),
     prazoDiasCorridos: params.prazoDiasCorridos ?? null,
     frequencia,
+    referenciaDataVencimento: params.referenciaDataVencimento ?? 'primeira_parcela',
+    intervaloDiasPersonalizado: params.intervaloDiasPersonalizado ?? null,
+    deslocarParaDiaUtil: Boolean(params.deslocarParaDiaUtil),
     diaVencimento: params.diaVencimento ?? (dataPrevista ? Number(dataPrevista.split('-')[2]) : null),
     quantidadeParcelas,
     parcelas: [],
@@ -854,15 +1294,17 @@ export function criarFormaPagamento(params: {
     descricaoAcordo: params.descricaoAcordo ?? null,
     prazoCumprimento: params.prazoCumprimento ?? null,
     condicoesContratadas: params.condicoesContratadas ?? null,
-    formalizadoEm: situacao === 'formalizado' || situacao === 'repasse_recebido' ? obterHojeIso() : null,
+    formalizadoEm: situacao === 'formalizado' || situacao === 'repasse_recebido' ? hojeIso : null,
     previsaoRepasse: normalizarDataParaIso(params.previsaoRepasse),
     repasseRecebidoCentavos: params.repasseRecebidoCentavos ?? null,
-    dataRepasseRecebido: situacao === 'repasse_recebido' ? obterHojeIso() : null,
+    dataRepasseRecebido: situacao === 'repasse_recebido' ? hojeIso : null,
     observacoes: params.observacoes ?? null,
     _interno: params._interno ?? null,
   };
 
-  formaBase.parcelas = gerarParcelasForma(formaBase);
+  formaBase.parcelas = gerarParcelasForma(formaBase, undefined, {
+    dataEntradaReferenciaIso: params.dataEntradaReferenciaIso,
+  });
   return formaBase;
 }
 
@@ -980,7 +1422,7 @@ export function avaliarDescontoElevado(
 
 /**
  * Indica se uma forma de pagamento já possui recebimento/autorização confirmada
- * e portanto NUNCA pode ter seu valor alterado automaticamente pela redistribuição.
+ * e portanto não deve ter seu valor alterado automaticamente pela redistribuição.
  */
 export function isFormaPagamentoProtegida(forma: FormaPagamentoComposicao): boolean {
   if (
@@ -1013,12 +1455,68 @@ export function isFormaPagamentoProtegida(forma: FormaPagamentoComposicao): bool
 }
 
 /**
+ * Indica se a forma deve ter seus campos travados para edição pelo usuário na UI.
+ * Importante: uma entrada marcada como "Recebido" no rascunho de orçamento (pré-aprovação,
+ * `confirmadoFinanceiramente !== true`) PERMANECE 100% editável pelo usuário antes da
+ * confirmação financeira efetiva!
+ */
+export function isFormaPagamentoBloqueadaEdicao(
+  forma: FormaPagamentoComposicao,
+  propostaAprovada: boolean = false
+): boolean {
+  if (propostaAprovada) return true;
+  if (forma.confirmadoFinanceiramente === true) return true;
+  if (
+    forma.situacao === 'liquidado_operadora' ||
+    forma.situacao === 'repasse_recebido' ||
+    forma.situacao === 'estornado'
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Retorna se a forma está configurada em modo automático de absorção de saldo restante.
+ */
+export function isFormaModoAutomatico(
+  forma: FormaPagamentoComposicao,
+  proposta?: PropostaComercialCanonica
+): boolean {
+  if (isFormaPagamentoProtegida(forma)) return false;
+  if (forma.modoValor === 'manual') return false;
+  if (forma.modoValor === 'automatico') return true;
+  if (proposta) {
+    const temAlgumModoExplicito = (proposta.formas || []).some((f) => f.modoValor !== undefined);
+    if (temAlgumModoExplicito) return false;
+    return obterFormaSaldoId(proposta) === forma.id;
+  }
+  return false;
+}
+
+/**
  * Retorna o ID da forma de pagamento responsável por absorver automaticamente o saldo restante.
- * Padrão: a última forma editável (não recebida/autorizada).
+ * Padrão: a última forma em modo automático (ou última editável em propostas legadas).
  */
 export function obterFormaSaldoId(proposta: PropostaComercialCanonica): string | null {
   const formas = proposta.formas || [];
   if (formas.length === 0) return null;
+
+  const automaticas = formas.filter(
+    (f) => f.modoValor === 'automatico' && !isFormaPagamentoProtegida(f)
+  );
+  if (automaticas.length > 0) {
+    if (proposta.formaSaldoId && automaticas.some((f) => f.id === proposta.formaSaldoId)) {
+      return proposta.formaSaldoId;
+    }
+    return automaticas[automaticas.length - 1].id;
+  }
+
+  const temAlgumModoExplicito = formas.some((f) => f.modoValor !== undefined);
+  if (temAlgumModoExplicito) {
+    // Todas estão em modo manual ou protegidas -> nenhuma absorve saldo silenciosamente!
+    return null;
+  }
 
   if (proposta.formaSaldoId) {
     const escolhida = formas.find((f) => f.id === proposta.formaSaldoId);
@@ -1033,6 +1531,62 @@ export function obterFormaSaldoId(proposta: PropostaComercialCanonica): string |
     }
   }
   return null;
+}
+
+export interface ResumoDistribuicaoProposta {
+  valorFinalCentavos: number;
+  totalDistribuidoCentavos: number;
+  saldoRestanteCentavos: number;
+  excedenteCentavos: number;
+  valorEntradaCentavos: number;
+  totalRecebidoCentavos: number;
+  totalAReceberCentavos: number;
+  saldoDiretoClinicaCentavos: number;
+  completa: boolean;
+}
+
+/**
+ * Calcula todos os indicadores permanentes da barra de composição financeira em centavos exatos.
+ */
+export function calcularResumoDistribuicaoProposta(
+  proposta: PropostaComercialCanonica
+): ResumoDistribuicaoProposta {
+  const valorFinalCentavos = Math.max(0, Math.round(proposta.valorFinalCentavos || 0));
+  const formas = proposta.formas || [];
+  let totalDistribuidoCentavos = 0;
+  let valorEntradaCentavos = 0;
+
+  for (const f of formas) {
+    const v = Math.max(0, Math.round(f.valorCentavos || 0));
+    totalDistribuidoCentavos += v;
+    if (f.finalidade === 'entrada' || f.finalidade === 'sinal') {
+      valorEntradaCentavos += v;
+    }
+  }
+
+  const diff = valorFinalCentavos - totalDistribuidoCentavos;
+  const saldoRestanteCentavos = diff > 0 ? diff : 0;
+  const excedenteCentavos = diff < 0 ? Math.abs(diff) : 0;
+
+  const resumo = gerarResumoFinanceiroContratual(proposta);
+  const totalRecebidoCentavos = resumo.valorRecebidoEfetivoCentavos;
+  const totalAReceberCentavos =
+    resumo.saldoDiretoClinicaCentavos +
+    resumo.valorAReceberOperadorasCentavos +
+    resumo.valorAReceberFinanceirasCentavos +
+    resumo.valorAguardandoCartaoCentavos;
+
+  return {
+    valorFinalCentavos,
+    totalDistribuidoCentavos,
+    saldoRestanteCentavos,
+    excedenteCentavos,
+    valorEntradaCentavos,
+    totalRecebidoCentavos,
+    totalAReceberCentavos,
+    saldoDiretoClinicaCentavos: resumo.saldoDiretoClinicaCentavos,
+    completa: valorFinalCentavos > 0 && diff === 0 && formas.length > 0 && formas.every((f) => f.valorCentavos > 0),
+  };
 }
 
 /**
@@ -1199,14 +1753,20 @@ export function confirmarDescontoElevadoProposta(
 
 /**
  * DISTRIBUIÇÃO AUTOMÁTICA CONTÍNUA DO SALDO RESTANTE:
- * Recalcula automaticamente em tempo real a forma designada para absorver o saldo
- * (padrão: última forma editável), preservando integralmente pagamentos já recebidos/autorizados.
+ * - Preserva INTEGRALMENTE valores definidos manualmente (`modoValor === 'manual'`) e formas protegidas.
+ * - Quando há 1 forma em modo automático, ela absorve 100% do saldo não comprometido.
+ * - Quando há 2+ formas em modo automático, distribui somente o saldo não comprometido conforme
+ *   `regraDistribuicaoAutomatica` ('igualitario_automaticos' divide com precisão em centavos;
+ *   'ultimo_automatico' concentra o saldo na forma designada/última automática).
+ * - Nunca sobrescreve silenciosamente valores manuais; se os manuais excederem o total,
+ *   as formas automáticas ficam em R$ 0,00 e a validação reporta o excedente exato.
  */
 export function redistribuirSaldoAutomatico(
   propostaRaw: PropostaComercialCanonica,
   opcoes?: {
     formaAlteradaId?: string | null;
     permitirAjusteOutraSeEditouSaldo?: boolean;
+    forcarDistribuicaoTodasEditaveis?: boolean;
   }
 ): PropostaComercialCanonica {
   if (propostaRaw.aprovada) return propostaRaw;
@@ -1216,6 +1776,73 @@ export function redistribuirSaldoAutomatico(
   if (formas.length === 0) return baseRecalc;
 
   const valorFinal = baseRecalc.valorFinalCentavos;
+  const dataEntradaRef =
+    formas.find((f) => f.finalidade === 'entrada' && f.dataPrevista)?.dataPrevista || null;
+
+  // Verifica se a proposta utiliza o controle explícito de modoValor ('automatico' | 'manual')
+  const usaModoExplicito = formas.some((f) => f.modoValor !== undefined);
+
+  if (usaModoExplicito && !opcoes?.forcarDistribuicaoTodasEditaveis) {
+    // Nunca sobrescrever formas manuais ou protegidas!
+    const elegiveisAuto = formas.filter(
+      (f) => f.modoValor === 'automatico' && !isFormaPagamentoProtegida(f) && f.id !== opcoes?.formaAlteradaId
+    );
+    const alvosAuto =
+      elegiveisAuto.length > 0
+        ? elegiveisAuto
+        : formas.filter((f) => f.modoValor === 'automatico' && !isFormaPagamentoProtegida(f));
+
+    if (alvosAuto.length === 0) {
+      return atualizarTituloAutomaticoSeElegivel({ ...baseRecalc, formaSaldoId: null });
+    }
+
+    const regra: RegraDistribuicaoAutomatica =
+      baseRecalc.regraDistribuicaoAutomatica || 'igualitario_automaticos';
+
+    const alvosEfetivos =
+      regra === 'ultimo_automatico' && alvosAuto.length > 1
+        ? [
+            alvosAuto.find((f) => f.id === baseRecalc.formaSaldoId) ||
+              alvosAuto[alvosAuto.length - 1],
+          ]
+        : alvosAuto;
+
+    const alvosIds = new Set(alvosEfetivos.map((f) => f.id));
+    const somaComprometida = formas
+      .filter((f) => !alvosIds.has(f.id))
+      .reduce((acc, f) => acc + Math.round(f.valorCentavos || 0), 0);
+    const saldoDisponivel = Math.max(0, valorFinal - somaComprometida);
+
+    const valoresDistribuidos = distribuirParcelasCentavos(saldoDisponivel, alvosEfetivos.length);
+    const mapaValores = new Map<string, number>();
+    alvosEfetivos.forEach((f, idx) => mapaValores.set(f.id, valoresDistribuidos[idx]));
+
+    const novasFormas = formas.map((f) => {
+      if (!mapaValores.has(f.id)) return f;
+      const novoVal = mapaValores.get(f.id)!;
+      if (f.valorCentavos === novoVal) return f;
+      const atualizada: FormaPagamentoComposicao = {
+        ...f,
+        valorCentavos: novoVal,
+        valor: centavosParaReais(novoVal),
+      };
+      atualizada.parcelas = gerarParcelasForma(atualizada, f.parcelas, {
+        preservarManuais: true,
+        dataEntradaReferenciaIso: dataEntradaRef,
+      });
+      return atualizada;
+    });
+
+    return atualizarTituloAutomaticoSeElegivel(
+      recalcularPropostaComercial({
+        ...baseRecalc,
+        formaSaldoId: alvosEfetivos[alvosEfetivos.length - 1]?.id || null,
+        formas: novasFormas,
+      })
+    );
+  }
+
+  // Modo compatível (legado sem modoValor explícito ou botão explícito "Distribuir saldo restante")
   const formaSaldoId = obterFormaSaldoId(baseRecalc);
 
   // Caso 1: apenas 1 forma -> absorve 100% se não estiver protegida (recebida/autorizada)
@@ -1232,7 +1859,10 @@ export function redistribuirSaldoAutomatico(
       valorCentavos: valorFinal,
       valor: centavosParaReais(valorFinal),
     };
-    atualizada.parcelas = gerarParcelasForma(atualizada);
+    atualizada.parcelas = gerarParcelasForma(atualizada, unica.parcelas, {
+      preservarManuais: true,
+      dataEntradaReferenciaIso: dataEntradaRef,
+    });
     return atualizarTituloAutomaticoSeElegivel(
       recalcularPropostaComercial({
         ...baseRecalc,
@@ -1249,9 +1879,8 @@ export function redistribuirSaldoAutomatico(
     opcoes.formaAlteradaId === formaSaldoId &&
     opcoes.permitirAjusteOutraSeEditouSaldo !== false
   ) {
-    // Se o usuário editou diretamente a forma de saldo, absorve a diferença na outra forma editável mais recente
     const outrasEditaveis = formas.filter(
-      (f) => f.id !== formaSaldoId && !isFormaPagamentoProtegida(f)
+      (f) => f.id !== formaSaldoId && !isFormaPagamentoProtegida(f) && f.modoValor !== 'manual'
     );
     alvoId = outrasEditaveis.length > 0 ? outrasEditaveis[outrasEditaveis.length - 1].id : null;
   }
@@ -1274,7 +1903,10 @@ export function redistribuirSaldoAutomatico(
       valorCentavos: novoValorAlvo,
       valor: centavosParaReais(novoValorAlvo),
     };
-    atualizada.parcelas = gerarParcelasForma(atualizada);
+    atualizada.parcelas = gerarParcelasForma(atualizada, f.parcelas, {
+      preservarManuais: true,
+      dataEntradaReferenciaIso: dataEntradaRef,
+    });
     return atualizada;
   });
 
@@ -1285,6 +1917,70 @@ export function redistribuirSaldoAutomatico(
       formas: novasFormas,
     })
   );
+}
+
+/**
+ * Botão "Preencher saldo restante" em uma forma específica:
+ * atribui exatamente o saldo ainda não comprometido pelas demais formas à forma escolhida.
+ */
+export function preencherSaldoRestanteNaForma(
+  proposta: PropostaComercialCanonica,
+  formaId: string
+): PropostaComercialCanonica {
+  if (proposta.aprovada) return proposta;
+  const alvo = (proposta.formas || []).find((f) => f.id === formaId);
+  if (!alvo) return proposta;
+
+  const somaOutras = (proposta.formas || [])
+    .filter((f) => f.id !== formaId)
+    .reduce((acc, f) => acc + Math.round(f.valorCentavos || 0), 0);
+  const saldoRestante = Math.max(0, Math.round(proposta.valorFinalCentavos || 0) - somaOutras);
+  const dataEntradaRef =
+    (proposta.formas || []).find((f) => f.finalidade === 'entrada' && f.dataPrevista)?.dataPrevista || null;
+
+  const novasFormas = proposta.formas.map((f) => {
+    if (f.id !== formaId) return f;
+    const atualizada: FormaPagamentoComposicao = {
+      ...f,
+      valorCentavos: saldoRestante,
+      valor: centavosParaReais(saldoRestante),
+      valorRecebidoCentavos: f.situacao === 'recebido' ? saldoRestante : f.valorRecebidoCentavos,
+    };
+    atualizada.parcelas = gerarParcelasForma(atualizada, f.parcelas, {
+      preservarManuais: true,
+      dataEntradaReferenciaIso: dataEntradaRef,
+    });
+    return atualizada;
+  });
+
+  return atualizarTituloAutomaticoSeElegivel(
+    recalcularPropostaComercial({
+      ...proposta,
+      formas: novasFormas,
+    })
+  );
+}
+
+/**
+ * Botão "Distribuir saldo restante":
+ * distribui o saldo pendente entre as formas em modo automático (ou na última forma não protegida
+ * caso todas estejam em modo manual e o usuário clique explicitamente no botão).
+ */
+export function distribuirSaldoRestanteAutomaticamente(
+  proposta: PropostaComercialCanonica
+): PropostaComercialCanonica {
+  if (proposta.aprovada) return proposta;
+  const automaticas = (proposta.formas || []).filter(
+    (f) => f.modoValor === 'automatico' && !isFormaPagamentoProtegida(f)
+  );
+  if (automaticas.length > 0) {
+    return redistribuirSaldoAutomatico(proposta);
+  }
+  const ultimaEditavel = [...(proposta.formas || [])]
+    .reverse()
+    .find((f) => !isFormaPagamentoProtegida(f));
+  if (!ultimaEditavel) return proposta;
+  return preencherSaldoRestanteNaForma(proposta, ultimaEditavel.id);
 }
 
 /**
@@ -2117,9 +2813,19 @@ export function gerarResumoFinanceiroContratual(propostaRaw: PropostaComercialCa
       const freqLabel =
         forma.frequencia === 'semanal'
           ? 'semanais'
-          : forma.frequencia === 'quinzenal'
-            ? 'quinzenais'
-            : 'mensais';
+          : forma.frequencia === 'a_cada_10_dias'
+            ? 'a cada 10 dias'
+            : forma.frequencia === 'quinzenal' || forma.frequencia === 'a_cada_15_dias'
+              ? 'a cada 15 dias'
+              : forma.frequencia === 'a_cada_20_dias'
+                ? 'a cada 20 dias'
+                : forma.frequencia === 'a_cada_30_dias'
+                  ? 'a cada 30 dias'
+                  : forma.frequencia === 'personalizado_dias' && forma.intervaloDiasPersonalizado
+                    ? `a cada ${forma.intervaloDiasPersonalizado} dias`
+                    : forma.frequencia === 'manual'
+                      ? 'conforme datas definidas'
+                      : 'mensais';
       detalheVencimento = primeiraData
         ? `Parcelas ${freqLabel}, 1º vencimento em ${formatarDataIsoParaBr(primeiraData)}`
         : `Parcelas ${freqLabel} conforme cronograma`;
@@ -2257,6 +2963,20 @@ export function gerarResumoFinanceiroContratual(propostaRaw: PropostaComercialCa
     }
   }
 
+  const valorEntradaCentavos = proposta.formas
+    .filter((f) => f.finalidade === 'entrada' || f.finalidade === 'sinal')
+    .reduce((acc, f) => acc + Math.max(0, Math.round(f.valorCentavos || 0)), 0);
+  const valorDistribuidoCentavos = proposta.formas.reduce(
+    (acc, f) => acc + Math.max(0, Math.round(f.valorCentavos || 0)),
+    0
+  );
+  const saldoADistribuirCentavos = Math.max(0, totalContratadoCentavos - valorDistribuidoCentavos);
+  const valorAReceberTotalCentavos =
+    saldoDiretoClinicaCentavos +
+    valorAReceberOperadorasCentavos +
+    valorAReceberFinanceirasCentavos +
+    valorAguardandoCartaoCentavos;
+
   return {
     totalContratadoCentavos,
     totalContratado: centavosParaReais(totalContratadoCentavos),
@@ -2280,9 +3000,73 @@ export function gerarResumoFinanceiroContratual(propostaRaw: PropostaComercialCa
     valorAReceberOperadoras: centavosParaReais(valorAReceberOperadorasCentavos),
     valorAReceberFinanceirasCentavos,
     valorAReceberFinanceiras: centavosParaReais(valorAReceberFinanceirasCentavos),
+    valorEntradaCentavos,
+    valorEntrada: centavosParaReais(valorEntradaCentavos),
+    valorDistribuidoCentavos,
+    valorDistribuido: centavosParaReais(valorDistribuidoCentavos),
+    saldoADistribuirCentavos,
+    saldoADistribuir: centavosParaReais(saldoADistribuirCentavos),
+    valorAReceberTotalCentavos,
+    valorAReceberTotal: centavosParaReais(valorAReceberTotalCentavos),
     blocos,
     cronograma,
   };
+}
+
+/**
+ * Validação estrita de consistência financeira contratual (bloqueia emissão/formalização em caso de divergência).
+ * Garante que o Total Contratado do quadro oficial, a Proposta V3, a soma das formas e o total do contrato
+ * sejam matematicamente idênticos até o último centavo.
+ */
+export function validarConsistenciaFinanceiraContrato(params: {
+  totalContratoCentavos: number;
+  propostaV3?: PropostaComercialCanonica | null;
+  resumoContratual?: ResumoFinanceiroContratual | null;
+}): { valido: boolean; erros: string[] } {
+  const erros: string[] = [];
+  const totalContrato = Math.round(params.totalContratoCentavos || 0);
+  if (totalContrato <= 0) {
+    erros.push('Valor total contratado inválido ou zerado.');
+  }
+
+  if (params.propostaV3) {
+    const p = recalcularPropostaComercial(params.propostaV3);
+    const somaFormas = p.formas.reduce((acc, f) => acc + Math.round(f.valorCentavos || 0), 0);
+    if (p.valorFinalCentavos !== totalContrato) {
+      erros.push(
+        `Divergência financeira bloqueada: valor final da proposta (${formatarCentavos(p.valorFinalCentavos)}) difere do total do contrato (${formatarCentavos(totalContrato)}).`
+      );
+    }
+    if (somaFormas !== p.valorFinalCentavos) {
+      erros.push(
+        `Divergência financeira bloqueada: soma das formas de pagamento (${formatarCentavos(somaFormas)}) difere do valor final contratado (${formatarCentavos(p.valorFinalCentavos)}).`
+      );
+    }
+    for (const f of p.formas) {
+      if (f.valorCentavos <= 0) {
+        erros.push(`Forma de pagamento ${obterLabelMeio(f.meio)} possui valor inválido ou zerado.`);
+      }
+      if (Array.isArray(f.parcelas) && f.parcelas.length > 0) {
+        const somaP = f.parcelas.reduce((acc, item) => acc + Math.round(item.valorCentavos || 0), 0);
+        if (somaP !== f.valorCentavos) {
+          erros.push(
+            `Divergência nas parcelas de ${obterLabelMeio(f.meio)}: soma das parcelas (${formatarCentavos(somaP)}) difere do valor da forma (${formatarCentavos(f.valorCentavos)}).`
+          );
+        }
+      }
+    }
+  }
+
+  if (params.resumoContratual) {
+    const resTotal = Math.round(params.resumoContratual.totalContratadoCentavos || 0);
+    if (resTotal !== totalContrato) {
+      erros.push(
+        `Divergência financeira bloqueada: "Total contratado" da composição oficial (${formatarCentavos(resTotal)}) difere do total do contrato (${formatarCentavos(totalContrato)}).`
+      );
+    }
+  }
+
+  return { valido: erros.length === 0, erros };
 }
 
 /**
@@ -2535,18 +3319,47 @@ export function converterCondicaoLegadaParaPropostaV3(
     return recalcularPropostaComercial(cond as PropostaComercialCanonica);
   }
 
+  const fallbackCent = Math.max(0, Math.round(valorBaseCentavosFallback || 0));
   const valorTotalCentavos =
     typeof cond?.valorTotal === 'number' && cond.valorTotal > 0
       ? reaisParaCentavos(cond.valorTotal)
-      : Math.max(0, Math.round(valorBaseCentavosFallback));
-  const descontoCentavos =
+      : fallbackCent;
+
+  // CORREÇÃO CRÍTICA (BUG R$ 460,00 — DESCONTO DUPLICADO):
+  // `cond.valorTotal` já representa o valor FINAL LÍQUIDO da condição.
+  // Quando `valorBaseCentavosFallback` também é o valor líquido do orçamento (ex: R$ 5.000,00)
+  // e `cond.descontoValor` traz o desconto geral do orçamento (ex: R$ 4.540,00),
+  // JAMAIS podemos deixar `valorBase = 500000` e `desconto = 454000`, pois `recalcularPropostaComercial`
+  // calcularia `valorFinal = 500000 - 454000 = 46000` (R$ 460,00)!
+  // Invariante matemática obrigatória: `valorBaseCentavos - descontoCentavos + acrescimoCentavos === valorTotalCentavos`.
+  const descCondRawCent =
     typeof cond?.descontoValor === 'number' && cond.descontoValor > 0
       ? reaisParaCentavos(cond.descontoValor)
-      : valorBaseCentavosFallback > valorTotalCentavos
-        ? valorBaseCentavosFallback - valorTotalCentavos
-        : 0;
-  const valorBaseCentavos = Math.max(valorTotalCentavos, valorBaseCentavosFallback || valorTotalCentavos + descontoCentavos);
-  const acrescimoCentavos = valorTotalCentavos > valorBaseCentavos ? valorTotalCentavos - valorBaseCentavos : 0;
+      : 0;
+
+  let valorBaseCentavos = fallbackCent > 0 ? fallbackCent : valorTotalCentavos;
+  let descontoCentavos = 0;
+  let acrescimoCentavos = 0;
+
+  if (fallbackCent > valorTotalCentavos) {
+    // Há um desconto específico da proposta em relação ao valor final do orçamento
+    valorBaseCentavos = fallbackCent;
+    descontoCentavos = fallbackCent - valorTotalCentavos;
+  } else if (fallbackCent > 0 && valorTotalCentavos > fallbackCent) {
+    // Há um acréscimo específico da proposta em relação ao valor final do orçamento
+    valorBaseCentavos = fallbackCent;
+    acrescimoCentavos = valorTotalCentavos - fallbackCent;
+  } else if (fallbackCent === 0 && descCondRawCent > 0) {
+    // Sem fallback informado: preserva desconto explícito somando-o à base para que base - desconto = valorTotal
+    valorBaseCentavos = valorTotalCentavos + descCondRawCent;
+    descontoCentavos = descCondRawCent;
+  } else {
+    // fallbackCent === valorTotalCentavos (desconto já foi aplicado no nível 1 do orçamento!)
+    // Portanto, no nível 2 (proposta), desconto = 0 e valorFinal === valorTotalCentavos!
+    valorBaseCentavos = valorTotalCentavos;
+    descontoCentavos = 0;
+    acrescimoCentavos = 0;
+  }
 
   const formas: FormaPagamentoComposicao[] = [];
   const tipo = cond?.tipo || 'personalizado';
@@ -3013,13 +3826,17 @@ export interface ObrigacaoFinanceiraLancamento {
     | 'recebido_efetivo'
     | 'compensacao_parceria'
     | 'estorno';
-  statusTransacao: 'pago' | 'pendente' | 'autorizado' | 'aguardando_repasse' | 'parceria' | 'estornado' | 'cancelado';
+  statusTransacao: 'pago' | 'pendente' | 'vencido' | 'autorizado' | 'aguardando_repasse' | 'parceria' | 'estornado' | 'cancelado';
   geraInadimplenciaPaciente: boolean;
   contaComoCaixaRecebido: boolean;
   valorCentavos: number;
   valor: number;
   valorRecebidoCentavos: number;
   dataVencimento: string | null;
+  dataRecebimento?: string | null;
+  contaFinanceiraId?: string | null;
+  contaFinanceiraNome?: string | null;
+  observacoes?: string | null;
   descricao: string;
   parcelas?: number;
   operadoraId?: string | null;
@@ -3147,15 +3964,21 @@ export function gerarObrigacoesFinanceirasDaProposta(
     } else {
       // PIX, PIX Parcelado, Boleto Parcelado, Dinheiro — obrigação direta do paciente
       const parcelasList = forma.parcelas && forma.parcelas.length > 0 ? forma.parcelas : gerarParcelasForma(forma);
+      const hojeRefIso = obterHojeIso();
       for (const p of parcelasList) {
         if (p.situacao === 'cancelado') continue;
         const isRecebido = p.situacao === 'recebido';
         const isParcial = p.situacao === 'recebido_parcialmente';
+        const dataVencEff = p.dataVencimento || forma.dataPrevista || hojeRefIso;
+        const isVencido = p.situacao === 'vencido' || (!isRecebido && dataVencEff < hojeRefIso);
         const valRec = isRecebido
           ? p.valorCentavos
           : isParcial
-            ? Math.max(0, Math.min(p.valorCentavos, Math.round(p.valorRecebidoCentavos || 0)))
+            ? Math.max(0, Math.min(p.valorCentavos, Math.round(p.valorRecebidoCentavos ?? forma.valorRecebidoCentavos ?? 0)))
             : 0;
+        const contaIdEff = p.contaFinanceiraId ?? forma.contaFinanceiraId ?? null;
+        const contaNomeEff = p.contaFinanceiraNome ?? forma.contaFinanceiraNome ?? null;
+        const dataRecEff = p.dataRecebimento ?? forma.dataRecebimento ?? (isRecebido || isParcial ? hojeRefIso : null);
 
         const descParc =
           parcelasList.length > 1
@@ -3170,7 +3993,7 @@ export function gerarObrigacoesFinanceirasDaProposta(
               : forma.meio;
 
         if (isParcial && valRec > 0 && valRec < p.valorCentavos) {
-          // Gera 2 obrigações estáveis: a fração efetivamente recebida (Caixa) + o saldo a vencer (Receber Paciente)
+          // Gera 2 obrigações estáveis: a fração efetivamente recebida (Caixa) + o saldo a vencer/vencido (Receber Paciente)
           obrigacoes.push({
             obrigacaoId: `${p.obrigacaoId}_rec`,
             formaId: forma.id,
@@ -3184,7 +4007,11 @@ export function gerarObrigacoesFinanceirasDaProposta(
             valorCentavos: valRec,
             valor: centavosParaReais(valRec),
             valorRecebidoCentavos: valRec,
-            dataVencimento: p.dataRecebimento || p.dataVencimento || obterHojeIso(),
+            dataVencimento: dataRecEff || dataVencEff,
+            dataRecebimento: dataRecEff || hojeRefIso,
+            contaFinanceiraId: contaIdEff,
+            contaFinanceiraNome: contaNomeEff,
+            observacoes: forma.observacoes ?? null,
             descricao: `${descParc} — Recebido parcialmente`,
           });
           const restante = p.valorCentavos - valRec;
@@ -3195,13 +4022,17 @@ export function gerarObrigacoesFinanceirasDaProposta(
             meio: forma.meio,
             metodoTransacao: metodoTx,
             categoriaFinanceira: 'receber_paciente',
-            statusTransacao: 'pendente',
+            statusTransacao: isVencido ? 'vencido' : 'pendente',
             geraInadimplenciaPaciente: true,
             contaComoCaixaRecebido: false,
             valorCentavos: restante,
             valor: centavosParaReais(restante),
             valorRecebidoCentavos: 0,
-            dataVencimento: p.dataVencimento || obterHojeIso(),
+            dataVencimento: dataVencEff,
+            dataRecebimento: null,
+            contaFinanceiraId: contaIdEff,
+            contaFinanceiraNome: contaNomeEff,
+            observacoes: forma.observacoes ?? null,
             descricao: `${descParc} — Saldo restante`,
           });
         } else {
@@ -3212,13 +4043,17 @@ export function gerarObrigacoesFinanceirasDaProposta(
             meio: forma.meio,
             metodoTransacao: metodoTx,
             categoriaFinanceira: isRecebido ? 'recebido_efetivo' : 'receber_paciente',
-            statusTransacao: isRecebido ? 'pago' : 'pendente',
+            statusTransacao: isRecebido ? 'pago' : isVencido ? 'vencido' : 'pendente',
             geraInadimplenciaPaciente: !isRecebido,
             contaComoCaixaRecebido: isRecebido,
             valorCentavos: p.valorCentavos,
             valor: p.valor,
             valorRecebidoCentavos: valRec,
-            dataVencimento: p.dataVencimento || obterHojeIso(),
+            dataVencimento: dataVencEff,
+            dataRecebimento: isRecebido ? (dataRecEff || hojeRefIso) : null,
+            contaFinanceiraId: contaIdEff,
+            contaFinanceiraNome: contaNomeEff,
+            observacoes: forma.observacoes ?? null,
             descricao: descParc,
           });
         }

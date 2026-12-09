@@ -293,17 +293,50 @@ export function planejarSincronizacaoFinanceiraIdempotente(params: {
   contratoId?: string | null;
   operadoras?: OperadoraCartao[];
   operadoraPadrao?: OperadoraCartao | null;
+  /** Mapeamento opcional de conta padrão V4 por meio de pagamento (NUNCA inventa conta se ausente!) */
+  contasPadraoPorMeio?: Record<string, { id: string; nome?: string } | null>;
+  /** Permite simulação explícita somente quando solicitado fora do fluxo de aprovação */
+  permitirNaoAprovado?: boolean;
 }): PlanoSincronizacaoFinanceira {
-  const { orcamento, transacoesExistentes = [], contratoId, operadoras = [], operadoraPadrao } = params;
+  const {
+    orcamento,
+    transacoesExistentes = [],
+    contratoId,
+    operadoras = [],
+    operadoraPadrao,
+    contasPadraoPorMeio,
+    permitirNaoAprovado = false,
+  } = params;
 
+  // REGRA OBRIGATÓRIA: Orçamentos não aprovados NUNCA geram lançamentos financeiros!
+  if (
+    !permitirNaoAprovado &&
+    orcamento?.status &&
+    String(orcamento.status).toLowerCase() !== 'aprovado'
+  ) {
+    return { inserir: [], atualizar: [], removerIds: [], preservadasPagasIds: [] };
+  }
+
+  const negOrc = extrairNegociacaoV3Direta(orcamento?.formasPagamento || orcamento?.formas_pagamento);
   let proposta: PropostaComercialCanonica | null = params.propostaAprovada || null;
+
+  // Bloqueia proposta alternativa diferente da proposta efetivamente aprovada no orçamento!
+  if (
+    !permitirNaoAprovado &&
+    proposta &&
+    negOrc?.propostaAprovadaId &&
+    proposta.id &&
+    proposta.id !== negOrc.propostaAprovadaId
+  ) {
+    return { inserir: [], atualizar: [], removerIds: [], preservadasPagasIds: [] };
+  }
+
   if (!proposta) {
-    const neg = extrairNegociacaoV3Direta(orcamento?.formasPagamento || orcamento?.formas_pagamento);
-    if (neg && neg.propostas.length > 0) {
+    if (negOrc && negOrc.propostas.length > 0) {
       proposta =
-        neg.propostas.find((p) => p.id === neg.propostaAprovadaId) ||
-        neg.propostas.find((p) => p.aprovada) ||
-        neg.propostas[0];
+        negOrc.propostas.find((p) => p.id === negOrc.propostaAprovadaId) ||
+        negOrc.propostas.find((p) => p.aprovada) ||
+        (negOrc.propostas.length === 1 ? negOrc.propostas[0] : null);
     }
   }
   if (!proposta) {
@@ -355,8 +388,17 @@ export function planejarSincronizacaoFinanceiraIdempotente(params: {
 
   for (const obr of obrigacoes) {
     const dataVencIso = obr.dataVencimento || obterHojeIso();
-    const dataLancamento = obr.contaComoCaixaRecebido ? obterHojeIso() : dataVencIso;
-    const obsTag = montarObservacoesComObrigacao(obr.obrigacaoId, obr.categoriaFinanceira, contratoId || orcamento?.contratoId);
+    const dataLancamento = obr.contaComoCaixaRecebido ? (obr.dataRecebimento || obterHojeIso()) : dataVencIso;
+    const obsTag = montarObservacoesComObrigacao(
+      obr.obrigacaoId,
+      obr.categoriaFinanceira,
+      contratoId || orcamento?.contratoId,
+      obr.observacoes || null
+    );
+
+    // Conta financeira V4: usa apenas conta explícita ou padrão configurada — NUNCA inventa conta!
+    const contaPadraoCfg = contasPadraoPorMeio?.[obr.meio] || contasPadraoPorMeio?.[obr.metodoTransacao] || null;
+    const contaFinanceiraId = obr.contaFinanceiraId || contaPadraoCfg?.id || undefined;
 
     const payloadTransacao: Record<string, any> = {
       pacienteId: orcamento?.pacienteId || orcamento?.paciente_id || '',
@@ -367,6 +409,9 @@ export function planejarSincronizacaoFinanceiraIdempotente(params: {
       metodoPagamento: obr.metodoTransacao,
       data: new Date(`${dataLancamento}T12:00:00`),
       vencimento: new Date(`${dataVencIso}T12:00:00`),
+      dataLiquidacao: obr.contaComoCaixaRecebido ? `${dataLancamento}T12:00:00-03:00` : undefined,
+      contaFinanceiraId,
+      conciliado: false, // REGRA OBRIGATÓRIA: NUNCA marcar como conciliado automaticamente!
       descricao: obr.descricao,
       categoria: obr.meio === 'parceria' ? 'Parceria' : 'Tratamentos',
       orcamentoId: orcamento?.id,
@@ -428,5 +473,98 @@ export function planejarSincronizacaoFinanceiraIdempotente(params: {
     atualizar,
     removerIds,
     preservadasPagasIds,
+  };
+}
+
+/**
+ * Fluxo auditável de estorno ou correção de recebimento já efetivado:
+ * - NUNCA sobrescreve ou apaga silenciosamente uma movimentação histórica liquidada.
+ * - Gera um lançamento de estorno rastreável vinculado ao lançamento original (`estornoDeId`),
+ *   e opcionalmente um novo lançamento corrigido com motivo explícito.
+ */
+export interface PlanoEstornoCorrecaoRecebimento {
+  valido: boolean;
+  erro?: string;
+  transacaoOriginalPatch?: Record<string, any>;
+  lancamentoEstorno?: Record<string, any>;
+  novoLancamentoCorrigido?: Record<string, any> | null;
+}
+
+export function planejarEstornoOuCorrecaoRecebimento(params: {
+  transacaoOriginal: any;
+  motivo: string;
+  novoValorCentavos?: number | null;
+  novaDataRecebimentoIso?: string | null;
+  novaContaFinanceiraId?: string | null;
+  usuarioResponsavel?: string | null;
+}): PlanoEstornoCorrecaoRecebimento {
+  const { transacaoOriginal, motivo, novoValorCentavos, novaDataRecebimentoIso, novaContaFinanceiraId, usuarioResponsavel } = params;
+  if (!transacaoOriginal || !transacaoOriginal.id) {
+    return { valido: false, erro: 'Transação original inválida para estorno/correção.' };
+  }
+  const motivoLimpo = String(motivo || '').trim();
+  if (motivoLimpo.length < 3) {
+    return { valido: false, erro: 'Informe um motivo auditável para o estorno ou correção.' };
+  }
+  const st = String(transacaoOriginal.status || '').toLowerCase().trim();
+  if (st === 'estornado' || st === 'cancelado') {
+    return { valido: false, erro: 'Esta movimentação já foi estornada ou cancelada anteriormente.' };
+  }
+
+  const hojeIso = obterHojeIso();
+  const valorOrig = Number(transacaoOriginal.valor || 0);
+  const obrOriginal = extrairObrigacaoIdDeTransacao(transacaoOriginal) || `tx_${transacaoOriginal.id}`;
+  const tagAuditoria = `[estorno_de:${transacaoOriginal.id}] [motivo:${motivoLimpo}]${usuarioResponsavel ? ` [por:${usuarioResponsavel}]` : ''}`;
+
+  const lancamentoEstorno: Record<string, any> = {
+    pacienteId: transacaoOriginal.pacienteId || transacaoOriginal.paciente_id || '',
+    pacienteNome: transacaoOriginal.pacienteNome || transacaoOriginal.paciente_nome || '',
+    valor: valorOrig,
+    tipo: 'despesa',
+    status: 'pago',
+    metodoPagamento: transacaoOriginal.metodoPagamento || transacaoOriginal.metodo_pagamento || 'pix',
+    data: new Date(`${hojeIso}T12:00:00`),
+    vencimento: new Date(`${hojeIso}T12:00:00`),
+    contaFinanceiraId: transacaoOriginal.contaFinanceiraId || transacaoOriginal.conta_financeira_id || undefined,
+    conciliado: false,
+    descricao: `Estorno auditável: ${transacaoOriginal.descricao || 'Recebimento'}`,
+    categoria: 'Estornos',
+    orcamentoId: transacaoOriginal.orcamentoId || transacaoOriginal.orcamento_id || undefined,
+    observacoes: `${montarObservacoesComObrigacao(`${obrOriginal}_estorno_${Date.now()}`, 'estorno')} ${tagAuditoria}`,
+  };
+
+  let novoLancamentoCorrigido: Record<string, any> | null = null;
+  if (typeof novoValorCentavos === 'number' && novoValorCentavos > 0) {
+    const dtRec = novaDataRecebimentoIso || hojeIso;
+    novoLancamentoCorrigido = {
+      pacienteId: transacaoOriginal.pacienteId || transacaoOriginal.paciente_id || '',
+      pacienteNome: transacaoOriginal.pacienteNome || transacaoOriginal.paciente_nome || '',
+      valor: centavosParaReais(novoValorCentavos),
+      tipo: 'receita',
+      status: 'pago',
+      metodoPagamento: transacaoOriginal.metodoPagamento || transacaoOriginal.metodo_pagamento || 'pix',
+      data: new Date(`${dtRec}T12:00:00`),
+      vencimento: new Date(`${dtRec}T12:00:00`),
+      dataLiquidacao: `${dtRec}T12:00:00-03:00`,
+      contaFinanceiraId:
+        novaContaFinanceiraId !== undefined
+          ? novaContaFinanceiraId || undefined
+          : transacaoOriginal.contaFinanceiraId || transacaoOriginal.conta_financeira_id || undefined,
+      conciliado: false,
+      descricao: `${transacaoOriginal.descricao || 'Recebimento'} (Corrigido)`,
+      categoria: transacaoOriginal.categoria || 'Tratamentos',
+      orcamentoId: transacaoOriginal.orcamentoId || transacaoOriginal.orcamento_id || undefined,
+      observacoes: `${montarObservacoesComObrigacao(`${obrOriginal}_corr_${Date.now()}`, 'recebido_efetivo')} [correcao_de:${transacaoOriginal.id}] [motivo:${motivoLimpo}]`,
+    };
+  }
+
+  return {
+    valido: true,
+    transacaoOriginalPatch: {
+      status: 'estornado',
+      observacoes: `${transacaoOriginal.observacoes || ''} [estornado_em:${hojeIso}] ${tagAuditoria}`.trim(),
+    },
+    lancamentoEstorno,
+    novoLancamentoCorrigido,
   };
 }

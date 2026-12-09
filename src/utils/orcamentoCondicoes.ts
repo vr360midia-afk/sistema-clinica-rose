@@ -1560,13 +1560,28 @@ export function extrairCondicaoEscolhida(orcamento: any): CondicaoPagamento | nu
           }
         }
 
+        // NUNCA copiar desconto geral do orçamento (Nível 1) para desconto específico da condição (Nível 2)
+        // quando `valTot` já está líquido! Isso causava desconto duplicado (ex: 5.000 - 4.540 = 460).
+        const descontoCondExplicito =
+          typeof c.descontoValor === 'number' && c.descontoValor > 0
+            ? c.descontoValor
+            : undefined;
+        const descontoNaoEhGeralDuplicado =
+          descontoCondExplicito !== undefined &&
+          !(
+            descontoOrc > 0 &&
+            Math.abs(descontoCondExplicito - descontoOrc) < 0.05 &&
+            totalLiquidoAprovado > 0 &&
+            Math.abs(valTot - totalLiquidoAprovado) < 0.05
+          );
+
         return {
           ...c,
           id: c.id || '1',
           titulo: c.titulo && c.titulo !== 'Condição de Pagamento' ? c.titulo : (c.descricao ? c.descricao.slice(0, 35) : 'Condição Aprovada'),
           tipo: cTipo,
-          descontoPercentual: c.descontoPercentual,
-          descontoValor: c.descontoValor ?? (descontoOrc > 0 ? descontoOrc : undefined),
+          descontoPercentual: descontoNaoEhGeralDuplicado ? c.descontoPercentual : undefined,
+          descontoValor: descontoNaoEhGeralDuplicado ? descontoCondExplicito : undefined,
           valorTotal: valTot,
           parcelas: usaFormasCompostas ? undefined : pQtd,
           valorParcela: usaFormasCompostas ? undefined : vParc,

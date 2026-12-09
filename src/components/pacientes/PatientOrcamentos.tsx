@@ -39,6 +39,7 @@ import { obterPdfContratoOficialDefinitivo } from '@/utils/contratoPdfOficial';
 import { somarMesesSeguro } from '@/utils/documentoFormat';
 import { downloadTcleLentesResinaPdf } from '@/utils/tcleLentesResina';
 import { useMaquinasCartao, calcularTaxaCartao, extrairDetalhesCartaoDeTexto } from '@/hooks/useMaquinasCartao';
+import { useContasFinanceirasV4 } from '@/hooks/useContasFinanceirasV4';
 import {
   CondicaoPagamento,
   TipoCondicaoPagamento,
@@ -182,6 +183,7 @@ const PatientOrcamentos = ({ patient }: Props) => {
   const { dentistas } = useDentistas();
   const { transacoes, addTransacao, updateTransacao, deleteTransacao, updatePaciente, reloadTransacoes } = useDentalSystem();
   const { operadoras, operadoraPadrao, config: configMaquinas } = useMaquinasCartao();
+  const { contasAtivas: contasFinanceirasV4Ativas, obterResolucaoPadraoParaMeio } = useContasFinanceirasV4();
 
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -1033,11 +1035,26 @@ const PatientOrcamentos = ({ patient }: Props) => {
 
       if (condicoesDefinidas && condicoesDefinidas.length > 0) {
         // Ao aprovar o orçamento, apenas a opção escolhida pelo paciente é mantida
-        // As demais propostas são descartadas automaticamente
+        // As demais propostas são preservadas no histórico sem gerar receitas financeiras
         const { condicaoEscolhida, formasPagamentoFinal } = filtrarApenasCondicaoEscolhida(
           condicoesDefinidas,
           selecionadaId
         );
+
+        // Bloqueio obrigatório contra divergência financeira antes da aprovação/formalização
+        if (condicaoEscolhida?.propostaV3) {
+          const valAprov = validarPropostaComercial(condicaoEscolhida.propostaV3, {
+            exigirConfirmacaoDescontoElevado: true,
+            ignorarDivergenciaBaseSeAprovada: true,
+          });
+          if (!valAprov.valido) {
+            toast.error('Aprovação bloqueada por divergência financeira', {
+              description: valAprov.erros[0],
+            });
+            return;
+          }
+        }
+
         formasAtualizadas = formasPagamentoFinal;
         condicaoEscolhidaObj = condicaoEscolhida;
 
@@ -1149,17 +1166,34 @@ const PatientOrcamentos = ({ patient }: Props) => {
       }
 
       if (lancarFinanceiro) {
+        // Resolve contas padrão configuradas na V4 por meio de pagamento (ZERO fallback inventado!)
+        const contasPadraoPorMeio: Record<string, { id: string; nome?: string } | null> = {};
+        for (const meioChave of ['pix', 'pix_parcelado', 'dinheiro', 'boleto', 'boleto_parcelado', 'cartao', 'cartao_credito', 'cartao_debito']) {
+          const chaveBusca = meioChave === 'pix_parcelado' ? 'pix' : meioChave === 'boleto_parcelado' ? 'boleto' : meioChave;
+          const resV4 = obterResolucaoPadraoParaMeio(chaveBusca);
+          if (resV4.configurado && resV4.modoPreenchimento === 'automatico' && resV4.contaRecebimentoId) {
+            const conta = (contasFinanceirasV4Ativas || []).find((c) => c.id === resV4.contaRecebimentoId && c.ativa);
+            contasPadraoPorMeio[meioChave] = conta ? { id: conta.id, nome: conta.nome } : null;
+          } else {
+            contasPadraoPorMeio[meioChave] = null;
+          }
+        }
+
         // Sincronização financeira IDEMPOTENTE por obrigacaoId (Req 11 & 13):
         // - Preserva integralmente recebimentos já pagos e despesas vinculadas
         // - Distingue receber paciente, cartão autorizado/operadora, financeira Capim e parceria
-        // - Nunca marca pagamentos como recebidos automaticamente apenas por aprovar orçamento
+        // - Integra contas padrão V4 sem inventar conta quando não configurada
+        // - Nunca marca conciliação bancária automaticamente
         const planoSync = planejarSincronizacaoFinanceiraIdempotente({
-          orcamento: orcamentoFinal,
-          propostaAprovada: condicaoEscolhidaObj?.propostaV3 || null,
+          orcamento: { ...orcamentoFinal, status: 'aprovado' },
+          propostaAprovada: condicaoEscolhidaObj?.propostaV3
+            ? { ...condicaoEscolhidaObj.propostaV3, aprovada: true }
+            : null,
           transacoesExistentes: transacoes || [],
           contratoId: orcamentoFinal.contratoId || null,
           operadoras,
           operadoraPadrao,
+          contasPadraoPorMeio,
         });
 
         for (const remId of planoSync.removerIds) {
