@@ -47,6 +47,7 @@ import {
   interpretarComandoOrcamento,
   ItemInterpretadoInteligente,
   ModoOrcamentoInteligente,
+  PreferenciaInterpretacaoMultiplos,
   ProcedimentoCatalogoRef,
   ResultadoInterpretacaoInteligente,
 } from '@/utils/orcamentoInteligenteEngine';
@@ -98,9 +99,10 @@ const EXEMPLOS_POR_MODO: Record<ModoOrcamentoInteligente, Array<{ label: string;
   ],
   alterar: [
     { label: 'Mudar entrada p/ R$ 1.500', texto: 'Muda a entrada para mil e quinhentos.' },
-    { label: 'Restante em 6x', texto: 'Coloca o restante em seis vezes.' },
-    { label: 'Intervalo 15 dias', texto: 'Altera o intervalo para quinze dias.' },
-    { label: 'Entrada pendente', texto: 'Marca a entrada como pendente.' },
+    { label: '2ª opção em 6x', texto: 'Coloque a segunda opção em 6 parcelas.' },
+    { label: 'Desc. 15% só na 1ª', texto: 'Altere o desconto apenas da primeira proposta para 15%.' },
+    { label: 'Remover 2ª opção', texto: 'Remova a segunda opção.' },
+    { label: '+ Clareamento R$ 950', texto: 'Acrescente clareamento por R$ 950.' },
   ],
 };
 
@@ -123,6 +125,8 @@ export const OrcamentoInteligentePanel: React.FC<OrcamentoInteligentePanelProps>
   const [expandido, setExpandido] = useState(true);
   const [modo, setModo] = useState<ModoOrcamentoInteligente>(modoInicial);
   const [propostaAlvoAlteracaoId, setPropostaAlvoAlteracaoId] = useState<string | null>(null);
+  const [preferenciaMultiplos, setPreferenciaMultiplos] =
+    useState<PreferenciaInterpretacaoMultiplos>('auto');
   const [texto, setTexto] = useState('');
   const [origemTexto, setOrigemTexto] = useState<'texto' | 'audio'>('texto');
   const [processando, setProcessando] = useState(false);
@@ -134,9 +138,11 @@ export const OrcamentoInteligentePanel: React.FC<OrcamentoInteligentePanelProps>
     setOrigemTexto('audio');
   });
 
-  const handleInterpretar = () => {
+  const handleInterpretar = (prefOverride?: PreferenciaInterpretacaoMultiplos) => {
     setProcessando(true);
     try {
+      const prefUsada = prefOverride ?? preferenciaMultiplos;
+      if (prefOverride) setPreferenciaMultiplos(prefOverride);
       const res = interpretarComandoOrcamento(texto, {
         modo,
         origemEntrada: origemTexto,
@@ -152,6 +158,7 @@ export const OrcamentoInteligentePanel: React.FC<OrcamentoInteligentePanelProps>
             : propostaAtivaId,
         procedimentosCatalogo,
         resolverContaPadrao,
+        preferenciaMultiplos: prefUsada,
       });
       setResultado(res);
     } finally {
@@ -192,6 +199,7 @@ export const OrcamentoInteligentePanel: React.FC<OrcamentoInteligentePanelProps>
   const handleLimpar = () => {
     setTexto('');
     setOrigemTexto('texto');
+    setPreferenciaMultiplos('auto');
     setResultado(null);
     audio.cancelarGravacao();
     if (fileInputRef.current) fileInputRef.current.value = '';
@@ -622,7 +630,7 @@ export const OrcamentoInteligentePanel: React.FC<OrcamentoInteligentePanelProps>
               size="sm"
               className="gap-1.5"
               data-testid="oi-btn-interpretar"
-              onClick={handleInterpretar}
+              onClick={() => handleInterpretar('auto')}
               disabled={processando || !texto.trim()}
             >
               {processando ? (
@@ -689,20 +697,95 @@ export const OrcamentoInteligentePanel: React.FC<OrcamentoInteligentePanelProps>
               }`}
             >
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-2">
-                <div className="flex items-center gap-2">
-                  {resultado.validoParaAplicar ? (
+                <div className="flex items-center gap-2 flex-wrap">
+                  {resultado.validoParaAplicar && resultado.trechosNaoCompreendidos.length === 0 ? (
                     <CheckCircle2 className="h-4 w-4 text-emerald-600" />
                   ) : (
                     <AlertCircle className="h-4 w-4 text-rose-600" />
                   )}
                   <span className="text-xs font-bold uppercase tracking-wider">
-                    Prévia Estruturada (Motor Financeiro Determinístico)
+                    {resultado.validoParaAplicar
+                      ? 'Prévia Estruturada Validada (Motor Financeiro)'
+                      : 'Prévia Incompleta — Revisão Obrigatória'}
                   </span>
                 </div>
-                <span className="text-[10px] text-muted-foreground">
-                  Ref. Maceió: {formatarDataIsoParaBr(resultado.metadados.dataReferenciaIso)}
-                </span>
+                <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                  <Badge variant="outline" className="text-[10px]">
+                    Subtotal: {formatarCentavos(resultado.subtotalCentavos)}
+                  </Badge>
+                  {resultado.propostasSolicitadas != null && (
+                    <Badge
+                      variant="outline"
+                      data-testid="oi-badge-contagem-propostas"
+                      className={`text-[10px] ${
+                        resultado.propostasInterpretadas === resultado.propostasSolicitadas
+                          ? 'border-emerald-500/40 text-emerald-600'
+                          : 'border-rose-500/50 text-rose-600 font-bold'
+                      }`}
+                    >
+                      Propostas: {resultado.propostasInterpretadas}/{resultado.propostasSolicitadas}
+                    </Badge>
+                  )}
+                  {resultado.propostasSolicitadas == null && (
+                    <Badge variant="outline" className="text-[10px]">
+                      {resultado.propostasInterpretadas} proposta(s)
+                    </Badge>
+                  )}
+                  <span className="text-muted-foreground">
+                    Ref. Maceió: {formatarDataIsoParaBr(resultado.metadados.dataReferenciaIso)}
+                  </span>
+                </div>
               </div>
+
+              {/* Desambiguação interativa Propostas Alternativas vs Formas Combinadas (Seção 3) */}
+              {resultado.ambiguidadePropostasVsFormas && (
+                <div
+                  data-testid="oi-ambiguidade-propostas-formas"
+                  className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-2.5 space-y-2 text-xs text-amber-900 dark:text-amber-200"
+                >
+                  <p className="font-semibold flex items-center gap-1.5">
+                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                    {resultado.ambiguidadePropostasVsFormas.pergunta}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="default"
+                      className="h-7 text-xs"
+                      data-testid="oi-btn-resolver-propostas"
+                      onClick={() => handleInterpretar('propostas_alternativas')}
+                    >
+                      Criar {resultado.ambiguidadePropostasVsFormas.quantidade} propostas alternativas
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-xs"
+                      data-testid="oi-btn-resolver-combinadas"
+                      onClick={() => handleInterpretar('formas_combinadas')}
+                    >
+                      Combinar em 1 única proposta
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {/* Trechos não compreendidos (Seção 6 & 8) */}
+              {resultado.trechosNaoCompreendidos.length > 0 && (
+                <div
+                  data-testid="oi-trechos-nao-compreendidos"
+                  className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-2.5 space-y-1 text-xs text-amber-900 dark:text-amber-200"
+                >
+                  <p className="font-semibold">Trechos não compreendidos (revise ou complemente):</p>
+                  <ul className="list-disc pl-4 space-y-0.5">
+                    {resultado.trechosNaoCompreendidos.map((t, idx) => (
+                      <li key={idx}>{t}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
               {/* Erros bloqueantes */}
               {resultado.errosBloqueantes.length > 0 && (

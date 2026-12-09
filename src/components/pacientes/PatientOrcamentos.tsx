@@ -3441,7 +3441,11 @@ const PatientOrcamentos = ({ patient }: Props) => {
                 onAplicarConfiguracao={(res: ResultadoInterpretacaoInteligente) => {
                   if (!res.validoParaAplicar || res.propostas.length === 0) return;
 
-                  if (res.modoAplicado === 'completo' && res.itensInterpretados && res.itensInterpretados.length > 0) {
+                  if (
+                    (res.modoAplicado === 'completo' || res.modoAplicado === 'alterar') &&
+                    res.itensInterpretados &&
+                    res.itensInterpretados.length > 0
+                  ) {
                     setOcultarValorTotal(false);
                     setItens(
                       res.itensInterpretados.map((it) => ({
@@ -3450,9 +3454,11 @@ const PatientOrcamentos = ({ patient }: Props) => {
                         valor: it.valorUnitario,
                       }))
                     );
-                    setDesconto(centavosParaReais(res.descontoGlobalCentavos));
-                    if (res.tituloSugerido && (!titulo.trim() || titulo.trim() === 'Plano de Tratamento')) {
-                      setTitulo(res.tituloSugerido);
+                    if (res.modoAplicado === 'completo') {
+                      setDesconto(centavosParaReais(res.descontoGlobalCentavos));
+                      if (res.tituloSugerido && (!titulo.trim() || titulo.trim() === 'Plano de Tratamento')) {
+                        setTitulo(res.tituloSugerido);
+                      }
                     }
                   }
 
