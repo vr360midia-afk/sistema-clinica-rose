@@ -1262,7 +1262,7 @@ function encontrarPontoCorteComercialNaLinha(linha: string): number {
     if (/^[\s,.;:]/.test(mCut[0])) idx += 1;
     if (idx > 0) {
       const antes = linha.slice(0, idx);
-      const mVirg = antes.match(/([,.;]\s*)(?:(?:dois|duas|tr[eê]s|quatro|cinco|mil|\d[\d.,]*)\s*(?:mil|reais?)?\s+(?:de\s+)?)?$/i);
+      const mVirg = antes.match(/([,.;]\s+)(?:(?:dois|duas|tr[eê]s|quatro|cinco|mil|\d[\d.,]*)\s*(?:mil|reais?)?\s+(?:de\s+)?)?$/i);
       if (mVirg && mVirg.index != null) {
         return mVirg.index + mVirg[1].length;
       }
