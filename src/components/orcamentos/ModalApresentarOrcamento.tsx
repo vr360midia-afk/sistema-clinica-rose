@@ -49,6 +49,10 @@ import {
   ExternalLink,
   AlertCircle,
   Clock,
+  MoreVertical,
+  Share2,
+  Presentation,
+  ArrowLeft,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
@@ -87,7 +91,11 @@ import {
 import { somarMesesSeguro } from '@/utils/documentoFormat';
 import CardSimulacaoTaxasCartao, { BadgeLiquidoInternoCartao } from '@/components/orcamentos/CardSimulacaoTaxasCartao';
 import { ConstrutorPagamentoUniversal } from '@/components/orcamentos/ConstrutorPagamentoUniversal';
-import { CampoMoedaBRL } from '@/components/orcamentos/CampoMoedaBRL';
+import {
+  ApresentacaoComercialPremium,
+  ResumoConfirmacaoAprovacaoPremium,
+  resolverLogoOficialClinica,
+} from '@/components/orcamentos/ApresentacaoComercialPremium';
 import {
   type PropostaComercialCanonica,
   converterCondicaoLegadaParaPropostaV3,
@@ -189,6 +197,10 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
   const { user } = useAuth();
 
   const [isFullScreen, setIsFullScreen] = useState(false);
+  const [modoTela, setModoTela] = useState<'administrativo' | 'presencial'>('administrativo');
+  const [menuAcoesAberto, setMenuAcoesAberto] = useState(false);
+  const [menuCompartilharAberto, setMenuCompartilharAberto] = useState(false);
+  const [fotoAmpliadaPresencial, setFotoAmpliadaPresencial] = useState<FotoPlanejamento | null>(null);
   const [salvando, setSalvando] = useState(false);
   const [aprovando, setAprovando] = useState(false);
 
@@ -245,11 +257,28 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
     }
   }, [orcamento, isOpen]);
 
-  // Cálculos de subtotal e total
+  // Reseta menus ao abrir/fechar
+  useEffect(() => {
+    if (!isOpen) {
+      setMenuAcoesAberto(false);
+      setMenuCompartilharAberto(false);
+      setFotoAmpliadaPresencial(null);
+      setModoTela('administrativo');
+    }
+  }, [isOpen]);
+
+  // Cálculos de subtotal e total (com normalização segura de nomes/valores)
   const itens = orcamento?.itens || [];
   const subtotal = useMemo(() => {
-    return itens.reduce((acc, i) => acc + (i.valor || 0) * (i.quantidade || 1), 0);
-  }, [itens]);
+    const soma = itens.reduce((acc, i: any) => {
+      if (i?.bonus) return acc;
+      const unit = Number(i?.valor ?? i?.valorUnitario ?? i?.preco ?? 0);
+      const qtd = Math.max(1, Number(i?.quantidade || 1));
+      return acc + unit * qtd;
+    }, 0);
+    if (soma > 0) return soma;
+    return Number(orcamento?.total || 0) + Number(orcamento?.desconto || 0);
+  }, [itens, orcamento?.total, orcamento?.desconto]);
 
   const total = useMemo(() => {
     return Math.max(0, subtotal - (desconto || 0));
@@ -941,91 +970,161 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
   if (!orcamento) return null;
 
   const isAprovado = orcamento.status === 'aprovado';
+  const fotosAutorizadasPresencial = fotosPlanejamento.filter((f) => f.autorizada !== false);
+  const logoOficial = resolverLogoOficialClinica(configuracoes?.logoUrl);
 
   return (
     <>
       <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
         <DialogContent
           className={cn(
-            'transition-all duration-200 overflow-hidden flex flex-col p-0 gap-0 border-border bg-background',
-            isFullScreen
-              ? 'max-w-[100vw] w-screen h-screen max-h-screen rounded-none'
-              : 'max-w-5xl w-full max-h-[92vh] rounded-2xl shadow-2xl'
+            'transition-all duration-200 overflow-hidden flex flex-col p-0 gap-0',
+            modoTela === 'presencial'
+              ? 'max-w-[100vw] w-screen h-screen max-h-screen rounded-none border-0 bg-[#F6F1E7] [&>button.absolute]:hidden'
+              : isFullScreen
+                ? 'max-w-[100vw] w-screen h-screen max-h-screen rounded-none border-border bg-background'
+                : 'max-w-5xl w-[96vw] max-h-[92vh] rounded-2xl shadow-2xl border-border bg-background'
           )}
         >
-          {/* Topo Oficial com Identidade da Clínica & Paciente (Minimalista & Elegante) */}
-          <div className="bg-card dark:bg-card/95 border-b border-border/80 px-5 sm:px-6 py-4 flex-shrink-0">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pr-8">
-              <div className="flex items-center gap-3.5">
-                {configuracoes?.logoUrl ? (
-                  <div className="h-11 w-11 rounded-xl bg-background border border-border/70 p-1 flex items-center justify-center shrink-0 shadow-xs">
-                    <img
-                      src={configuracoes?.logoUrl}
-                      alt="Logo da Clínica"
-                      className="h-full w-full object-contain rounded-lg"
-                    />
-                  </div>
-                ) : (
-                  <div className="h-11 w-11 rounded-xl bg-muted/60 border border-border/60 flex items-center justify-center shrink-0 shadow-xs">
-                    <Building2 className="h-5 w-5 text-muted-foreground" />
-                  </div>
-                )}
-                <div className="space-y-0.5">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground bg-muted/60 px-2 py-0.5 rounded-md border border-border/40">
-                      Apresentação do Orçamento
-                    </span>
-                    {(orcamento.versao || 1) > 1 && (
-                      <Badge variant="outline" className="text-[10px] font-bold px-2 py-0.5 bg-primary/10 text-primary border-primary/20">
-                        v{orcamento.versao}
-                      </Badge>
-                    )}
-                    <Badge
-                      variant="outline"
-                      className={cn(
-                        'text-[10px] font-semibold py-0.5 px-2 capitalize',
-                        isAprovado
-                          ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
-                          : orcamento.status === 'ajuste_solicitado'
-                            ? 'bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30 animate-pulse font-bold'
-                            : orcamento.status === 'nova_proposta_enviada'
-                              ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-400 border border-indigo-500/30 font-bold'
-                              : 'bg-muted text-muted-foreground'
-                      )}
+          {modoTela === 'presencial' ? (
+            <div className="flex-1 overflow-y-auto h-full w-full">
+              <ApresentacaoComercialPremium
+                modo="presencial"
+                tituloPlano={orcamento.titulo || 'Plano de Tratamento Odontológico'}
+                pacienteNome={patient?.nome || orcamento.pacienteNome || ''}
+                clinica={{
+                  nome: configuracoes?.nomeClinica || 'Dra. Rosângela Duracenski — Odontologia Estética',
+                  logoUrl: configuracoes?.logoUrl || null,
+                  dentistaResponsavel: (configuracoes as any)?.dentistaResponsavel || 'Dra. Rosângela Santos Pereira',
+                  cro: (configuracoes as any)?.cro || 'CRO-AL 06267',
+                  telefone: configuracoes?.telefone || null,
+                  email: configuracoes?.email || null,
+                }}
+                itens={itens}
+                subtotal={subtotal}
+                descontoGeral={desconto}
+                totalBase={total}
+                ocultarValorTotal={orcamento.ocultarValorTotal}
+                validade={orcamento.validade || null}
+                observacoes={orcamento.observacoes || null}
+                versao={orcamento.versao}
+                status={orcamento.status}
+                condicoes={condicoes}
+                condicaoSelecionadaId={condicaoSelecionadaId}
+                condicaoAprovadaId={orcamento.condicaoEscolhida?.id || null}
+                fotosAutorizadas={fotosAutorizadasPresencial}
+                onSelecionarCondicao={(id) => !isAprovado && handleSelecionarCondicao(id)}
+                onIniciarTratamento={() => {
+                  if (!condicaoAtiva) {
+                    toast.info('Selecione uma condição de pagamento antes de iniciar o tratamento.');
+                    return;
+                  }
+                  setMostrarOpcoesAprovacao(true);
+                }}
+                onAbrirFoto={(foto) => setFotoAmpliadaPresencial(foto)}
+                onAbrirPix={(cond) => {
+                  handleSelecionarCondicao(cond.id);
+                  setQrCodeAmpliadoOpen(true);
+                }}
+                barraSuperiorDiscreta={
+                  <div className="mx-auto max-w-5xl px-4 sm:px-6 py-2.5 flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      data-testid="btn-voltar-modo-admin"
+                      onClick={() => setModoTela('administrativo')}
+                      className="inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors hover:bg-[#EFE6D6]"
+                      style={{ backgroundColor: '#FFFDF9', borderColor: '#DFD2BC', color: '#463C30' }}
                     >
-                      {orcamento.status || 'rascunho'}
-                    </Badge>
+                      <ArrowLeft className="h-3.5 w-3.5" />
+                      Voltar ao modo administrativo
+                    </button>
+                    <div className="flex items-center gap-2">
+                      <span className="hidden sm:inline text-[11px] font-medium" style={{ color: '#8A7D6B' }}>
+                        Apresentação presencial
+                      </span>
+                      <button
+                        type="button"
+                        onClick={onClose}
+                        className="rounded-full border px-3 py-1.5 text-xs font-medium transition-colors hover:bg-[#EFE6D6]"
+                        style={{ backgroundColor: '#FFFDF9', borderColor: '#DFD2BC', color: '#463C30' }}
+                      >
+                        Fechar
+                      </button>
+                    </div>
+                  </div>
+                }
+              />
+            </div>
+          ) : (
+            <>
+              {/* MODO ADMINISTRATIVO — Topo limpo com identidade oficial */}
+              <div className="bg-card dark:bg-card/95 border-b border-border/80 px-5 sm:px-6 py-4 flex-shrink-0">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pr-8">
+                  <div className="flex items-center gap-3.5">
+                    <div className="h-11 px-2 rounded-xl bg-[#FAF6EE] border border-[#E4D7C1] flex items-center justify-center shrink-0 shadow-xs">
+                      <img
+                        src={logoOficial}
+                        alt="Dra. Rosângela Duracenski"
+                        className="h-8 w-auto max-w-[120px] object-contain"
+                      />
+                    </div>
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground bg-muted/60 px-2 py-0.5 rounded-md border border-border/40">
+                          Gerenciamento da Proposta
+                        </span>
+                        {(orcamento.versao || 1) > 1 && (
+                          <Badge variant="outline" className="text-[10px] font-bold px-2 py-0.5 bg-primary/10 text-primary border-primary/20">
+                            v{orcamento.versao}
+                          </Badge>
+                        )}
+                        <Badge
+                          variant="outline"
+                          className={cn(
+                            'text-[10px] font-semibold py-0.5 px-2 capitalize',
+                            isAprovado
+                              ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
+                              : orcamento.status === 'ajuste_solicitado'
+                                ? 'bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30 font-bold'
+                                : orcamento.status === 'nova_proposta_enviada'
+                                  ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-400 border border-indigo-500/30 font-bold'
+                                  : 'bg-muted text-muted-foreground'
+                          )}
+                        >
+                          {orcamento.status || 'rascunho'}
+                        </Badge>
+                      </div>
+
+                      <h2 className="text-base sm:text-lg font-bold tracking-tight text-foreground truncate">
+                        {orcamento.titulo || 'Plano de Tratamento Odontológico'}
+                      </h2>
+
+                      <div className="text-xs text-muted-foreground flex items-center gap-2 flex-wrap">
+                        <span>
+                          Paciente:{' '}
+                          <strong className="text-foreground font-semibold">
+                            {patient?.nome || orcamento.pacienteNome || 'Não informado'}
+                          </strong>
+                        </span>
+                      </div>
+                    </div>
                   </div>
 
-                  <h2 className="text-base sm:text-lg font-bold tracking-tight text-foreground">
-                    {orcamento.titulo || 'Plano de Tratamento Odontológico'}
-                  </h2>
-
-                  <div className="text-xs text-muted-foreground flex items-center gap-2 flex-wrap">
-                    <span>Paciente: <strong className="text-foreground font-semibold">{patient?.nome || orcamento.pacienteNome || 'Não informado'}</strong></span>
-                    <span>•</span>
-                    <span className="font-mono text-[11px] text-muted-foreground/80">
-                      #{orcamento.id ? orcamento.id.slice(0, 8).toUpperCase() : 'NOVO'}
-                    </span>
+                  {/* Atalho imediato para Apresentação Presencial em Tela Cheia */}
+                  <div className="flex items-center gap-2 self-start sm:self-center">
+                    <Button
+                      type="button"
+                      size="sm"
+                      data-testid="btn-entrar-modo-presencial-topo"
+                      onClick={() => setModoTela('presencial')}
+                      className="h-9 px-3.5 text-xs font-semibold gap-1.5 rounded-full bg-[#262018] hover:bg-[#19150F] text-[#FAF6EE] shadow-xs"
+                    >
+                      <Presentation className="h-3.5 w-3.5 text-[#D9BC84]" />
+                      Apresentar ao paciente
+                    </Button>
                   </div>
                 </div>
               </div>
-
-              {/* Botão de Tela Cheia Minimalista */}
-              <div className="flex items-center gap-2 self-start sm:self-center">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setIsFullScreen(!isFullScreen)}
-                  className="h-8 px-2.5 text-xs text-muted-foreground hover:text-foreground border-border/60 gap-1.5"
-                  title={isFullScreen ? 'Sair da tela cheia' : 'Apresentar em tela cheia'}
-                >
-                  {isFullScreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-                  <span className="hidden sm:inline">{isFullScreen ? 'Reduzir' : 'Tela Cheia'}</span>
-                </Button>
-              </div>
-            </div>
-          </div>
 
           {/* Banner de Ajuste Solicitado se houver */}
           {orcamento.status === 'ajuste_solicitado' && (
@@ -1073,33 +1172,37 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
-                    {itens.map((item, idx) => (
-                      <tr key={idx} className="hover:bg-muted/30 transition-colors">
-                        <td className="p-3 text-center font-bold text-muted-foreground">{idx + 1}</td>
-                        <td className="p-3 font-semibold text-foreground">
-                          {item.nome}
-                        </td>
-                        <td className="p-3 text-center text-muted-foreground font-medium">
-                          {item.quantidade}x
-                        </td>
-                        <td className="p-3 text-right text-muted-foreground">
-                          {item.bonus ? (
-                            <span className="text-emerald-600 dark:text-emerald-400 font-semibold">Bônus</span>
-                          ) : (
-                            formatMoney(item.valor)
-                          )}
-                        </td>
-                        <td className="p-3 text-right font-bold text-foreground">
-                          {item.bonus ? (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
-                              Bônus
-                            </span>
-                          ) : (
-                            formatMoney(item.valor * item.quantidade)
-                          )}
-                        </td>
-                      </tr>
-                    ))}
+                    {itens.map((item: any, idx) => {
+                      const nomeProc =
+                        String(item?.nome || item?.procedimento || '').trim() ||
+                        String(item?.descricao || '').trim() ||
+                        'Procedimento planejado';
+                      const unitVal = Number(item?.valor ?? item?.valorUnitario ?? item?.preco ?? 0);
+                      const qtdItem = Math.max(1, Number(item?.quantidade || 1));
+                      return (
+                        <tr key={idx} className="hover:bg-muted/30 transition-colors">
+                          <td className="p-3 text-center font-bold text-muted-foreground">{idx + 1}</td>
+                          <td className="p-3 font-semibold text-foreground">{nomeProc}</td>
+                          <td className="p-3 text-center text-muted-foreground font-medium">{qtdItem}x</td>
+                          <td className="p-3 text-right text-muted-foreground tabular-nums whitespace-nowrap">
+                            {item?.bonus ? (
+                              <span className="text-emerald-600 dark:text-emerald-400 font-semibold">Bônus</span>
+                            ) : (
+                              formatMoney(unitVal)
+                            )}
+                          </td>
+                          <td className="p-3 text-right font-bold text-foreground tabular-nums whitespace-nowrap">
+                            {item?.bonus ? (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
+                                Bônus
+                              </span>
+                            ) : (
+                              formatMoney(unitVal * qtdItem)
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -1332,22 +1435,17 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
                       Sugerir 3 Opções Rápidas
                     </Button>
                   )}
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={mostrarMargemInterna ? 'default' : 'outline'}
-                    onClick={() => setMostrarMargemInterna((prev) => !prev)}
-                    className={cn(
-                      'h-8 text-xs gap-1.5 font-semibold transition-all',
-                      mostrarMargemInterna
-                        ? 'bg-amber-600 hover:bg-amber-700 text-white border-amber-600 shadow-xs'
-                        : 'border-amber-500/40 text-amber-700 dark:text-amber-400 hover:bg-amber-500/10'
-                    )}
-                    title="Visualização restrita da administração: exibe o valor líquido após desconto das taxas de máquina (não visível ao paciente por padrão)"
-                  >
-                    <Lock className="h-3.5 w-3.5" />
-                    {mostrarMargemInterna ? 'Ocultar Margem Interna' : '🔒 Margem Interna (Taxas)'}
-                  </Button>
+                  {mostrarMargemInterna && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => setMostrarMargemInterna(false)}
+                      className="h-8 text-xs gap-1.5 font-semibold bg-amber-600 hover:bg-amber-700 text-white border-amber-600 shadow-xs"
+                    >
+                      <Lock className="h-3.5 w-3.5" />
+                      Ocultar margem interna
+                    </Button>
+                  )}
                   {orcamento?.status !== 'aprovado' && (
                     <Button
                       type="button"
@@ -1401,9 +1499,9 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
                             >
                               Opção {index + 1}
                             </span>
-                            {c.destaque && (
+                            {(c.destaque || c.propostaV3?.recomendada) && (
                               <span className="px-2 py-0.5 rounded-full font-semibold text-[10px] bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 flex items-center gap-1">
-                                ★ Mais Escolhida
+                                ★ Condição recomendada
                               </span>
                             )}
                           </div>
@@ -1652,159 +1750,367 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
               )}
             </div>
 
-            {/* Rodapé de Ações & Aprovação */}
-          <div className="bg-card border-t border-border/80 px-5 py-3.5 flex flex-col sm:flex-row items-center justify-between gap-3 flex-shrink-0">
-            <div className="flex items-center gap-2 w-full sm:w-auto justify-start flex-wrap">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={handleSalvarCondicoes}
-                disabled={salvando}
-                className="text-xs border-border/70"
+            {/* Rodapé Administrativo Compacto e Organizado (3 ações principais + menu secundário) */}
+              <div
+                data-testid="rodape-admin-compacto"
+                className="bg-card border-t border-border/80 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-2.5 flex-shrink-0 relative"
               >
-                Salvar Alterações
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={handleEnviarNovaProposta}
-                disabled={salvando}
-                className="text-xs border-indigo-400 text-indigo-700 hover:bg-indigo-50 dark:hover:bg-indigo-950/30 font-semibold gap-1.5"
-                title="Salvar alterações criando uma nova versão (mantém o mesmo link para o paciente)"
-              >
-                <Sparkles className="h-3.5 w-3.5 text-indigo-600" />
-                Salvar como Nova Proposta (v{(orcamento?.versao || 1) + 1})
-              </Button>
-              {onBaixarPdf && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => onBaixarPdf({ ...orcamento, desconto, total, formasPagamento: formasPagamentoTexto })}
-                  className="text-xs gap-1 border-border/70"
-                >
-                  <Download className="h-3.5 w-3.5" /> PDF
-                </Button>
-              )}
-              {/* Ações do Orçamento Online */}
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={handleCopiarLinkOrcamento}
-                className="text-xs gap-1.5 border-primary/30 text-primary hover:bg-primary/10 font-semibold"
-                title="Copiar link seguro do orçamento online para envio ao paciente"
-              >
-                {copiouLinkOrcamento ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <LinkIcon className="h-3.5 w-3.5" />}
-                <span>{copiouLinkOrcamento ? 'Link Copiado!' : 'Copiar Link do Orçamento'}</span>
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={handleEnviarWhatsAppOrcamento}
-                className="text-xs gap-1.5 border-emerald-300 dark:border-emerald-800 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 font-medium"
-                title="Enviar orçamento com condições e link seguro via WhatsApp"
-              >
-                <MessageCircle className="h-3.5 w-3.5" /> WhatsApp Orçamento
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={handleVisualizarComoPaciente}
-                className="text-xs gap-1.5 border-border/80 text-foreground hover:bg-muted font-medium"
-                title="Abrir a página pública do orçamento exatamente como o paciente visualiza"
-              >
-                <Eye className="h-3.5 w-3.5 text-primary" /> Visualizar como Paciente
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setModalFotosOpen(true)}
-                className="text-xs gap-1.5 border-border/70 text-foreground hover:bg-muted"
-                title="Gerenciar galeria de fotos e simulações do planejamento"
-              >
-                <Camera className="h-3.5 w-3.5 text-muted-foreground" />
-                Fotos ({fotosPlanejamento.length})
-              </Button>
-              {onGerarContrato && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => onGerarContrato({ ...orcamento, desconto, total, formasPagamento: formasPagamentoTexto })}
-                  className="text-xs gap-1 border-border/70 text-primary hover:bg-primary/10"
-                >
-                  <FileSignature className="h-3.5 w-3.5" /> Contrato
-                </Button>
-              )}
-            </div>
+                {/* 3 Ações Principais + Menu Organizado de Ações Secundárias */}
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    data-testid="btn-admin-salvar-alteracoes"
+                    onClick={handleSalvarCondicoes}
+                    disabled={salvando}
+                    className="h-9 px-3 text-xs font-medium border-border/80"
+                  >
+                    Salvar alterações
+                  </Button>
 
-            <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
-              <Button variant="ghost" size="sm" onClick={onClose} className="text-xs text-muted-foreground hover:text-foreground">
-                Fechar
-              </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    data-testid="btn-admin-apresentar-paciente"
+                    onClick={() => {
+                      setMenuAcoesAberto(false);
+                      setMenuCompartilharAberto(false);
+                      setModoTela('presencial');
+                    }}
+                    className="h-9 px-3.5 text-xs font-semibold gap-1.5 bg-[#262018] hover:bg-[#19150F] text-[#FAF6EE]"
+                  >
+                    <Presentation className="h-3.5 w-3.5 text-[#D9BC84]" />
+                    Apresentar ao paciente
+                  </Button>
 
-              {!isAprovado ? (
-                <Button
-                  size="sm"
-                  onClick={() => setMostrarOpcoesAprovacao(true)}
-                  className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-4 text-xs sm:text-sm gap-1.5 shadow-sm"
-                >
-                  <CheckCircle2 className="h-4 w-4" />
-                  Aprovar Orçamento com o Paciente
-                </Button>
-              ) : (
-                <Badge className="bg-emerald-600/15 text-emerald-600 dark:text-emerald-400 border border-emerald-600/30 text-xs px-3 py-1 font-bold gap-1">
-                  <Check className="h-3.5 w-3.5" /> Orçamento Já Aprovado
-                </Badge>
-              )}
-            </div>
-          </div>
+                  {/* Compartilhar proposta (Popover organizado) */}
+                  <div className="relative">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      data-testid="btn-admin-compartilhar-proposta"
+                      onClick={() => {
+                        setMenuCompartilharAberto((v) => !v);
+                        setMenuAcoesAberto(false);
+                      }}
+                      className="h-9 px-3 text-xs font-medium gap-1.5 border-primary/40 text-primary hover:bg-primary/10"
+                    >
+                      <Share2 className="h-3.5 w-3.5" />
+                      Compartilhar proposta
+                    </Button>
+
+                    {menuCompartilharAberto && (
+                      <div
+                        data-testid="popover-compartilhar-proposta"
+                        className="absolute left-0 bottom-11 z-50 w-56 rounded-xl border border-border bg-popover p-1.5 shadow-xl space-y-0.5 text-xs"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMenuCompartilharAberto(false);
+                            handleEnviarWhatsAppOrcamento();
+                          }}
+                          className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-muted text-left text-emerald-600 font-medium"
+                        >
+                          <MessageCircle className="h-3.5 w-3.5" />
+                          Enviar via WhatsApp
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMenuCompartilharAberto(false);
+                            handleCopiarLinkOrcamento();
+                          }}
+                          className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-muted text-left"
+                        >
+                          {copiouLinkOrcamento ? (
+                            <Check className="h-3.5 w-3.5 text-emerald-600" />
+                          ) : (
+                            <LinkIcon className="h-3.5 w-3.5 text-muted-foreground" />
+                          )}
+                          {copiouLinkOrcamento ? 'Link copiado!' : 'Copiar link público'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMenuCompartilharAberto(false);
+                            handleVisualizarComoPaciente();
+                          }}
+                          className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-muted text-left"
+                        >
+                          <Eye className="h-3.5 w-3.5 text-muted-foreground" />
+                          Abrir link como paciente
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Menu Secundário Organizado (Mais ações) */}
+                  <div className="relative">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      data-testid="btn-admin-mais-acoes"
+                      onClick={() => {
+                        setMenuAcoesAberto((v) => !v);
+                        setMenuCompartilharAberto(false);
+                      }}
+                      className="h-9 px-2.5 text-xs gap-1 border-border/80 text-muted-foreground hover:text-foreground"
+                      title="Mais ações administrativas"
+                    >
+                      <MoreVertical className="h-3.5 w-3.5" />
+                      <span className="hidden sm:inline">Mais ações</span>
+                    </Button>
+
+                    {menuAcoesAberto && (
+                      <div
+                        data-testid="menu-acoes-secundarias-admin"
+                        className="absolute left-0 sm:left-auto sm:right-0 bottom-11 z-50 w-60 rounded-xl border border-border bg-popover p-1.5 shadow-xl space-y-0.5 text-xs"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMenuAcoesAberto(false);
+                            handleCopiarLinkOrcamento();
+                          }}
+                          className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-muted text-left"
+                        >
+                          <LinkIcon className="h-3.5 w-3.5 text-muted-foreground" />
+                          Copiar link
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMenuAcoesAberto(false);
+                            handleEnviarWhatsAppOrcamento();
+                          }}
+                          className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-muted text-left"
+                        >
+                          <MessageCircle className="h-3.5 w-3.5 text-emerald-600" />
+                          WhatsApp
+                        </button>
+                        {onBaixarPdf && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMenuAcoesAberto(false);
+                              onBaixarPdf({ ...orcamento, desconto, total, formasPagamento: formasPagamentoTexto });
+                            }}
+                            className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-muted text-left"
+                          >
+                            <Download className="h-3.5 w-3.5 text-muted-foreground" />
+                            Baixar PDF
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMenuAcoesAberto(false);
+                            handleEnviarNovaProposta();
+                          }}
+                          disabled={salvando}
+                          className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-muted text-left"
+                        >
+                          <Sparkles className="h-3.5 w-3.5 text-indigo-500" />
+                          Salvar nova versão (v{(orcamento?.versao || 1) + 1})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMenuAcoesAberto(false);
+                            setModalFotosOpen(true);
+                          }}
+                          className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 hover:bg-muted text-left"
+                        >
+                          <span className="flex items-center gap-2">
+                            <Camera className="h-3.5 w-3.5 text-muted-foreground" />
+                            Gerenciar fotos
+                          </span>
+                          {fotosPlanejamento.length > 0 && (
+                            <span className="text-[10px] rounded-full bg-muted px-1.5 py-0.5 font-semibold">
+                              {fotosPlanejamento.length}
+                            </span>
+                          )}
+                        </button>
+                        {onGerarContrato && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMenuAcoesAberto(false);
+                              onGerarContrato({ ...orcamento, desconto, total, formasPagamento: formasPagamentoTexto });
+                            }}
+                            className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-muted text-left"
+                          >
+                            <FileSignature className="h-3.5 w-3.5 text-primary" />
+                            Visualizar contrato
+                          </button>
+                        )}
+                        <div className="my-1 border-t border-border/60" />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMenuAcoesAberto(false);
+                            setMostrarMargemInterna((prev) => !prev);
+                          }}
+                          className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-muted text-left text-amber-600 dark:text-amber-400"
+                        >
+                          <Lock className="h-3.5 w-3.5" />
+                          {mostrarMargemInterna ? 'Ocultar margem interna e taxas' : 'Margem interna e taxas'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMenuAcoesAberto(false);
+                            handleVisualizarComoPaciente();
+                          }}
+                          className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-muted text-left"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5 text-muted-foreground" />
+                          Visualizar como paciente
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 justify-end ml-auto">
+                  <Button variant="ghost" size="sm" onClick={onClose} className="h-9 text-xs text-muted-foreground hover:text-foreground">
+                    Fechar
+                  </Button>
+
+                  {!isAprovado ? (
+                    <Button
+                      size="sm"
+                      onClick={() => setMostrarOpcoesAprovacao(true)}
+                      className="h-9 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-4 text-xs gap-1.5 shadow-xs"
+                    >
+                      <CheckCircle2 className="h-4 w-4" />
+                      Aprovar
+                    </Button>
+                  ) : (
+                    <Badge className="bg-emerald-600/15 text-emerald-600 dark:text-emerald-400 border border-emerald-600/30 text-xs px-3 py-1 font-bold gap-1">
+                      <Check className="h-3.5 w-3.5" /> Aprovado
+                    </Badge>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
         </DialogContent>
       </Dialog>
 
-      {/* Subdialog de Confirmação de Aprovação e Lançamento Financeiro */}
+      {/* Lightbox de Foto Ampliada no Modo Apresentação Presencial */}
+      <Dialog open={!!fotoAmpliadaPresencial} onOpenChange={(open) => !open && setFotoAmpliadaPresencial(null)}>
+        <DialogContent
+          className="max-w-2xl w-[95vw] p-3 sm:p-5 rounded-3xl border"
+          style={{ backgroundColor: '#FFFDF9', borderColor: '#E4D7C1', color: '#231E18' }}
+        >
+          {fotoAmpliadaPresencial && (
+            <div className="space-y-3">
+              <div className="aspect-[4/3] sm:aspect-[16/10] rounded-2xl overflow-hidden bg-[#1B1713] flex items-center justify-center">
+                <img
+                  src={fotoAmpliadaPresencial.url}
+                  alt={fotoAmpliadaPresencial.titulo || 'Referência do planejamento'}
+                  className="max-h-[70vh] w-full object-contain"
+                />
+              </div>
+              {(fotoAmpliadaPresencial.titulo || fotoAmpliadaPresencial.descricao) && (
+                <div className="px-1 space-y-0.5">
+                  {fotoAmpliadaPresencial.titulo && (
+                    <h4 className="font-semibold text-sm" style={{ color: '#231E18' }}>
+                      {fotoAmpliadaPresencial.titulo}
+                    </h4>
+                  )}
+                  {fotoAmpliadaPresencial.descricao && (
+                    <p className="text-xs leading-relaxed" style={{ color: '#6D6254' }}>
+                      {fotoAmpliadaPresencial.descricao}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Subdialog de Confirmação Transparente de Aprovação e Lançamento Financeiro */}
       <Dialog open={mostrarOpcoesAprovacao} onOpenChange={setMostrarOpcoesAprovacao}>
-        <DialogContent className="max-w-md w-full p-5 space-y-4">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-base font-bold text-foreground">
-              <CheckCircle2 className="h-5 w-5 text-emerald-600" />
-              Confirmar Aprovação com o Paciente
+        <DialogContent
+          className="max-w-lg w-[95vw] p-6 space-y-4 rounded-3xl border max-h-[90vh] overflow-y-auto"
+          style={{ backgroundColor: '#FFFDF9', borderColor: '#E4D7C1', color: '#231E18' }}
+        >
+          <DialogHeader className="space-y-1">
+            <DialogTitle
+              className="text-2xl font-medium flex items-center gap-2"
+              style={{ fontFamily: "'Cormorant Garamond', Georgia, serif", color: '#211C16' }}
+            >
+              <CheckCircle2 className="h-5 w-5 shrink-0" style={{ color: '#9D7F4C' }} />
+              Confirmar início do tratamento
             </DialogTitle>
-            <DialogDescription className="text-xs text-muted-foreground">
-              O plano <strong>{orcamento.titulo}</strong> no valor final de <strong>{formatMoney(total)}</strong> será aprovado formalmente.
+            <DialogDescription className="text-xs" style={{ color: '#6D6254' }}>
+              Revise com o paciente os termos exatos da condição escolhida antes da formalização:
             </DialogDescription>
           </DialogHeader>
 
-          <div className="p-3 bg-muted/50 rounded-lg border border-border text-xs space-y-3">
-            <div className="flex items-center justify-between">
+          {condicaoAtiva ? (
+            <ResumoConfirmacaoAprovacaoPremium
+              tituloPlano={orcamento.titulo}
+              qtdProcedimentos={itens.length}
+              condicao={condicaoAtiva}
+              totalBaseOrcamento={total}
+            />
+          ) : (
+            <div className="p-3.5 rounded-2xl border text-xs" style={{ backgroundColor: '#FAF5EB', borderColor: '#E4D7C1', color: '#5A4E3F' }}>
+              Plano <strong>{orcamento.titulo}</strong> — Valor final: <strong>{formatMoney(total)}</strong>.
+            </div>
+          )}
+
+          <div
+            className="p-3.5 rounded-2xl border text-xs space-y-3"
+            style={{ backgroundColor: '#FBF7EE', borderColor: '#E5D8C2' }}
+          >
+            <div className="flex items-center justify-between gap-3">
               <div>
-                <span className="font-semibold block text-foreground">Lançar no Contas a Receber</span>
-                <span className="text-muted-foreground text-[11px]">Cria as parcelas no financeiro da clínica</span>
+                <span className="font-semibold block" style={{ color: '#231E18' }}>Lançar no Contas a Receber</span>
+                <span className="text-[11px]" style={{ color: '#7D705F' }}>Cria as parcelas no financeiro da clínica</span>
               </div>
               <Switch checked={lancarFinanceiro} onCheckedChange={setLancarFinanceiro} />
             </div>
 
             {lancarFinanceiro && (
-              <div className="flex items-center justify-between pt-2 border-t border-border/60">
+              <div className="flex items-center justify-between gap-3 pt-2 border-t" style={{ borderColor: '#E5D8C2' }}>
                 <div>
-                  <span className="font-semibold block text-emerald-600">Dar Baixa Imediata no Caixa</span>
-                  <span className="text-muted-foreground text-[11px]">Apenas se já recebeu a entrada no PIX/dinheiro (se for passar cartão depois ou a receber, deixe desmarcado)</span>
+                  <span className="font-semibold block text-emerald-800">Dar baixa imediata na entrada</span>
+                  <span className="text-[11px]" style={{ color: '#7D705F' }}>Marque apenas se o recebimento da entrada já foi efetivado</span>
                 </div>
                 <Switch checked={darBaixaImediata} onCheckedChange={setDarBaixaImediata} />
               </div>
             )}
           </div>
 
-          <div className="flex justify-end gap-2 pt-2">
-            <Button variant="outline" size="sm" onClick={() => setMostrarOpcoesAprovacao(false)} disabled={aprovando}>
-              Cancelar
-            </Button>
-            <Button
-              size="sm"
+          <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setMostrarOpcoesAprovacao(false)}
+              disabled={aprovando}
+              className="w-full sm:w-auto rounded-full border px-5 py-2.5 text-xs font-medium transition-colors hover:bg-[#F5ECDC]"
+              style={{ backgroundColor: '#FFFDF9', borderColor: '#DFD2BC', color: '#463C30' }}
+            >
+              Voltar e revisar
+            </button>
+            <button
+              type="button"
+              data-testid="btn-confirmar-aprovacao-presencial"
               onClick={handleConfirmarAprovacao}
               disabled={aprovando}
-              className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-full px-6 py-2.5 text-xs font-semibold transition-all shadow-sm disabled:opacity-50"
+              style={{ backgroundColor: '#262018', color: '#FAF6EE' }}
             >
-              {aprovando ? 'Aprovando...' : 'Confirmar e Aprovar'}
-            </Button>
+              {aprovando ? 'Confirmando...' : 'Confirmar e aprovar'}
+            </button>
           </div>
         </DialogContent>
       </Dialog>
