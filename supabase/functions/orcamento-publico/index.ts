@@ -586,6 +586,7 @@ async function garantirObrigacoesFinanceirasAprovacaoServidor(params: {
       categoriaFinanceira: string;
       parcelas: number;
       valorParcela: number;
+      contaFinanceiraId?: string | null;
     }> = [];
 
     const propV3 = condicaoAprovada?.propostaV3;
@@ -664,19 +665,61 @@ async function garantirObrigacoesFinanceirasAprovacaoServidor(params: {
           }
         } else {
           const obrId = String(f.parcelas?.[0]?.obrigacaoId || f.obrigacaoId || `obr_${f.id || meio}-p1`);
-          obrigacoes.push({
-            obrigacaoId: obrId,
-            descricao: `${row.titulo || "Tratamento"} — ${meio === "dinheiro" ? "Dinheiro" : "PIX"}`,
-            valor: Number(valorForma.toFixed(2)),
-            data: f.dataPrevista || hojeIso,
-            vencimento: f.dataPrevista || hojeIso,
-            metodo: meio,
-            status: "pendente",
-            categoria: "tratamento",
-            categoriaFinanceira: "receber_paciente",
-            parcelas: 1,
-            valorParcela: Number(valorForma.toFixed(2)),
-          });
+          const isRecebidoForma = sit === "recebido";
+          const isParcialForma = sit === "recebido_parcialmente";
+          const valRecForma = isParcialForma
+            ? Number(((Number(f.valorRecebidoCentavos || 0)) / 100).toFixed(2))
+            : isRecebidoForma
+              ? Number(valorForma.toFixed(2))
+              : 0;
+          const contaFinId = f.contaFinanceiraId || null;
+
+          if (isParcialForma && valRecForma > 0 && valRecForma < valorForma) {
+            const saldoRest = Number((valorForma - valRecForma).toFixed(2));
+            obrigacoes.push({
+              obrigacaoId: `${obrId}_rec`,
+              descricao: `${row.titulo || "Tratamento"} — ${meio === "dinheiro" ? "Dinheiro" : "PIX"} (Recebido parcialmente)`,
+              valor: valRecForma,
+              data: f.dataRecebimento || f.dataPrevista || hojeIso,
+              vencimento: f.dataRecebimento || f.dataPrevista || hojeIso,
+              metodo: meio,
+              status: "pago",
+              categoria: "tratamento",
+              categoriaFinanceira: "recebido_efetivo",
+              parcelas: 1,
+              valorParcela: valRecForma,
+              contaFinanceiraId: contaFinId,
+            });
+            obrigacoes.push({
+              obrigacaoId: `${obrId}_saldo`,
+              descricao: `${row.titulo || "Tratamento"} — ${meio === "dinheiro" ? "Dinheiro" : "PIX"} (Saldo restante)`,
+              valor: saldoRest,
+              data: f.dataPrevista || hojeIso,
+              vencimento: f.dataPrevista || hojeIso,
+              metodo: meio,
+              status: "pendente",
+              categoria: "tratamento",
+              categoriaFinanceira: "receber_paciente",
+              parcelas: 1,
+              valorParcela: saldoRest,
+              contaFinanceiraId: contaFinId,
+            });
+          } else {
+            obrigacoes.push({
+              obrigacaoId: obrId,
+              descricao: `${row.titulo || "Tratamento"} — ${meio === "dinheiro" ? "Dinheiro" : "PIX"}${f.finalidade === "entrada" ? " (Entrada)" : ""}`,
+              valor: Number(valorForma.toFixed(2)),
+              data: isRecebidoForma ? (f.dataRecebimento || f.dataPrevista || hojeIso) : (f.dataPrevista || hojeIso),
+              vencimento: f.dataPrevista || hojeIso,
+              metodo: meio,
+              status: isRecebidoForma ? "pago" : sit === "vencido" ? "vencido" : "pendente",
+              categoria: "tratamento",
+              categoriaFinanceira: isRecebidoForma ? "recebido_efetivo" : "receber_paciente",
+              parcelas: 1,
+              valorParcela: Number(valorForma.toFixed(2)),
+              contaFinanceiraId: contaFinId,
+            });
+          }
         }
       }
     } else if (Array.isArray(parcelasGeradas) && parcelasGeradas.length > 0) {
@@ -723,6 +766,8 @@ async function garantirObrigacoesFinanceirasAprovacaoServidor(params: {
         categoria_financeira: ob.categoriaFinanceira,
         parcelas: ob.parcelas,
         valor_parcela: ob.valorParcela,
+        ...(ob.contaFinanceiraId ? { conta_financeira_id: ob.contaFinanceiraId } : {}),
+        conciliado: false,
       });
       if (!txErr) {
         obrExistentes.add(ob.obrigacaoId);
