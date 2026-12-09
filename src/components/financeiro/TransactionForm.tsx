@@ -22,6 +22,7 @@ import { toast } from 'sonner';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/context/AuthContext';
 import { Switch } from '@/components/ui/switch';
+import { CompactToggleRow } from '@/components/mobile/MobileDesignSystem';
 import { Badge } from '@/components/ui/badge';
 import { somarMesesSeguro } from '@/utils/documentoFormat';
 import { useMaquinasCartao, calcularTaxaCartao } from '@/hooks/useMaquinasCartao';
@@ -849,56 +850,40 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
 
             {/* Opção de Pagador (Empresa CNPJ ou Terceiro) */}
             {formData.tipo === 'receita' && (
-              <div className="rounded-xl border border-blue-500/30 bg-blue-500/5 p-3 space-y-2.5">
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5">
-                  <div className="space-y-0.5">
-                    <div className="flex items-center gap-1.5">
-                      <Building2 className="h-4 w-4 text-blue-600 dark:text-blue-400" />
-                      <Label htmlFor="toggle-pagador" className="text-xs font-bold text-foreground cursor-pointer">
-                        Pagador diferente do paciente? (Empresa CNPJ / Terceiro)
-                      </Label>
-                    </div>
-                    <p className="text-[11px] text-muted-foreground">
-                      Ative quando uma Empresa (CNPJ) pagar pelo paciente (favorecido do tratamento).
-                    </p>
-                  </div>
-
-                  <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
-                    <span className="text-[11px] font-medium text-muted-foreground">
-                      {formData.pagadorDiferente ? 'Empresa / Terceiro' : 'Próprio Paciente'}
-                    </span>
-                    <Switch
-                      id="toggle-pagador"
-                      checked={formData.pagadorDiferente}
-                      onCheckedChange={(checked) => {
-                        let nome = formData.pagadorNome;
-                        let doc = formData.pagadorDocumento;
-                        let tipo = formData.pagadorTipo;
-                        let end = formData.pagadorEndereco;
-                        if (checked && !nome && formData.pacienteId) {
-                          const salvo = carregarPagadorSalvo(formData.pacienteId);
-                          if (salvo) {
-                            nome = salvo.nomeRazaoSocial || '';
-                            doc = salvo.documento || '';
-                            tipo = salvo.tipo || 'cnpj';
-                            end = salvo.endereco || '';
-                          }
-                        }
-                        setFormData((prev) => ({
-                          ...prev,
-                          pagadorDiferente: checked,
-                          pagadorNome: nome,
-                          pagadorDocumento: doc,
-                          pagadorTipo: tipo,
-                          pagadorEndereco: end,
-                        }));
-                      }}
-                    />
-                  </div>
-                </div>
+              <div className="space-y-2.5">
+                <CompactToggleRow
+                  id="toggle-pagador"
+                  testId="toggle-pagador-diferente"
+                  title="Pagador diferente do paciente"
+                  checked={formData.pagadorDiferente}
+                  onCheckedChange={(checked) => {
+                    let nome = formData.pagadorNome;
+                    let doc = formData.pagadorDocumento;
+                    let tipo = formData.pagadorTipo;
+                    let end = formData.pagadorEndereco;
+                    if (checked && !nome && formData.pacienteId) {
+                      const salvo = carregarPagadorSalvo(formData.pacienteId);
+                      if (salvo) {
+                        nome = salvo.nomeRazaoSocial || '';
+                        doc = salvo.documento || '';
+                        tipo = salvo.tipo || 'cnpj';
+                        end = salvo.endereco || '';
+                      }
+                    }
+                    setFormData((prev) => ({
+                      ...prev,
+                      pagadorDiferente: checked,
+                      pagadorNome: nome,
+                      pagadorDocumento: doc,
+                      pagadorTipo: tipo,
+                      pagadorEndereco: end,
+                    }));
+                  }}
+                  infoText="Ative quando uma empresa (CNPJ) ou terceiro pagar pelo tratamento em nome do paciente para fins de recibo e Nota Fiscal."
+                />
 
                 {formData.pagadorDiferente && (
-                  <div className="pt-2.5 border-t border-blue-500/20 space-y-2.5">
+                  <div className="rounded-xl border border-blue-500/30 bg-blue-500/5 p-3 space-y-2.5">
                     <div className="flex items-center justify-between">
                       <span className="text-[11px] font-bold text-blue-700 dark:text-blue-300">
                         Dados do Pagador (Tomador da Nota Fiscal):
@@ -1183,20 +1168,13 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
 
           {/* Toggle de Múltiplas Formas de Pagamento */}
           {!isEdit && formData.tipo === 'receita' && (
-            <div className="flex items-center justify-between gap-3 p-3 rounded-lg border border-emerald-500/30 bg-emerald-950/20">
-              <div className="space-y-0.5 flex-1 min-w-0 pr-2">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-400">
-                  <Layers className="h-4 w-4 shrink-0" />
-                  <span>Múltiplas Formas de Pagamento (Entrada + Cartão/PIX)</span>
-                </div>
-                <p className="text-[11px] text-muted-foreground">
-                  Permite dividir o pagamento do paciente (ex: R$ 500 no PIX e o restante no Cartão).
-                </p>
-              </div>
-              <Switch
-                className="shrink-0"
-                checked={modoMultiplasFormas}
-                onCheckedChange={(checked) => {
+            <CompactToggleRow
+              id="toggle-multiplas-formas-transacao"
+              testId="toggle-multiplas-formas-transacao"
+              title="Múltiplas formas de pagamento"
+              checked={modoMultiplasFormas}
+              infoText="Permite dividir o recebimento do paciente entre diferentes meios (ex.: entrada no PIX e restante no cartão)."
+              onCheckedChange={(checked) => {
                   setModoMultiplasFormas(checked);
                   if (checked && valorBruto > 0) {
                     const ent = Math.round(valorBruto * 0.3);
@@ -1236,7 +1214,6 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
                   }
                 }}
               />
-            </div>
           )}
 
           {/* Seção Condicional: Múltiplas Formas vs Forma Única */}

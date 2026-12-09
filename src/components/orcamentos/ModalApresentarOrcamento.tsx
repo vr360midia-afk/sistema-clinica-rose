@@ -14,6 +14,7 @@ import { CampoMoedaBRL } from '@/components/orcamentos/CampoMoedaBRL';
 import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
 import { Switch } from '@/components/ui/switch';
+import { CompactToggleRow } from '@/components/mobile/MobileDesignSystem';
 import {
   FileText,
   CheckCircle2,
@@ -924,7 +925,7 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
     try {
       setAprovando(true);
       const { condicaoEscolhida, formasPagamentoFinal } = filtrarApenasCondicaoEscolhida(condicoes, condicaoSelecionadaId);
-      
+
       const subtotalItens = (orcamento.itens || []).reduce((acc: number, it: any) => acc + (Number(it.valor || 0) * Number(it.quantidade || 1)), 0);
       let totalFinal = total;
       let descontoFinal = desconto;
@@ -1127,631 +1128,631 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
                 </div>
               </div>
 
-          {/* Banner de Ajuste Solicitado se houver */}
-          {orcamento.status === 'ajuste_solicitado' && (
-            <div className="mx-4 sm:mx-6 mt-3 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-950 dark:text-amber-200 flex items-center justify-between gap-3 flex-wrap">
-              <div className="flex items-center gap-2">
-                <AlertCircle className="h-4 w-4 text-amber-600 shrink-0" />
-                <span>
-                  <strong>Ajuste Solicitado pelo Paciente:</strong> Revise descontos ou condições e envie uma nova proposta.
-                </span>
-              </div>
-              <Button
-                size="sm"
-                onClick={handleEnviarNovaProposta}
-                disabled={salvando}
-                className="h-7 text-xs bg-indigo-600 hover:bg-indigo-700 text-white font-semibold gap-1 shrink-0"
-              >
-                <Sparkles className="h-3.5 w-3.5" /> Enviar Nova Proposta (v{(orcamento.versao || 1) + 1})
-              </Button>
-            </div>
-          )}
-
-          {/* Corpo Rolável */}
-          <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
-            {/* 1. Procedimentos e Plano de Tratamento */}
-            <div className="space-y-3">
-              <div className="flex items-center justify-between border-b pb-2">
-                <h3 className="font-bold text-sm sm:text-base text-foreground flex items-center gap-2">
-                  <FileText className="h-4 w-4 text-primary" />
-                  Procedimentos Inclusos no Tratamento
-                </h3>
-                <span className="text-xs text-muted-foreground font-medium">
-                  {itens.length} {itens.length === 1 ? 'item' : 'itens planejados'}
-                </span>
-              </div>
-
-              <div className="border rounded-xl overflow-hidden shadow-xs bg-card">
-                <table className="w-full text-xs sm:text-sm">
-                  <thead className="bg-muted/70 text-muted-foreground font-semibold text-left border-b">
-                    <tr>
-                      <th className="p-3 w-12 text-center">#</th>
-                      <th className="p-3">Procedimento</th>
-                      <th className="p-3 text-center">Qtd.</th>
-                      <th className="p-3 text-right">Valor Unit.</th>
-                      <th className="p-3 text-right">Total</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border">
-                    {itens.map((item: any, idx) => {
-                      const nomeProc =
-                        String(item?.nome || item?.procedimento || '').trim() ||
-                        String(item?.descricao || '').trim() ||
-                        'Procedimento planejado';
-                      const unitVal = Number(item?.valor ?? item?.valorUnitario ?? item?.preco ?? 0);
-                      const qtdItem = Math.max(1, Number(item?.quantidade || 1));
-                      return (
-                        <tr key={idx} className="hover:bg-muted/30 transition-colors">
-                          <td className="p-3 text-center font-bold text-muted-foreground">{idx + 1}</td>
-                          <td className="p-3 font-semibold text-foreground">{nomeProc}</td>
-                          <td className="p-3 text-center text-muted-foreground font-medium">{qtdItem}x</td>
-                          <td className="p-3 text-right text-muted-foreground tabular-nums whitespace-nowrap">
-                            {item?.bonus ? (
-                              <span className="text-emerald-600 dark:text-emerald-400 font-semibold">Bônus</span>
-                            ) : (
-                              formatMoney(unitVal)
-                            )}
-                          </td>
-                          <td className="p-3 text-right font-bold text-foreground tabular-nums whitespace-nowrap">
-                            {item?.bonus ? (
-                              <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
-                                Bônus
-                              </span>
-                            ) : (
-                              formatMoney(unitVal * qtdItem)
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-
-              {orcamento.observacoes && (
-                <div className="p-3 rounded-xl bg-muted/40 border border-border/70 text-xs text-foreground/90">
-                  <span className="font-semibold block mb-0.5 text-foreground">
-                    Observações Clínicas e Orientações:
-                  </span>
-                  {orcamento.observacoes}
-                </div>
-              )}
-            </div>
-
-            {/* 2. Resumo de Investimento & Negociação Oculta */}
-            <div className="rounded-2xl border border-border/80 bg-card overflow-hidden shadow-xs">
-              {/* Barra Principal do Investimento */}
-              <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-gradient-to-r from-card via-card to-muted/20">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                      {orcamento.ocultarValorTotal ? 'Proposta com Opções Alternativas' : 'Investimento Total do Tratamento'}
+              {/* Banner de Ajuste Solicitado se houver */}
+              {orcamento.status === 'ajuste_solicitado' && (
+                <div className="mx-4 sm:mx-6 mt-3 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-950 dark:text-amber-200 flex items-center justify-between gap-3 flex-wrap">
+                  <div className="flex items-center gap-2">
+                    <AlertCircle className="h-4 w-4 text-amber-600 shrink-0" />
+                    <span>
+                      <strong>Ajuste Solicitado pelo Paciente:</strong> Revise descontos ou condições e envie uma nova proposta.
                     </span>
-                    {orcamento.ocultarValorTotal && (
-                      <Badge variant="outline" className="text-[10px] bg-primary/10 text-primary border-primary/20 font-medium">
-                        Multi-Opções do Mesmo Protocolo
-                      </Badge>
-                    )}
-                    {!orcamento.ocultarValorTotal && desconto > 0 && (
-                      <Badge variant="outline" className="text-[10px] bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20 font-medium">
-                        Condição Especial Aplicada
-                      </Badge>
-                    )}
                   </div>
-
-                  {orcamento.ocultarValorTotal ? (
-                    <div className="space-y-1 py-1">
-                      <span className="text-xl sm:text-2xl font-bold text-primary tracking-tight">
-                        Valores Discriminados por Opção
-                      </span>
-                      <p className="text-xs text-muted-foreground">
-                        Total cumulativo oculto para que o paciente decida e selecione uma das opções alternativas planejadas.
-                      </p>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="flex items-baseline gap-3 flex-wrap">
-                        <span className="text-3xl sm:text-4xl font-extrabold text-foreground tracking-tight">
-                          {formatMoney(total)}
-                        </span>
-                        {desconto > 0 && (
-                          <div className="text-xs text-muted-foreground flex items-center gap-1.5 font-medium">
-                            <span className="line-through">{formatMoney(subtotal)}</span>
-                            <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
-                              (-{formatMoney(desconto)})
-                            </span>
-                          </div>
-                        )}
-                      </div>
-
-                      <p className="text-xs text-muted-foreground">
-                        Inclui todos os {itens.length} {itens.length === 1 ? 'procedimento clínico planejado' : 'procedimentos clínicos planejados'} para o paciente.
-                      </p>
-                    </>
-                  )}
-                </div>
-
-                {/* Gatilho Discreto para Expandir Negociação / Desconto */}
-                <div className="flex items-center gap-2 self-start sm:self-center">
-                  {desconto > 0 && !mostrarDesconto && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => aplicarDescontoPercentual(0)}
-                      className="h-8 px-2.5 text-xs text-muted-foreground hover:text-destructive"
-                      title="Remover desconto aplicado"
-                    >
-                      Remover Desconto
-                    </Button>
-                  )}
-
                   <Button
-                    type="button"
-                    variant="outline"
                     size="sm"
-                    onClick={() => setMostrarDesconto(!mostrarDesconto)}
-                    className={cn(
-                      'h-8 px-3 text-xs gap-1.5 transition-all border-border/70',
-                      mostrarDesconto
-                        ? 'bg-muted text-foreground border-border'
-                        : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
-                    )}
+                    onClick={handleEnviarNovaProposta}
+                    disabled={salvando}
+                    className="h-7 text-xs bg-indigo-600 hover:bg-indigo-700 text-white font-semibold gap-1 shrink-0"
                   >
-                    <SlidersHorizontal className="h-3.5 w-3.5" />
-                    <span>{mostrarDesconto ? 'Fechar Negociação' : 'Condição Especial / Desconto'}</span>
-                    {mostrarDesconto ? (
-                      <ChevronUp className="h-3.5 w-3.5 text-muted-foreground" />
-                    ) : (
-                      <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
-                    )}
+                    <Sparkles className="h-3.5 w-3.5" /> Enviar Nova Proposta (v{(orcamento.versao || 1) + 1})
                   </Button>
                 </div>
-              </div>
-
-              {/* Gaveta Expansível de Negociação / Descontos (Apenas visível se o profissional abrir) */}
-              {mostrarDesconto && (
-                <div className="p-4 sm:p-5 border-t border-border/70 bg-muted/30 animate-in slide-in-from-top-2 duration-200 space-y-4">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <Tag className="h-4 w-4 text-primary" />
-                      <span className="text-xs font-bold text-foreground">
-                        Painel Interno de Negociação
-                      </span>
-                      <span className="text-[11px] text-muted-foreground hidden sm:inline">
-                        (Ajuste valores e condições somente se necessário)
-                      </span>
-                    </div>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setMostrarDesconto(false)}
-                      className="h-7 text-xs text-muted-foreground hover:text-foreground"
-                    >
-                      Concluir Ajuste
-                    </Button>
-                  </div>
-
-                  {/* Chips Rápidos */}
-                  <div className="space-y-1.5">
-                    <span className="text-[11px] font-medium text-muted-foreground block">
-                      Descontos rápidos pré-definidos:
-                    </span>
-                    <div className="flex flex-wrap gap-1.5">
-                      {[0, 5, 8, 10, 15, 20].map((perc) => (
-                        <Button
-                          key={perc}
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          onClick={() => aplicarDescontoPercentual(perc)}
-                          className={cn(
-                            'h-7 px-2.5 text-xs font-semibold rounded-lg transition-all',
-                            perc === 0
-                              ? 'border-border text-muted-foreground hover:text-foreground hover:bg-muted'
-                              : 'border-border/80 text-foreground hover:border-primary/50 hover:bg-primary/5'
-                          )}
-                        >
-                          {perc === 0 ? 'Sem Desconto (Integral)' : `${perc}% OFF`}
-                        </Button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Entradas Manuais */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                    <div className="space-y-1">
-                      <Label className="text-xs text-muted-foreground">Desconto em Reais (R$)</Label>
-                      <CampoMoedaBRL
-                        maxCentavos={Math.round(subtotal * 100)}
-                        valueReais={desconto}
-                        vazioQuandoZero={true}
-                        onChangeReais={(val) => {
-                          const safeVal = Math.max(0, Math.min(subtotal, val));
-                          setDesconto(safeVal);
-                          setInputValorFinal(String(Math.max(0, Number((subtotal - safeVal).toFixed(2)))));
-                        }}
-                        placeholder="0,00"
-                        className="h-9 font-bold text-foreground"
-                      />
-                    </div>
-
-                    <div className="space-y-1">
-                      <Label className="text-xs text-muted-foreground">Ou Digite o Valor Final Desejado (R$)</Label>
-                      <CampoMoedaBRL
-                        maxCentavos={Math.round(subtotal * 100)}
-                        valueReais={inputValorFinal || subtotal}
-                        onChangeReais={(val) => handleMudarValorFinal(String(val))}
-                        placeholder={formatMoney(subtotal)}
-                        className="h-9 font-bold text-foreground"
-                      />
-                    </div>
-                  </div>
-                </div>
               )}
-            </div>
 
-            {/* 3. Propostas & Condições de Pagamento / Negociação */}
-            <div className="p-4 sm:p-5 rounded-2xl border border-border/80 bg-card space-y-4 shadow-xs">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 flex-wrap">
-                <div>
-                  <h4 className="font-bold text-sm sm:text-base text-foreground flex items-center gap-2">
-                    {orcamento?.status === 'aprovado' ? (
-                      <>
-                        <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                        Condição de Pagamento Aprovada
-                        <Badge className="bg-emerald-600 text-white text-[11px] font-semibold">
-                          Opção Contratada
-                        </Badge>
-                      </>
-                    ) : (
-                      <>
-                        <Wallet className="h-4 w-4 text-primary" />
-                        Condições & Propostas de Negociação
-                        <Badge variant="outline" className="text-[11px] font-normal border-primary/30 text-primary">
-                          {condicoes.length} {condicoes.length === 1 ? 'opção' : 'opções'} de pagamento
-                        </Badge>
-                      </>
-                    )}
-                  </h4>
-                  <p className="text-xs text-muted-foreground mt-0.5">
-                    {orcamento?.status === 'aprovado'
-                      ? 'Este orçamento já se encontra aprovado, exibindo exclusivamente a condição de pagamento contratada pelo paciente.'
-                      : 'Apresente e compare condições diferentes para o paciente escolher na consulta (ex.: À Vista com desconto, Entrada facilitada, Parcelado).'}
-                  </p>
-                </div>
+              {/* Corpo Rolável */}
+              <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
+                {/* 1. Procedimentos e Plano de Tratamento */}
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between border-b pb-2">
+                    <h3 className="font-bold text-sm sm:text-base text-foreground flex items-center gap-2">
+                      <FileText className="h-4 w-4 text-primary" />
+                      Procedimentos Inclusos no Tratamento
+                    </h3>
+                    <span className="text-xs text-muted-foreground font-medium">
+                      {itens.length} {itens.length === 1 ? 'item' : 'itens planejados'}
+                    </span>
+                  </div>
 
-                <div className="flex items-center gap-2 flex-wrap">
-                  {orcamento?.status !== 'aprovado' && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={handleGerarTrioSugerido}
-                      className="h-8 text-xs gap-1.5 border-primary/40 text-primary hover:bg-primary/10"
-                      title="Gera automaticamente 3 opções recomendadas: À Vista com 10% OFF, Entrada Facilitada + 5x, e 10x sem juros"
-                    >
-                      <Sparkles className="h-3.5 w-3.5" />
-                      Sugerir 3 Opções Rápidas
-                    </Button>
-                  )}
-                  {mostrarMargemInterna && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={() => setMostrarMargemInterna(false)}
-                      className="h-8 text-xs gap-1.5 font-semibold bg-amber-600 hover:bg-amber-700 text-white border-amber-600 shadow-xs"
-                    >
-                      <Lock className="h-3.5 w-3.5" />
-                      Ocultar margem interna
-                    </Button>
-                  )}
-                  {orcamento?.status !== 'aprovado' && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={handleAbrirNovaCondicao}
-                      className="h-8 text-xs gap-1.5 bg-primary text-primary-foreground hover:bg-primary/90 font-medium"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      Nova Condição
-                    </Button>
-                  )}
-                </div>
-              </div>
-
-              {/* Grid de Cards de Propostas de Negociação */}
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                {condicoes.map((c, index) => {
-                  const isAprovado = orcamento?.status === 'aprovado';
-                  const isSelected = c.id === condicaoSelecionadaId;
-
-                  // Se o orçamento já foi formalmente aprovado, exibe exclusivamente a condição escolhida pelo paciente
-                  if (isAprovado && condicaoSelecionadaId && !isSelected) {
-                    return null;
-                  }
-                  const isAVista = c.tipo === 'a_vista';
-                  const isEntrada = c.tipo === 'entrada_saldo';
-                  const isCartao = c.tipo === 'cartao';
-                  const isPixParc = c.tipo === 'pix_parcelado';
-
-                  return (
-                    <div
-                      key={c.id || index}
-                      className={cn(
-                        'rounded-2xl border p-4 transition-all relative flex flex-col justify-between gap-3 text-xs',
-                        isSelected
-                          ? 'border-emerald-500 bg-emerald-500/5 dark:bg-emerald-950/20 shadow-md ring-2 ring-emerald-500/20'
-                          : 'border-border/80 bg-background hover:border-primary/40 hover:bg-muted/20'
-                      )}
-                    >
-                      {/* Topo do Card */}
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between gap-1">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span
-                              className={cn(
-                                'px-2 py-0.5 rounded-full font-bold text-[10px]',
-                                isSelected
-                                  ? 'bg-emerald-600 text-white'
-                                  : 'bg-muted text-muted-foreground'
-                              )}
-                            >
-                              Opção {index + 1}
-                            </span>
-                            {(c.destaque || c.propostaV3?.recomendada) && (
-                              <span className="px-2 py-0.5 rounded-full font-semibold text-[10px] bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 flex items-center gap-1">
-                                ★ Condição recomendada
-                              </span>
-                            )}
-                          </div>
-
-                          <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => handleAbrirEditarCondicao(c)}
-                              className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-                              title="Editar esta condição"
-                            >
-                              <Pencil className="h-3.5 w-3.5" />
-                            </button>
-                            {condicoes.length > 1 && (
-                              <button
-                                type="button"
-                                onClick={() => handleRemoverCondicao(c.id)}
-                                className="p-1 rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
-                                title="Remover esta condição"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Título da Opção */}
-                        <h5 className="font-bold text-sm text-foreground leading-snug">
-                          {c.titulo}
-                        </h5>
-
-                        {/* Destaque Visual de Valores */}
-                        <div className="p-3 rounded-xl bg-card border border-border/70 space-y-2">
-                          {/* Barra do Valor Total da Forma */}
-                          {(() => {
-                            const vTotalCond = typeof c.valorTotal === 'number' && c.valorTotal > 0 ? c.valorTotal : total;
-                            const diff = total - vTotalCond;
-                            const temDesc = diff > 0.01;
-                            const pDesc = temDesc ? Math.round((diff / total) * 100) : 0;
-                            return (
-                              <div className="flex items-center justify-between pb-1.5 border-b border-border/50">
-                                <span className="text-[10px] uppercase font-bold tracking-wider text-muted-foreground flex items-center gap-1">
-                                  <DollarSign className="w-3.5 h-3.5 text-emerald-500" />
-                                  Valor Total da Forma:
-                                </span>
-                                <div className="flex items-center gap-1.5">
-                                  <span className="text-base font-black text-emerald-600 dark:text-emerald-400">
-                                    {formatMoney(vTotalCond)}
+                  <div className="border rounded-xl overflow-hidden shadow-xs bg-card">
+                    <table className="w-full text-xs sm:text-sm">
+                      <thead className="bg-muted/70 text-muted-foreground font-semibold text-left border-b">
+                        <tr>
+                          <th className="p-3 w-12 text-center">#</th>
+                          <th className="p-3">Procedimento</th>
+                          <th className="p-3 text-center">Qtd.</th>
+                          <th className="p-3 text-right">Valor Unit.</th>
+                          <th className="p-3 text-right">Total</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border">
+                        {itens.map((item: any, idx) => {
+                          const nomeProc =
+                            String(item?.nome || item?.procedimento || '').trim() ||
+                            String(item?.descricao || '').trim() ||
+                            'Procedimento planejado';
+                          const unitVal = Number(item?.valor ?? item?.valorUnitario ?? item?.preco ?? 0);
+                          const qtdItem = Math.max(1, Number(item?.quantidade || 1));
+                          return (
+                            <tr key={idx} className="hover:bg-muted/30 transition-colors">
+                              <td className="p-3 text-center font-bold text-muted-foreground">{idx + 1}</td>
+                              <td className="p-3 font-semibold text-foreground">{nomeProc}</td>
+                              <td className="p-3 text-center text-muted-foreground font-medium">{qtdItem}x</td>
+                              <td className="p-3 text-right text-muted-foreground tabular-nums whitespace-nowrap">
+                                {item?.bonus ? (
+                                  <span className="text-emerald-600 dark:text-emerald-400 font-semibold">Bônus</span>
+                                ) : (
+                                  formatMoney(unitVal)
+                                )}
+                              </td>
+                              <td className="p-3 text-right font-bold text-foreground tabular-nums whitespace-nowrap">
+                                {item?.bonus ? (
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
+                                    Bônus
                                   </span>
-                                  {temDesc && (
-                                    <span className="text-[10px] font-bold text-emerald-600 bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/30">
-                                      -{pDesc}% OFF
-                                    </span>
-                                  )}
-                                </div>
-                              </div>
-                            );
-                          })()}
+                                ) : (
+                                  formatMoney(unitVal * qtdItem)
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
 
-                          {isAVista ? (
-                            <div>
-                              <span className="text-[10px] text-muted-foreground block">Valor à vista:</span>
-                              <div className="text-xl sm:text-2xl font-extrabold text-foreground tracking-tight">
-                                {formatMoney(c.valorTotal || total)}
-                              </div>
-                              {(c.descontoPercentual || 0) > 0 && (
-                                <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-none font-semibold text-[10px] mt-0.5">
-                                  Economia de {formatMoney(c.descontoValor || (total * (c.descontoPercentual || 0)) / 100)} ({c.descontoPercentual}% OFF)
-                                </Badge>
-                              )}
-                            </div>
-                          ) : isEntrada ? (
-                            <div>
-                              <div className="flex justify-between items-baseline">
-                                <span className="text-[10px] text-muted-foreground">Entrada + Saldo:</span>
-                              </div>
-                              <div className="text-base sm:text-lg font-extrabold text-foreground">
-                                Entrada: {formatMoney(c.valorEntrada || 0)}
-                              </div>
-                              <div className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                                + {c.saldoParcelas || 1}x de {formatMoney(c.saldoValorParcela || (Math.max(0, (c.valorTotal || total) - (c.valorEntrada || 0)) / (c.saldoParcelas || 1)))}
-                              </div>
-                            </div>
-                          ) : isCartao ? (
-                            <div>
-                              <span className="text-[10px] text-muted-foreground block">Parcelado no Cartão:</span>
-                              <div className="text-xl sm:text-2xl font-extrabold text-foreground tracking-tight">
-                                {c.parcelas || 1}x de {formatMoney(c.valorParcela || (c.valorTotal || total) / (c.parcelas || 1))}
-                              </div>
-                              <span className="text-[10px] text-muted-foreground block mt-0.5">
-                                Sem juros (Total: {formatMoney(c.valorTotal || total)})
-                              </span>
-                            </div>
-                          ) : isPixParc ? (
-                            <div>
-                              <span className="text-[10px] text-muted-foreground block">PIX Parcelado:</span>
-                              <div className="text-xl sm:text-2xl font-extrabold text-foreground tracking-tight">
-                                {c.parcelas || 3}x de {formatMoney((c.valorTotal || total) / (c.parcelas || 3))}
-                              </div>
-                              <span className="text-[10px] text-muted-foreground block mt-0.5">
-                                Vencimento mensal todo dia {c.diaVencimento || 10}
-                              </span>
-                            </div>
-                          ) : (
-                            <div>
-                              <span className="text-[10px] text-muted-foreground block">Condição especial:</span>
-                              <div className="text-lg font-bold text-foreground">
-                                {formatMoney(c.valorTotal || total)}
-                              </div>
-                            </div>
-                          )}
-                        </div>
+                  {orcamento.observacoes && (
+                    <div className="p-3 rounded-xl bg-muted/40 border border-border/70 text-xs text-foreground/90">
+                      <span className="font-semibold block mb-0.5 text-foreground">
+                        Observações Clínicas e Orientações:
+                      </span>
+                      {orcamento.observacoes}
+                    </div>
+                  )}
+                </div>
 
-                        {/* Descrição legível */}
-                        <p className="text-[11px] text-muted-foreground leading-relaxed line-clamp-3">
-                          {c.descricao}
-                        </p>
-
-                        {/* Visão Interna Confidencial do Líquido do Cartão para a Clínica (Ativada pelo Toggle) */}
-                        {mostrarMargemInterna && (
-                          <BadgeLiquidoInternoCartao condicao={c} totalBase={total} />
+                {/* 2. Resumo de Investimento & Negociação Oculta */}
+                <div className="rounded-2xl border border-border/80 bg-card overflow-hidden shadow-xs">
+                  {/* Barra Principal do Investimento */}
+                  <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-gradient-to-r from-card via-card to-muted/20">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                          {orcamento.ocultarValorTotal ? 'Proposta com Opções Alternativas' : 'Investimento Total do Tratamento'}
+                        </span>
+                        {orcamento.ocultarValorTotal && (
+                          <Badge variant="outline" className="text-[10px] bg-primary/10 text-primary border-primary/20 font-medium">
+                            Multi-Opções do Mesmo Protocolo
+                          </Badge>
+                        )}
+                        {!orcamento.ocultarValorTotal && desconto > 0 && (
+                          <Badge variant="outline" className="text-[10px] bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20 font-medium">
+                            Condição Especial Aplicada
+                          </Badge>
                         )}
                       </div>
 
-                      {/* Botão de Selecionar Proposta */}
+                      {orcamento.ocultarValorTotal ? (
+                        <div className="space-y-1 py-1">
+                          <span className="text-xl sm:text-2xl font-bold text-primary tracking-tight">
+                            Valores Discriminados por Opção
+                          </span>
+                          <p className="text-xs text-muted-foreground">
+                            Total cumulativo oculto para que o paciente decida e selecione uma das opções alternativas planejadas.
+                          </p>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="flex items-baseline gap-3 flex-wrap">
+                            <span className="text-3xl sm:text-4xl font-extrabold text-foreground tracking-tight">
+                              {formatMoney(total)}
+                            </span>
+                            {desconto > 0 && (
+                              <div className="text-xs text-muted-foreground flex items-center gap-1.5 font-medium">
+                                <span className="line-through">{formatMoney(subtotal)}</span>
+                                <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+                                  (-{formatMoney(desconto)})
+                                </span>
+                              </div>
+                            )}
+                          </div>
+
+                          <p className="text-xs text-muted-foreground">
+                            Inclui todos os {itens.length} {itens.length === 1 ? 'procedimento clínico planejado' : 'procedimentos clínicos planejados'} para o paciente.
+                          </p>
+                        </>
+                      )}
+                    </div>
+
+                    {/* Gatilho Discreto para Expandir Negociação / Desconto */}
+                    <div className="flex items-center gap-2 self-start sm:self-center">
+                      {desconto > 0 && !mostrarDesconto && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => aplicarDescontoPercentual(0)}
+                          className="h-8 px-2.5 text-xs text-muted-foreground hover:text-destructive"
+                          title="Remover desconto aplicado"
+                        >
+                          Remover Desconto
+                        </Button>
+                      )}
+
                       <Button
                         type="button"
+                        variant="outline"
                         size="sm"
-                        onClick={() => handleSelecionarCondicao(c.id)}
-                        variant={isSelected ? 'default' : 'outline'}
+                        onClick={() => setMostrarDesconto(!mostrarDesconto)}
                         className={cn(
-                          'w-full h-8 text-xs font-bold gap-1.5 transition-all',
-                          isSelected
-                            ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs'
-                            : 'border-border/80 hover:bg-primary/10 hover:text-primary hover:border-primary/50'
+                          'h-8 px-3 text-xs gap-1.5 transition-all border-border/70',
+                          mostrarDesconto
+                            ? 'bg-muted text-foreground border-border'
+                            : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
                         )}
                       >
-                        {isSelected ? (
+                        <SlidersHorizontal className="h-3.5 w-3.5" />
+                        <span>{mostrarDesconto ? 'Fechar Negociação' : 'Condição Especial / Desconto'}</span>
+                        {mostrarDesconto ? (
+                          <ChevronUp className="h-3.5 w-3.5 text-muted-foreground" />
+                        ) : (
+                          <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
+                        )}
+                      </Button>
+                    </div>
+                  </div>
+
+                  {/* Gaveta Expansível de Negociação / Descontos (Apenas visível se o profissional abrir) */}
+                  {mostrarDesconto && (
+                    <div className="p-4 sm:p-5 border-t border-border/70 bg-muted/30 animate-in slide-in-from-top-2 duration-200 space-y-4">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <Tag className="h-4 w-4 text-primary" />
+                          <span className="text-xs font-bold text-foreground">
+                            Painel Interno de Negociação
+                          </span>
+                          <span className="text-[11px] text-muted-foreground hidden sm:inline">
+                            (Ajuste valores e condições somente se necessário)
+                          </span>
+                        </div>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setMostrarDesconto(false)}
+                          className="h-7 text-xs text-muted-foreground hover:text-foreground"
+                        >
+                          Concluir Ajuste
+                        </Button>
+                      </div>
+
+                      {/* Chips Rápidos */}
+                      <div className="space-y-1.5">
+                        <span className="text-[11px] font-medium text-muted-foreground block">
+                          Descontos rápidos pré-definidos:
+                        </span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {[0, 5, 8, 10, 15, 20].map((perc) => (
+                            <Button
+                              key={perc}
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => aplicarDescontoPercentual(perc)}
+                              className={cn(
+                                'h-7 px-2.5 text-xs font-semibold rounded-lg transition-all',
+                                perc === 0
+                                  ? 'border-border text-muted-foreground hover:text-foreground hover:bg-muted'
+                                  : 'border-border/80 text-foreground hover:border-primary/50 hover:bg-primary/5'
+                              )}
+                            >
+                              {perc === 0 ? 'Sem Desconto (Integral)' : `${perc}% OFF`}
+                            </Button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Entradas Manuais */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                        <div className="space-y-1">
+                          <Label className="text-xs text-muted-foreground">Desconto em Reais (R$)</Label>
+                          <CampoMoedaBRL
+                            maxCentavos={Math.round(subtotal * 100)}
+                            valueReais={desconto}
+                            vazioQuandoZero={true}
+                            onChangeReais={(val) => {
+                              const safeVal = Math.max(0, Math.min(subtotal, val));
+                              setDesconto(safeVal);
+                              setInputValorFinal(String(Math.max(0, Number((subtotal - safeVal).toFixed(2)))));
+                            }}
+                            placeholder="0,00"
+                            className="h-9 font-bold text-foreground"
+                          />
+                        </div>
+
+                        <div className="space-y-1">
+                          <Label className="text-xs text-muted-foreground">Ou Digite o Valor Final Desejado (R$)</Label>
+                          <CampoMoedaBRL
+                            maxCentavos={Math.round(subtotal * 100)}
+                            valueReais={inputValorFinal || subtotal}
+                            onChangeReais={(val) => handleMudarValorFinal(String(val))}
+                            placeholder={formatMoney(subtotal)}
+                            className="h-9 font-bold text-foreground"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* 3. Propostas & Condições de Pagamento / Negociação */}
+                <div className="p-4 sm:p-5 rounded-2xl border border-border/80 bg-card space-y-4 shadow-xs">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 flex-wrap">
+                    <div>
+                      <h4 className="font-bold text-sm sm:text-base text-foreground flex items-center gap-2">
+                        {orcamento?.status === 'aprovado' ? (
                           <>
-                            <CheckCircle2 className="h-4 w-4" />
-                            Proposta Escolhida pelo Paciente
+                            <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                            Condição de Pagamento Aprovada
+                            <Badge className="bg-emerald-600 text-white text-[11px] font-semibold">
+                              Opção Contratada
+                            </Badge>
                           </>
                         ) : (
                           <>
-                            Escolher esta Proposta
-                            <ArrowRight className="h-3 w-3 opacity-70" />
+                            <Wallet className="h-4 w-4 text-primary" />
+                            Condições & Propostas de Negociação
+                            <Badge variant="outline" className="text-[11px] font-normal border-primary/30 text-primary">
+                              {condicoes.length} {condicoes.length === 1 ? 'opção' : 'opções'} de pagamento
+                            </Badge>
                           </>
                         )}
+                      </h4>
+                      <p className="text-xs text-muted-foreground mt-0.5">
+                        {orcamento?.status === 'aprovado'
+                          ? 'Este orçamento já se encontra aprovado, exibindo exclusivamente a condição de pagamento contratada pelo paciente.'
+                          : 'Apresente e compare condições diferentes para o paciente escolher na consulta (ex.: À Vista com desconto, Entrada facilitada, Parcelado).'}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {orcamento?.status !== 'aprovado' && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={handleGerarTrioSugerido}
+                          className="h-8 text-xs gap-1.5 border-primary/40 text-primary hover:bg-primary/10"
+                          title="Gera automaticamente 3 opções recomendadas: À Vista com 10% OFF, Entrada Facilitada + 5x, e 10x sem juros"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                          Sugerir 3 Opções Rápidas
+                        </Button>
+                      )}
+                      {mostrarMargemInterna && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => setMostrarMargemInterna(false)}
+                          className="h-8 text-xs gap-1.5 font-semibold bg-amber-600 hover:bg-amber-700 text-white border-amber-600 shadow-xs"
+                        >
+                          <Lock className="h-3.5 w-3.5" />
+                          Ocultar margem interna
+                        </Button>
+                      )}
+                      {orcamento?.status !== 'aprovado' && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={handleAbrirNovaCondicao}
+                          className="h-8 text-xs gap-1.5 bg-primary text-primary-foreground hover:bg-primary/90 font-medium"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          Nova Condição
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Grid de Cards de Propostas de Negociação */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                    {condicoes.map((c, index) => {
+                      const isAprovado = orcamento?.status === 'aprovado';
+                      const isSelected = c.id === condicaoSelecionadaId;
+
+                      // Se o orçamento já foi formalmente aprovado, exibe exclusivamente a condição escolhida pelo paciente
+                      if (isAprovado && condicaoSelecionadaId && !isSelected) {
+                        return null;
+                      }
+                      const isAVista = c.tipo === 'a_vista';
+                      const isEntrada = c.tipo === 'entrada_saldo';
+                      const isCartao = c.tipo === 'cartao';
+                      const isPixParc = c.tipo === 'pix_parcelado';
+
+                      return (
+                        <div
+                          key={c.id || index}
+                          className={cn(
+                            'rounded-2xl border p-4 transition-all relative flex flex-col justify-between gap-3 text-xs',
+                            isSelected
+                              ? 'border-emerald-500 bg-emerald-500/5 dark:bg-emerald-950/20 shadow-md ring-2 ring-emerald-500/20'
+                              : 'border-border/80 bg-background hover:border-primary/40 hover:bg-muted/20'
+                          )}
+                        >
+                          {/* Topo do Card */}
+                          <div className="space-y-2">
+                            <div className="flex items-center justify-between gap-1">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span
+                                  className={cn(
+                                    'px-2 py-0.5 rounded-full font-bold text-[10px]',
+                                    isSelected
+                                      ? 'bg-emerald-600 text-white'
+                                      : 'bg-muted text-muted-foreground'
+                                  )}
+                                >
+                                  Opção {index + 1}
+                                </span>
+                                {(c.destaque || c.propostaV3?.recomendada) && (
+                                  <span className="px-2 py-0.5 rounded-full font-semibold text-[10px] bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 flex items-center gap-1">
+                                    ★ Condição recomendada
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => handleAbrirEditarCondicao(c)}
+                                  className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+                                  title="Editar esta condição"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </button>
+                                {condicoes.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoverCondicao(c.id)}
+                                    className="p-1 rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
+                                    title="Remover esta condição"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Título da Opção */}
+                            <h5 className="font-bold text-sm text-foreground leading-snug">
+                              {c.titulo}
+                            </h5>
+
+                            {/* Destaque Visual de Valores */}
+                            <div className="p-3 rounded-xl bg-card border border-border/70 space-y-2">
+                              {/* Barra do Valor Total da Forma */}
+                              {(() => {
+                                const vTotalCond = typeof c.valorTotal === 'number' && c.valorTotal > 0 ? c.valorTotal : total;
+                                const diff = total - vTotalCond;
+                                const temDesc = diff > 0.01;
+                                const pDesc = temDesc ? Math.round((diff / total) * 100) : 0;
+                                return (
+                                  <div className="flex items-center justify-between pb-1.5 border-b border-border/50">
+                                    <span className="text-[10px] uppercase font-bold tracking-wider text-muted-foreground flex items-center gap-1">
+                                      <DollarSign className="w-3.5 h-3.5 text-emerald-500" />
+                                      Valor Total da Forma:
+                                    </span>
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="text-base font-black text-emerald-600 dark:text-emerald-400">
+                                        {formatMoney(vTotalCond)}
+                                      </span>
+                                      {temDesc && (
+                                        <span className="text-[10px] font-bold text-emerald-600 bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/30">
+                                          -{pDesc}% OFF
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })()}
+
+                              {isAVista ? (
+                                <div>
+                                  <span className="text-[10px] text-muted-foreground block">Valor à vista:</span>
+                                  <div className="text-xl sm:text-2xl font-extrabold text-foreground tracking-tight">
+                                    {formatMoney(c.valorTotal || total)}
+                                  </div>
+                                  {(c.descontoPercentual || 0) > 0 && (
+                                    <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-none font-semibold text-[10px] mt-0.5">
+                                      Economia de {formatMoney(c.descontoValor || (total * (c.descontoPercentual || 0)) / 100)} ({c.descontoPercentual}% OFF)
+                                    </Badge>
+                                  )}
+                                </div>
+                              ) : isEntrada ? (
+                                <div>
+                                  <div className="flex justify-between items-baseline">
+                                    <span className="text-[10px] text-muted-foreground">Entrada + Saldo:</span>
+                                  </div>
+                                  <div className="text-base sm:text-lg font-extrabold text-foreground">
+                                    Entrada: {formatMoney(c.valorEntrada || 0)}
+                                  </div>
+                                  <div className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                                    + {c.saldoParcelas || 1}x de {formatMoney(c.saldoValorParcela || (Math.max(0, (c.valorTotal || total) - (c.valorEntrada || 0)) / (c.saldoParcelas || 1)))}
+                                  </div>
+                                </div>
+                              ) : isCartao ? (
+                                <div>
+                                  <span className="text-[10px] text-muted-foreground block">Parcelado no Cartão:</span>
+                                  <div className="text-xl sm:text-2xl font-extrabold text-foreground tracking-tight">
+                                    {c.parcelas || 1}x de {formatMoney(c.valorParcela || (c.valorTotal || total) / (c.parcelas || 1))}
+                                  </div>
+                                  <span className="text-[10px] text-muted-foreground block mt-0.5">
+                                    Sem juros (Total: {formatMoney(c.valorTotal || total)})
+                                  </span>
+                                </div>
+                              ) : isPixParc ? (
+                                <div>
+                                  <span className="text-[10px] text-muted-foreground block">PIX Parcelado:</span>
+                                  <div className="text-xl sm:text-2xl font-extrabold text-foreground tracking-tight">
+                                    {c.parcelas || 3}x de {formatMoney((c.valorTotal || total) / (c.parcelas || 3))}
+                                  </div>
+                                  <span className="text-[10px] text-muted-foreground block mt-0.5">
+                                    Vencimento mensal todo dia {c.diaVencimento || 10}
+                                  </span>
+                                </div>
+                              ) : (
+                                <div>
+                                  <span className="text-[10px] text-muted-foreground block">Condição especial:</span>
+                                  <div className="text-lg font-bold text-foreground">
+                                    {formatMoney(c.valorTotal || total)}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Descrição legível */}
+                            <p className="text-[11px] text-muted-foreground leading-relaxed line-clamp-3">
+                              {c.descricao}
+                            </p>
+
+                            {/* Visão Interna Confidencial do Líquido do Cartão para a Clínica (Ativada pelo Toggle) */}
+                            {mostrarMargemInterna && (
+                              <BadgeLiquidoInternoCartao condicao={c} totalBase={total} />
+                            )}
+                          </div>
+
+                          {/* Botão de Selecionar Proposta */}
+                          <Button
+                            type="button"
+                            size="sm"
+                            onClick={() => handleSelecionarCondicao(c.id)}
+                            variant={isSelected ? 'default' : 'outline'}
+                            className={cn(
+                              'w-full h-8 text-xs font-bold gap-1.5 transition-all',
+                              isSelected
+                                ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs'
+                                : 'border-border/80 hover:bg-primary/10 hover:text-primary hover:border-primary/50'
+                            )}
+                          >
+                            {isSelected ? (
+                              <>
+                                <CheckCircle2 className="h-4 w-4" />
+                                Proposta Escolhida pelo Paciente
+                              </>
+                            ) : (
+                              <>
+                                Escolher esta Proposta
+                                <ArrowRight className="h-3 w-3 opacity-70" />
+                              </>
+                            )}
+                          </Button>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Barra da Condição Escolhida Atual */}
+                  {condicaoAtiva && (
+                    <div className="rounded-xl bg-muted/40 border border-border/70 p-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 text-xs">
+                      <div className="flex items-center gap-2">
+                        <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                        <div>
+                          <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider block">
+                            Condição Selecionada para Fechamento & Contrato:
+                          </span>
+                          <strong className="text-foreground text-xs sm:text-sm">
+                            {condicaoAtiva.titulo}
+                          </strong>
+                          <span className="text-muted-foreground ml-2 hidden sm:inline">
+                            — {condicaoAtiva.descricao}
+                          </span>
+                        </div>
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => handleAbrirEditarCondicao(condicaoAtiva)}
+                        className="h-7 text-xs text-primary hover:text-primary gap-1 shrink-0"
+                      >
+                        <Pencil className="h-3 w-3" /> Ajustar Detalhes
                       </Button>
                     </div>
-                  );
-                })}
+                  )}
+                </div>
+
+                {/* 4. Card do QR Code PIX em Tempo Real se a forma for PIX */}
+                {temPix && (
+                  <div className="p-4 sm:p-5 rounded-2xl bg-muted/20 border border-border/80 shadow-xs flex flex-col sm:flex-row items-center gap-5">
+                    <div className="bg-white p-2.5 rounded-xl border border-border shadow-xs shrink-0 text-center">
+                      <img
+                        src={qrCodeUrl}
+                        alt="QR Code PIX Bacen"
+                        className="w-36 h-36 sm:w-40 sm:h-40 block mx-auto rounded"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setQrCodeAmpliadoOpen(true)}
+                        className="text-[10px] text-muted-foreground hover:text-foreground font-semibold block mt-1.5 transition-colors"
+                      >
+                        🔍 Clique p/ Ampliar
+                      </button>
+                    </div>
+
+                    <div className="flex-1 space-y-2 text-center sm:text-left">
+                      <div className="flex items-center gap-2 justify-center sm:justify-start">
+                        <span className="p-1 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                          <QrCode className="h-4 w-4" />
+                        </span>
+                        <span className="font-bold text-sm text-foreground">
+                          QR Code Oficial Bacen — {labelPixAlvo}
+                        </span>
+                      </div>
+
+                      <div className="text-2xl sm:text-3xl font-extrabold text-foreground tracking-tight">
+                        {formatMoney(valorPixAlvo)}
+                      </div>
+
+                      <div className="text-xs text-muted-foreground space-y-0.5">
+                        <p>Chave PIX: <strong className="font-mono text-foreground">{chavePixOficial || 'Sob consulta'}</strong></p>
+                        <p>Favorecido: <strong className="text-foreground">{favorecidoPixOficial}</strong></p>
+                      </div>
+
+                      <p className="text-[11px] text-muted-foreground pt-0.5">
+                        O paciente pode apontar a câmera do celular agora mesmo para efetuar o pagamento.
+                      </p>
+
+                      <div className="flex flex-wrap gap-2 pt-1 justify-center sm:justify-start">
+                        <Button
+                          size="sm"
+                          onClick={handleCopiarPix}
+                          className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs gap-1.5"
+                        >
+                          {copiouPix ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                          {copiouPix ? 'Código PIX Copiado!' : 'Copiar Código Copia e Cola'}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setQrCodeAmpliadoOpen(true)}
+                          className="border-border text-foreground hover:bg-muted text-xs gap-1"
+                        >
+                          <Maximize2 className="h-3.5 w-3.5" /> Tela Cheia
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
-              {/* Barra da Condição Escolhida Atual */}
-              {condicaoAtiva && (
-                <div className="rounded-xl bg-muted/40 border border-border/70 p-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 text-xs">
-                  <div className="flex items-center gap-2">
-                    <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
-                    <div>
-                      <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider block">
-                        Condição Selecionada para Fechamento & Contrato:
-                      </span>
-                      <strong className="text-foreground text-xs sm:text-sm">
-                        {condicaoAtiva.titulo}
-                      </strong>
-                      <span className="text-muted-foreground ml-2 hidden sm:inline">
-                        — {condicaoAtiva.descricao}
-                      </span>
-                    </div>
-                  </div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => handleAbrirEditarCondicao(condicaoAtiva)}
-                    className="h-7 text-xs text-primary hover:text-primary gap-1 shrink-0"
-                  >
-                    <Pencil className="h-3 w-3" /> Ajustar Detalhes
-                  </Button>
-                </div>
-              )}
-            </div>
-
-              {/* 4. Card do QR Code PIX em Tempo Real se a forma for PIX */}
-              {temPix && (
-                <div className="p-4 sm:p-5 rounded-2xl bg-muted/20 border border-border/80 shadow-xs flex flex-col sm:flex-row items-center gap-5">
-                  <div className="bg-white p-2.5 rounded-xl border border-border shadow-xs shrink-0 text-center">
-                    <img
-                      src={qrCodeUrl}
-                      alt="QR Code PIX Bacen"
-                      className="w-36 h-36 sm:w-40 sm:h-40 block mx-auto rounded"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setQrCodeAmpliadoOpen(true)}
-                      className="text-[10px] text-muted-foreground hover:text-foreground font-semibold block mt-1.5 transition-colors"
-                    >
-                      🔍 Clique p/ Ampliar
-                    </button>
-                  </div>
-
-                  <div className="flex-1 space-y-2 text-center sm:text-left">
-                    <div className="flex items-center gap-2 justify-center sm:justify-start">
-                      <span className="p-1 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-                        <QrCode className="h-4 w-4" />
-                      </span>
-                      <span className="font-bold text-sm text-foreground">
-                        QR Code Oficial Bacen — {labelPixAlvo}
-                      </span>
-                    </div>
-
-                    <div className="text-2xl sm:text-3xl font-extrabold text-foreground tracking-tight">
-                      {formatMoney(valorPixAlvo)}
-                    </div>
-
-                    <div className="text-xs text-muted-foreground space-y-0.5">
-                      <p>Chave PIX: <strong className="font-mono text-foreground">{chavePixOficial || 'Sob consulta'}</strong></p>
-                      <p>Favorecido: <strong className="text-foreground">{favorecidoPixOficial}</strong></p>
-                    </div>
-
-                    <p className="text-[11px] text-muted-foreground pt-0.5">
-                      O paciente pode apontar a câmera do celular agora mesmo para efetuar o pagamento.
-                    </p>
-
-                    <div className="flex flex-wrap gap-2 pt-1 justify-center sm:justify-start">
-                      <Button
-                        size="sm"
-                        onClick={handleCopiarPix}
-                        className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs gap-1.5"
-                      >
-                        {copiouPix ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                        {copiouPix ? 'Código PIX Copiado!' : 'Copiar Código Copia e Cola'}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => setQrCodeAmpliadoOpen(true)}
-                        className="border-border text-foreground hover:bg-muted text-xs gap-1"
-                      >
-                        <Maximize2 className="h-3.5 w-3.5" /> Tela Cheia
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Rodapé Administrativo Compacto e Organizado (3 ações principais + menu secundário) */}
+              {/* Rodapé Administrativo Compacto e Organizado (3 ações principais + menu secundário) */}
               <div
                 data-testid="rodape-admin-compacto"
                 className="bg-card border-t border-border/80 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-2.5 flex-shrink-0 relative"
@@ -2071,26 +2072,27 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
             </div>
           )}
 
-          <div
-            className="p-3.5 rounded-2xl border text-xs space-y-3"
-            style={{ backgroundColor: '#FBF7EE', borderColor: '#E5D8C2' }}
-          >
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <span className="font-semibold block" style={{ color: '#231E18' }}>Lançar no Contas a Receber</span>
-                <span className="text-[11px]" style={{ color: '#7D705F' }}>Cria as parcelas no financeiro da clínica</span>
-              </div>
-              <Switch checked={lancarFinanceiro} onCheckedChange={setLancarFinanceiro} />
-            </div>
+          <div className="space-y-2">
+            <CompactToggleRow
+              id="toggleLancarFinanceiroPresencial"
+              testId="toggle-lancar-financeiro-presencial"
+              title="Lançar no Contas a Receber"
+              tone="warm"
+              checked={lancarFinanceiro}
+              onCheckedChange={setLancarFinanceiro}
+              infoText="Cria automaticamente as parcelas e obrigações no financeiro da clínica ao confirmar a aprovação."
+            />
 
             {lancarFinanceiro && (
-              <div className="flex items-center justify-between gap-3 pt-2 border-t" style={{ borderColor: '#E5D8C2' }}>
-                <div>
-                  <span className="font-semibold block text-emerald-800">Dar baixa imediata na entrada</span>
-                  <span className="text-[11px]" style={{ color: '#7D705F' }}>Marque apenas se o recebimento da entrada já foi efetivado</span>
-                </div>
-                <Switch checked={darBaixaImediata} onCheckedChange={setDarBaixaImediata} />
-              </div>
+              <CompactToggleRow
+                id="toggleDarBaixaEntradaPresencial"
+                testId="toggle-dar-baixa-entrada-presencial"
+                title="Dar baixa imediata na entrada"
+                tone="warm"
+                checked={darBaixaImediata}
+                onCheckedChange={setDarBaixaImediata}
+                infoText="Marque apenas se o recebimento da entrada já foi efetivamente confirmado."
+              />
             )}
           </div>
 
@@ -2268,10 +2270,10 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
                               ...prev,
                               propostaV3: e.target.checked
                                 ? confirmarDescontoElevadoProposta(
-                                    propV3Atual,
-                                    { userId: user?.id ?? null, email: user?.email ?? null },
-                                    reaisParaCentavos(total)
-                                  )
+                                  propV3Atual,
+                                  { userId: user?.id ?? null, email: user?.email ?? null },
+                                  reaisParaCentavos(total)
+                                )
                                 : invalidarConfirmacaoDescontoElevado(propV3Atual),
                             }))
                           }

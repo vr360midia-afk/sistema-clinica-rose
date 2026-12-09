@@ -12,6 +12,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Switch } from '@/components/ui/switch';
+import { CompactToggleRow } from '@/components/mobile/MobileDesignSystem';
 import {
   Select,
   SelectContent,
@@ -281,21 +282,14 @@ export const BloqueioModal: React.FC<BloqueioModalProps> = ({
           </div>
 
           {/* Dia inteiro switch */}
-          <div className="flex items-center justify-between rounded-lg border border-border p-3 bg-muted/20">
-            <div className="space-y-0.5">
-              <Label htmlFor="dia-inteiro-toggle" className="text-sm font-medium cursor-pointer">
-                Dia Inteiro
-              </Label>
-              <p className="text-xs text-muted-foreground">
-                Bloqueia a jornada completa para os dias selecionados
-              </p>
-            </div>
-            <Switch
-              id="dia-inteiro-toggle"
-              checked={diaInteiro}
-              onCheckedChange={setDiaInteiro}
-            />
-          </div>
+          <CompactToggleRow
+            id="dia-inteiro-toggle"
+            testId="toggle-bloqueio-dia-inteiro"
+            title="Dia inteiro"
+            checked={diaInteiro}
+            onCheckedChange={setDiaInteiro}
+            infoText="Bloqueia toda a jornada de atendimento nos dias selecionados."
+          />
 
           {/* Horários (se não for dia inteiro) */}
           {!diaInteiro && (

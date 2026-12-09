@@ -1,6 +1,7 @@
-import React, { useEffect } from 'react';
-import { X, Check, Clock, AlertTriangle, ChevronRight } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { X, Check, Clock, AlertTriangle, ChevronRight, Info } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { Switch } from '@/components/ui/switch';
 import type { EstadoFluxoContratualOficial } from '@/utils/contratoStatusOficial';
 
 /**
@@ -283,6 +284,118 @@ export const CompactContractTimeline: React.FC<{
           </button>
         )}
       </div>
+    </div>
+  );
+};
+
+/**
+ * Linha minimalista e compacta (~48-52px) para opções de configuração com interruptor.
+ * Mantém apenas título, ícone discreto de informação (que revela a explicação sob demanda)
+ * e o interruptor — sem textos permanentes redundantes, selos decorativos ou "Ativado/Desativado".
+ */
+export interface CompactToggleRowProps {
+  id: string;
+  title: string;
+  checked: boolean;
+  onCheckedChange: (checked: boolean) => void;
+  infoText?: string;
+  disabled?: boolean;
+  className?: string;
+  tone?: 'default' | 'warm';
+  testId?: string;
+  infoTestId?: string;
+}
+
+export const CompactToggleRow: React.FC<CompactToggleRowProps> = ({
+  id,
+  title,
+  checked,
+  onCheckedChange,
+  infoText,
+  disabled = false,
+  className,
+  tone = 'default',
+  testId,
+  infoTestId,
+}) => {
+  const [infoOpen, setInfoOpen] = useState(false);
+
+  const isWarm = tone === 'warm';
+
+  return (
+    <div
+      data-testid={testId}
+      className={cn(
+        'rounded-xl border transition-colors',
+        isWarm
+          ? checked
+            ? 'border-[#CBB692] bg-[#FAF4E8]'
+            : 'border-[#E5D8C2] bg-[#FBF7EE]'
+          : checked
+            ? 'border-primary/40 bg-primary/[0.04]'
+            : 'border-border bg-card/80',
+        className
+      )}
+    >
+      <div className="min-h-[48px] px-3 py-2 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 min-w-0 flex-1">
+          <label
+            htmlFor={id}
+            className={cn(
+              'text-xs sm:text-[13px] font-medium leading-snug truncate cursor-pointer select-none',
+              isWarm ? 'text-[#231E18]' : 'text-foreground'
+            )}
+          >
+            {title}
+          </label>
+
+          {infoText && (
+            <button
+              type="button"
+              data-testid={infoTestId || `${testId || id}-info`}
+              onClick={() => setInfoOpen((prev) => !prev)}
+              aria-expanded={infoOpen}
+              aria-label={`Mais informações sobre ${title}`}
+              title="Ver explicação"
+              style={{ minHeight: '28px', minWidth: '28px' }}
+              className={cn(
+                'h-7 w-7 rounded-full inline-flex items-center justify-center shrink-0 transition-colors',
+                isWarm
+                  ? infoOpen
+                    ? 'bg-[#E9DCC5] text-[#231E18]'
+                    : 'text-[#8C7B63] hover:text-[#231E18] hover:bg-[#EFE4D0]'
+                  : infoOpen
+                    ? 'bg-primary/15 text-primary'
+                    : 'text-muted-foreground/75 hover:text-foreground hover:bg-muted'
+              )}
+            >
+              <Info className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+
+        <Switch
+          id={id}
+          checked={checked}
+          onCheckedChange={onCheckedChange}
+          disabled={disabled}
+          className="shrink-0"
+        />
+      </div>
+
+      {infoText && infoOpen && (
+        <div
+          data-testid={`${testId || id}-info-panel`}
+          className={cn(
+            'px-3 pb-2.5 pt-2 border-t text-[11.5px] leading-relaxed animate-in fade-in duration-150',
+            isWarm
+              ? 'border-[#E5D8C2] text-[#665947]'
+              : 'border-border/60 text-muted-foreground'
+          )}
+        >
+          {infoText}
+        </div>
+      )}
     </div>
   );
 };

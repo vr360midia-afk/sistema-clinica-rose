@@ -5,6 +5,7 @@ import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Switch } from '@/components/ui/switch';
+import { CompactToggleRow } from '@/components/mobile/MobileDesignSystem';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
 import { Sparkles, Calendar, AlertTriangle, ShieldCheck, CheckCircle2 } from 'lucide-react';
@@ -345,26 +346,19 @@ const ProntuarioModal = ({ isOpen, onClose, onSave, preSelectedPatient, prontuar
               </div>
 
               {/* 1. Paciente possui lentes, facetas, coroas ou restaurações preexistentes? */}
-              <div className="flex items-center justify-between p-3 bg-muted/40 rounded-md border border-border">
-                <div className="space-y-0.5 pr-4">
-                  <Label htmlFor="possuiPreexistentesSwitch" className="text-xs font-semibold cursor-pointer">
-                    Paciente possui lentes, facetas, coroas ou restaurações preexistentes?
-                  </Label>
-                  <p className="text-[11px] text-muted-foreground">
-                    Ative caso existam materiais restauradores prévios na arcada do(a) paciente que possam limitar o exame radiográfico ou clínico subjacente.
-                  </p>
-                </div>
-                <Switch
-                  id="possuiPreexistentesSwitch"
-                  checked={possuiPreexistentes}
-                  onCheckedChange={(checked) => {
-                    setPossuiPreexistentes(checked);
-                    if (checked && !dataProximaManutencaoSemestral) {
-                      setDataProximaManutencaoSemestral(calcularDataSemestral(dataEvento));
-                    }
-                  }}
-                />
-              </div>
+              <CompactToggleRow
+                id="possuiPreexistentesSwitch"
+                testId="toggle-prontuario-preexistentes"
+                title="Restaurações ou lentes preexistentes"
+                checked={possuiPreexistentes}
+                onCheckedChange={(checked) => {
+                  setPossuiPreexistentes(checked);
+                  if (checked && !dataProximaManutencaoSemestral) {
+                    setDataProximaManutencaoSemestral(calcularDataSemestral(dataEvento));
+                  }
+                }}
+                infoText="Ative caso existam lentes, facetas, coroas ou restaurações prévias na arcada que possam limitar o exame clínico ou radiográfico subjacente."
+              />
 
               {possuiPreexistentes && (
                 <div className="space-y-4 pt-2">

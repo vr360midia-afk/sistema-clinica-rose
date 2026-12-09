@@ -9,6 +9,7 @@ import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import BloqueiosManager from '@/components/configuracoes/BloqueiosManager';
 import { Switch } from '@/components/ui/switch';
+import { CompactToggleRow } from '@/components/mobile/MobileDesignSystem';
 import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/hooks/use-toast';
 import { Settings, Wifi, Bell, Shield, Database, MessageSquare, UserCog, Upload, Trash2, Image as ImageIcon, Handshake, ShieldCheck, Pill, Users, Calendar, FileSignature, Bot, Sparkles, CheckCircle2, AlertCircle, Eye, EyeOff, ExternalLink, CreditCard, Megaphone, Menu, RefreshCw } from 'lucide-react';
@@ -1041,54 +1042,42 @@ const Configuracoes = () => {
                   Configurações de Notificações
                 </CardTitle>
               </CardHeader>
-              <CardContent className="space-y-6">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <Label htmlFor="emailNotificacoes">Notificações por Email</Label>
-                    <p className="text-sm text-muted-foreground">Receber notificações importantes por email</p>
-                  </div>
-                  <Switch
-                    id="emailNotificacoes"
-                    checked={configuracoes.emailNotificacoes}
-                    onCheckedChange={(checked) => setConfiguracoes({...configuracoes, emailNotificacoes: checked})}
-                  />
-                </div>
+              <CardContent className="space-y-2.5">
+                <CompactToggleRow
+                  id="emailNotificacoes"
+                  testId="toggle-config-email"
+                  title="Notificações por e-mail"
+                  checked={configuracoes.emailNotificacoes}
+                  onCheckedChange={(checked) => setConfiguracoes({...configuracoes, emailNotificacoes: checked})}
+                  infoText="Receber notificações importantes da clínica por e-mail."
+                />
 
-                <div className="flex items-center justify-between">
-                  <div>
-                    <Label htmlFor="whatsappLembretes">Lembretes via WhatsApp</Label>
-                    <p className="text-sm text-muted-foreground">Enviar lembretes de consulta via WhatsApp</p>
-                  </div>
-                  <Switch
-                    id="whatsappLembretes"
-                    checked={configuracoes.whatsappLembretes}
-                    onCheckedChange={(checked) => setConfiguracoes({...configuracoes, whatsappLembretes: checked})}
-                  />
-                </div>
+                <CompactToggleRow
+                  id="whatsappLembretes"
+                  testId="toggle-config-whatsapp"
+                  title="Lembretes via WhatsApp"
+                  checked={configuracoes.whatsappLembretes}
+                  onCheckedChange={(checked) => setConfiguracoes({...configuracoes, whatsappLembretes: checked})}
+                  infoText="Habilita o envio de lembretes de consultas aos pacientes via WhatsApp."
+                />
 
-                <div className="flex items-center justify-between">
-                  <div>
-                    <Label htmlFor="lembrete24h">Lembrete 24 horas antes</Label>
-                    <p className="text-sm text-muted-foreground">Enviar lembrete com 24 horas de antecedência</p>
-                  </div>
-                  <Switch
-                    id="lembrete24h"
-                    checked={configuracoes.lembrete24h}
-                    onCheckedChange={(checked) => setConfiguracoes({...configuracoes, lembrete24h: checked})}
-                  />
-                </div>
+                <CompactToggleRow
+                  id="lembrete24h"
+                  testId="toggle-config-24h"
+                  title="Lembrete 24 horas antes"
+                  checked={configuracoes.lembrete24h}
+                  onCheckedChange={(checked) => setConfiguracoes({...configuracoes, lembrete24h: checked})}
+                  infoText="Dispara lembrete automático de consulta com 24 horas de antecedência."
+                />
 
-                <div className="flex items-center justify-between">
-                  <div>
-                    <Label htmlFor="lembrete2h">Lembrete 2 horas antes</Label>
-                    <p className="text-sm text-muted-foreground">Enviar lembrete com 2 horas de antecedência</p>
-                  </div>
-                  <Switch
-                    id="lembrete2h"
-                    checked={configuracoes.lembrete2h}
-                    onCheckedChange={(checked) => setConfiguracoes({...configuracoes, lembrete2h: checked})}
-                  />
-                </div>
+                <CompactToggleRow
+                  id="lembrete2h"
+                  testId="toggle-config-2h"
+                  title="Lembrete 2 horas antes"
+                  checked={configuracoes.lembrete2h}
+                  onCheckedChange={(checked) => setConfiguracoes({...configuracoes, lembrete2h: checked})}
+                  infoText="Dispara lembrete complementar com 2 horas de antecedência."
+                />
               </CardContent>
             </Card>
           </TabsContent>
@@ -1102,24 +1091,14 @@ const Configuracoes = () => {
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-6">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <Label htmlFor="backupAutomatico" className="flex items-center gap-2">
-                      <span>Backup Automático</span>
-                      <span className="text-[11px] font-normal px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
-                        Apenas no Computador
-                      </span>
-                    </Label>
-                    <p className="text-sm text-muted-foreground mt-0.5">
-                      Gera download automático periódico dos dados no computador. Em celulares/tablets, o download automático é desativado para não baixar arquivos no celular.
-                    </p>
-                  </div>
-                  <Switch
-                    id="backupAutomatico"
-                    checked={configuracoes.backupAutomatico}
-                    onCheckedChange={(checked) => setConfiguracoes({...configuracoes, backupAutomatico: checked})}
-                  />
-                </div>
+                <CompactToggleRow
+                  id="backupAutomatico"
+                  testId="toggle-config-backup"
+                  title="Backup automático no computador"
+                  checked={configuracoes.backupAutomatico}
+                  onCheckedChange={(checked) => setConfiguracoes({...configuracoes, backupAutomatico: checked})}
+                  infoText="Gera download automático periódico dos dados apenas no computador. Em celulares e tablets, permanece inativo para não baixar arquivos indesejados."
+                />
 
                 <div className="space-y-2">
                   <Label>Frequência do Backup</Label>

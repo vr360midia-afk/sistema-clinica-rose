@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { ClipboardList, Plus, Trash2, Ban, MessageCircle, Check, X, Handshake, FileText, Pencil, FileSignature, Sparkles, CalendarDays, Link as LinkIcon, Layers, CreditCard, Wallet, CheckCircle2, RefreshCw, Search, ChevronsUpDown, Calculator, Eye, DollarSign, Lock, AlertCircle, AlertTriangle, Clock, Download, ExternalLink, ShieldCheck, Loader2, Gift, MoreVertical, ChevronDown, ChevronUp } from 'lucide-react';
 import { resolverEstadoFluxoContratual } from '@/utils/contratoStatusOficial';
-import { CompactContractTimeline, MobileBottomSheet, type MobileSheetAction } from '@/components/mobile/MobileDesignSystem';
+import { CompactContractTimeline, CompactToggleRow, MobileBottomSheet, type MobileSheetAction } from '@/components/mobile/MobileDesignSystem';
 import { ModalExcluirRegistroFinanceiro } from '@/components/financeiro/ModalExcluirRegistroFinanceiro';
 import { supabase } from '@/integrations/supabase/client';
 import ModalApresentarOrcamento from '@/components/orcamentos/ModalApresentarOrcamento';
@@ -3782,44 +3782,16 @@ const PatientOrcamentos = ({ patient }: Props) => {
               )}
             </div>
 
-            {/* Opção para Propostas com Opções Alternativas do Mesmo Protocolo */}
-            <div className={`rounded-xl border p-4 space-y-2.5 transition-all ${ocultarValorTotal
-              ? 'bg-primary/5 border-primary shadow-xs'
-              : 'bg-muted/30 border-primary/20 hover:border-primary/40'
-              }`}>
-              <div className="flex items-center justify-between gap-3">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2 font-bold text-xs text-foreground">
-                    <Sparkles className="h-4 w-4 text-primary shrink-0" />
-                    <span>Ocultar Valor Total do Orçamento</span>
-                    <Badge className="text-[10px] px-2 py-0.5 bg-primary text-primary-foreground font-semibold">
-                      Multi-Opções de Protocolo
-                    </Badge>
-                  </div>
-                  <p className="text-[11.5px] text-muted-foreground leading-snug">
-                    Ative esta opção quando a proposta tiver alternativas de um mesmo tratamento (ex: 2 opções de clareamento, ou resina vs. porcelana). O total e subtotal não são somados no PDF nem no link do paciente.
-                  </p>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <Switch
-                    id="toggleOcultarTotal"
-                    checked={ocultarValorTotal}
-                    onCheckedChange={setOcultarValorTotal}
-                  />
-                  <Label htmlFor="toggleOcultarTotal" className="text-xs font-bold cursor-pointer select-none">
-                    {ocultarValorTotal ? 'Ativado' : 'Desativado'}
-                  </Label>
-                </div>
-              </div>
-              {ocultarValorTotal && (
-                <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-[11px] text-emerald-700 dark:text-emerald-300 flex items-start gap-2">
-                  <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5 text-emerald-600" />
-                  <span className="font-medium">
-                    ✓ Perfeito! O Subtotal e o Total cumulativo foram desativados. Na impressão, PDF e no link, o paciente verá apenas o valor de cada opção individualmente para escolher a preferida.
-                  </span>
-                </div>
-              )}
-            </div>
+            {/* Opção compacta e minimalista para propostas com alternativas do mesmo protocolo */}
+            <CompactToggleRow
+              id="toggleOcultarTotal"
+              testId="toggle-ocultar-valor-total"
+              infoTestId="info-ocultar-valor-total"
+              title="Ocultar valor total do orçamento"
+              checked={ocultarValorTotal}
+              onCheckedChange={setOcultarValorTotal}
+              infoText="Ative quando a proposta apresentar alternativas de um mesmo tratamento (ex.: clareamento ou resina vs. porcelana). O subtotal e o total cumulativo não são somados no PDF nem no link do paciente, exibindo cada opção individualmente."
+            />
 
             {/* ÁREA 2: PROPOSTAS COMERCIAIS E COMPOSIÇÃO UNIVERSAL DE PAGAMENTO */}
             <div className="rounded-xl border border-border bg-muted/15 p-3.5 sm:p-4 space-y-3">
@@ -3937,16 +3909,18 @@ const PatientOrcamentos = ({ patient }: Props) => {
               );
             })()}
 
-            <div className="rounded-lg border border-border p-3 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <Label className="flex items-center gap-2 mb-0">
-                  <Handshake className="h-4 w-4 text-primary" /> Procedimento com parceiro
-                </Label>
-                <Switch checked={parceriaAtiva} onCheckedChange={setParceriaAtiva} />
-              </div>
+            <div className="space-y-2.5">
+              <CompactToggleRow
+                id="toggleParceriaOrcamento"
+                testId="toggle-parceria-orcamento"
+                title="Procedimento com parceiro"
+                checked={parceriaAtiva}
+                onCheckedChange={setParceriaAtiva}
+                infoText="Ative quando o tratamento envolver profissional ou clínica parceira com controle de repasse."
+              />
 
               {parceriaAtiva && (
-                <div className="space-y-3">
+                <div className="rounded-xl border border-border bg-card/60 p-3 space-y-3">
                   {!novoParceiro ? (
                     <div className="space-y-1.5">
                       <Label>Parceiro</Label>

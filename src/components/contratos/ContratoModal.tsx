@@ -5,7 +5,7 @@ import {
   selecionarContratosDoOrcamento,
   resolverEstadoFluxoContratual,
 } from '@/utils/contratoStatusOficial';
-import { MobileBottomSheet, StatusPill } from '@/components/mobile/MobileDesignSystem';
+import { CompactToggleRow, MobileBottomSheet, StatusPill } from '@/components/mobile/MobileDesignSystem';
 import {
   Dialog,
   DialogContent,
@@ -2223,116 +2223,78 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
         </div>
       </div>
 
-      {/* Modelos e Cláusulas Especiais */}
+      {/* Modelos e Cláusulas Especiais (linhas compactas 48px com explicação sob demanda) */}
       <div className="space-y-2">
-        {/* Lentes em Resina Composta */}
-        <div className="p-3 bg-card rounded-lg border border-border shadow-sm flex items-center justify-between gap-2.5 text-xs">
-          <div className="flex items-center gap-2 min-w-0">
-            <div className="p-1.5 rounded-md bg-amber-500/10 text-amber-600 dark:text-amber-400 shrink-0">
-              <Sparkles className="h-3.5 w-3.5" />
-            </div>
-            <div className="min-w-0">
-              <div className="font-semibold text-foreground text-[11px] truncate">
-                Lentes em Resina (CFO 118/2012)
-              </div>
-              <p className="text-[10px] text-muted-foreground truncate">
-                {temLentesResinaNoContrato ? '✓ Cláusulas 4ª e 5ª inclusas' : 'Não aplicável'}
-              </p>
-            </div>
-          </div>
-          <Switch
-            id="toggleLentesResina"
-            checked={temLentesResinaNoContrato}
-            onCheckedChange={(checked) => {
-              setIsManuallyEdited(true);
-              setSnapshotAtual((prev) => (prev ? { ...prev, incluiLentesResina: checked } : prev));
-            }}
-          />
-        </div>
+        <CompactToggleRow
+          id="toggleLentesResina"
+          testId="toggle-contrato-lentes-resina"
+          title="Lentes em Resina (CFO 118/2012)"
+          checked={temLentesResinaNoContrato}
+          onCheckedChange={(checked) => {
+            setIsManuallyEdited(true);
+            setSnapshotAtual((prev) => (prev ? { ...prev, incluiLentesResina: checked } : prev));
+          }}
+          infoText="Inclui automaticamente as Cláusulas 4ª e 5ª específicas para Lentes em Resina Composta conforme recomendação do CFO."
+        />
 
-        {/* Termo de Uso de Imagem e Voz */}
-        <div className="p-3 bg-card rounded-lg border border-border shadow-sm flex items-center justify-between gap-2.5 text-xs">
-          <div className="flex items-center gap-2 min-w-0">
-            <div className="p-1.5 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 shrink-0">
-              <Camera className="h-3.5 w-3.5" />
-            </div>
-            <div className="min-w-0">
-              <div className="font-semibold text-foreground text-[11px] truncate">
-                Uso de Imagem e Voz (LGPD)
-              </div>
-              <p className="text-[10px] text-muted-foreground truncate">
-                {snapshotAtual?.termoUsoImagem?.autorizado ? '✓ Anexo Oficial Ativo' : 'Opcional / Não anexado'}
-              </p>
-            </div>
-          </div>
-          <Switch
-            id="toggleTermoImagem"
-            checked={Boolean(snapshotAtual?.termoUsoImagem?.autorizado)}
+        <CompactToggleRow
+          id="toggleTermoImagem"
+          testId="toggle-contrato-termo-imagem"
+          title="Uso de Imagem e Voz (LGPD)"
+          checked={Boolean(snapshotAtual?.termoUsoImagem?.autorizado)}
+          onCheckedChange={(checked) => {
+            setIsManuallyEdited(true);
+            setSnapshotAtual((prev) => {
+              if (!prev) return prev;
+              return {
+                ...prev,
+                termoUsoImagem: {
+                  ativo: true,
+                  autorizado: checked,
+                  usoDidaticoCientifico: prev.termoUsoImagem?.usoDidaticoCientifico !== false,
+                  usoPublicitarioRedesSociais: prev.termoUsoImagem?.usoPublicitarioRedesSociais !== false,
+                  identificacaoFacialVoz: prev.termoUsoImagem?.identificacaoFacialVoz || "rosto_e_voz",
+                  depoimentos: prev.termoUsoImagem?.depoimentos !== false,
+                  canalContatoLgpd: prev.clinica.email || prev.clinica.telefone,
+                },
+              };
+            });
+          }}
+          infoText="Anexa ao contrato a autorização opcional de uso de imagem, voz e registros odontológicos conforme a LGPD."
+        />
+
+        {/* Tratamento Endodôntico (Canal) */}
+        <div className="space-y-2">
+          <CompactToggleRow
+            id="toggleEndodontia"
+            testId="toggle-contrato-endodontia"
+            title="Tratamento de Canal (Endodontia)"
+            checked={temEndodontiaNoContrato}
             onCheckedChange={(checked) => {
               setIsManuallyEdited(true);
               setSnapshotAtual((prev) => {
                 if (!prev) return prev;
+                const dentesOrcamento = prev.orcamento.itens?.map((i) => i.denteOuRegiao).filter(Boolean).join(", ") || "";
+                const procsOrcamento = prev.orcamento.itens?.map((i) => `${i.nome}${i.denteOuRegiao ? ` (${i.denteOuRegiao})` : ""}`).join(", ") || prev.orcamento.titulo;
                 return {
                   ...prev,
-                  termoUsoImagem: {
-                    ativo: true,
-                    autorizado: checked,
-                    usoDidaticoCientifico: prev.termoUsoImagem?.usoDidaticoCientifico !== false,
-                    usoPublicitarioRedesSociais: prev.termoUsoImagem?.usoPublicitarioRedesSociais !== false,
-                    identificacaoFacialVoz: prev.termoUsoImagem?.identificacaoFacialVoz || "rosto_e_voz",
-                    depoimentos: prev.termoUsoImagem?.depoimentos !== false,
-                    canalContatoLgpd: prev.clinica.email || prev.clinica.telefone,
+                  tipoModeloContrato: checked ? 'endodontia' : 'geral',
+                  dadosEndodontia: {
+                    ativo: checked,
+                    executorTipo: prev.dadosEndodontia?.executorTipo || 'dentista_titular',
+                    parceiro: prev.dadosEndodontia?.parceiro || null,
+                    dentes: prev.dadosEndodontia?.dentes || dentesOrcamento || 'Elemento(s) dentário(s) indicado(s) na avaliação clínica',
+                    procedimentosAprovados: prev.dadosEndodontia?.procedimentosAprovados || procsOrcamento,
+                    diagnostico: prev.dadosEndodontia?.diagnostico || 'Avaliação clínica compatível com necessidade de intervenção endodôntica',
+                    etapasPrevistas: prev.dadosEndodontia?.etapasPrevistas || 'Abertura coronária, localização dos canais, limpeza, instrumentação biomecânica, desinfecção e obturação radicular',
+                    procedimentosIncluidos: prev.dadosEndodontia?.procedimentosIncluidos || 'Tratamento endodôntico (canal), instrumentação, medicação intracanal (quando indicada) e obturação dos canais radiculares',
+                    procedimentosNaoIncluidos: prev.dadosEndodontia?.procedimentosNaoIncluidos || 'Restaurações definitivas, coroas protéticas, pinos/núcleos intracanais, reconstruções estéticas ou cirurgias parendodônticas',
                   },
                 };
               });
             }}
+            infoText="Ativa o modelo específico com 17 cláusulas de tratamento endodôntico (canal) e seleção de profissional executor."
           />
-        </div>
-
-        {/* Tratamento Endodôntico (Canal) */}
-        <div className="p-3 bg-card rounded-lg border border-border shadow-sm text-xs space-y-2">
-          <div className="flex items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="p-1.5 rounded-md bg-purple-500/10 text-purple-600 dark:text-purple-400 shrink-0">
-                <Stethoscope className="h-3.5 w-3.5" />
-              </div>
-              <div className="min-w-0">
-                <div className="font-semibold text-foreground text-[11px] truncate">
-                  Tratamento de Canal (Endodontia)
-                </div>
-                <p className="text-[10px] text-muted-foreground truncate">
-                  {temEndodontiaNoContrato ? '✓ 17 Cláusulas Endodontia ativas' : 'Padrão / Desativado'}
-                </p>
-              </div>
-            </div>
-            <Switch
-              id="toggleEndodontia"
-              checked={temEndodontiaNoContrato}
-              onCheckedChange={(checked) => {
-                setIsManuallyEdited(true);
-                setSnapshotAtual((prev) => {
-                  if (!prev) return prev;
-                  const dentesOrcamento = prev.orcamento.itens?.map((i) => i.denteOuRegiao).filter(Boolean).join(", ") || "";
-                  const procsOrcamento = prev.orcamento.itens?.map((i) => `${i.nome}${i.denteOuRegiao ? ` (${i.denteOuRegiao})` : ""}`).join(", ") || prev.orcamento.titulo;
-                  return {
-                    ...prev,
-                    tipoModeloContrato: checked ? 'endodontia' : 'geral',
-                    dadosEndodontia: {
-                      ativo: checked,
-                      executorTipo: prev.dadosEndodontia?.executorTipo || 'dentista_titular',
-                      parceiro: prev.dadosEndodontia?.parceiro || null,
-                      dentes: prev.dadosEndodontia?.dentes || dentesOrcamento || 'Elemento(s) dentário(s) indicado(s) na avaliação clínica',
-                      procedimentosAprovados: prev.dadosEndodontia?.procedimentosAprovados || procsOrcamento,
-                      diagnostico: prev.dadosEndodontia?.diagnostico || 'Avaliação clínica compatível com necessidade de intervenção endodôntica',
-                      etapasPrevistas: prev.dadosEndodontia?.etapasPrevistas || 'Abertura coronária, localização dos canais, limpeza, instrumentação biomecânica, desinfecção e obturação radicular',
-                      procedimentosIncluidos: prev.dadosEndodontia?.procedimentosIncluidos || 'Tratamento endodôntico (canal), instrumentação, medicação intracanal (quando indicada) e obturação dos canais radiculares',
-                      procedimentosNaoIncluidos: prev.dadosEndodontia?.procedimentosNaoIncluidos || 'Restaurações definitivas, coroas protéticas, pinos/núcleos intracanais, reconstruções estéticas ou cirurgias parendodônticas',
-                    },
-                  };
-                });
-              }}
-            />
-          </div>
 
           {temEndodontiaNoContrato && (
             <div className="pt-2 border-t border-border/80 space-y-2">
@@ -2513,29 +2475,17 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
         </div>
 
         {/* Cláusula PIX / Boleto Parcelado Direto (Início aos 70%) */}
-        <div className="p-3 bg-card rounded-lg border border-border shadow-sm flex items-center justify-between gap-2.5 text-xs">
-          <div className="flex items-center gap-2 min-w-0">
-            <div className="p-1.5 rounded-md bg-blue-500/10 text-blue-600 dark:text-blue-400 shrink-0">
-              <ShieldAlert className="h-3.5 w-3.5" />
-            </div>
-            <div className="min-w-0">
-              <div className="font-semibold text-foreground text-[11px] truncate">
-                PIX / Boleto Direto (Início 70%)
-              </div>
-              <p className="text-[10px] text-muted-foreground truncate">
-                {temClausulaPixBoleto ? '✓ Condiciona início a 70% pago + SPC/Serasa' : 'Desativado'}
-              </p>
-            </div>
-          </div>
-          <Switch
-            id="togglePixBoletoParcelado"
-            checked={temClausulaPixBoleto}
-            onCheckedChange={(checked) => {
-              setIsManuallyEdited(true);
-              setSnapshotAtual((prev) => (prev ? { ...prev, clausulaPixBoletoParcelado: checked } : prev));
-            }}
-          />
-        </div>
+        <CompactToggleRow
+          id="togglePixBoletoParcelado"
+          testId="toggle-contrato-pix-boleto"
+          title="PIX / Boleto Direto (Início 70%)"
+          checked={temClausulaPixBoleto}
+          onCheckedChange={(checked) => {
+            setIsManuallyEdited(true);
+            setSnapshotAtual((prev) => (prev ? { ...prev, clausulaPixBoletoParcelado: checked } : prev));
+          }}
+          infoText="Condiciona o início do tratamento ao pagamento de 70% do valor e inclui previsão contratual de cobrança em caso de inadimplência."
+        />
 
         {/* Gestão de Cláusulas Personalizadas e Observações */}
         <div className="p-3 bg-card rounded-lg border border-border shadow-sm text-xs space-y-2.5">

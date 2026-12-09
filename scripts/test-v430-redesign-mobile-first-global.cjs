@@ -923,6 +923,118 @@ async function main() {
       mainHead === 'dc0020a' && engineDiff.length === 0,
       `main=${mainHead}, contratoPdfOficialDiffBytes=${engineDiff.length}`
     );
+
+    // -------------------------------------------------------------------------
+    // #17 Componente "Ocultar valor total do orçamento" minimalista (48-56px, sem textos redundantes, info sob demanda)
+    // -------------------------------------------------------------------------
+    await mobile.client.send('Emulation.setUserAgentOverride', { userAgent: IOS_SAFARI_UA });
+    await mobile.client.send('Emulation.setDeviceMetricsOverride', {
+      width: 390,
+      height: 844,
+      deviceScaleFactor: 2,
+      mobile: true,
+    });
+    await mobile.client.send('Page.navigate', { url: `${PREVIEW_URL}/pacientes?id=${DEMO_PATIENT_ID}` });
+    await waitFor(
+      () => mobile.client.eval(`return Boolean(document.querySelector('[data-testid="btn-seletor-secoes-mobile"]'));`),
+      22000,
+      'ficha para teste #17'
+    );
+    await mobile.client.eval(`document.querySelector('[data-testid="btn-seletor-secoes-mobile"]').click();`);
+    await sleep(300);
+    await mobile.client.eval(`
+      const sh = document.querySelector('[data-testid="sheet-secoes-paciente"]');
+      const b = sh && Array.from(sh.querySelectorAll('button')).find((x) => /or[cç]amentos/i.test(x.textContent || ''));
+      if (b) b.click();
+    `);
+    await waitFor(
+      () => mobile.client.eval(`return Boolean(Array.from(document.querySelectorAll('button')).find((b) => /^novo$/i.test((b.textContent || '').trim())));`),
+      15000,
+      'botão Novo orçamento'
+    );
+    await mobile.client.eval(`
+      const b = Array.from(document.querySelectorAll('button')).find((x) => /^novo$/i.test((x.textContent || '').trim()));
+      if (b) b.click();
+    `);
+    await waitFor(
+      () => mobile.client.eval(`return Boolean(document.querySelector('[data-testid="toggle-ocultar-valor-total"]'));`),
+      15000,
+      'componente toggle-ocultar-valor-total'
+    );
+    await sleep(350);
+
+    const toggleAntes = await mobile.client.eval(`
+      const el = document.querySelector('[data-testid="toggle-ocultar-valor-total"]');
+      el.scrollIntoView({ behavior: 'instant', block: 'center' });
+      const rect = el.getBoundingClientRect();
+      const txt = (el.innerText || '').trim();
+      const infoPanel = document.querySelector('[data-testid="toggle-ocultar-valor-total-info-panel"]');
+      return {
+        height: Math.round(rect.height),
+        txt,
+        hasInfoClosed: !infoPanel,
+        hasMultiOpBadge: /multi-op/i.test(txt),
+        hasAtivadoDesativado: /\\b(ativado|desativado)\\b/i.test(txt),
+        hasPermanentDesc: /alternativas de um mesmo tratamento/i.test(txt),
+        overflowPx: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
+      };
+    `);
+    await sleep(200);
+    await mobile.client.screenshot(
+      path.join(ARTIFACTS_DIR, 'evidencia_v430_08_DEPOIS_toggle_compacto_iphone.png'),
+      false
+    );
+
+    // Clica no ícone discreto de informação e valida exibição sob demanda
+    await mobile.client.eval(`document.querySelector('[data-testid="info-ocultar-valor-total"]')?.click();`);
+    await sleep(250);
+    const infoAberto = await mobile.client.eval(`
+      const p = document.querySelector('[data-testid="toggle-ocultar-valor-total-info-panel"]');
+      return Boolean(p && /alternativas de um mesmo tratamento/i.test(p.innerText || ''));
+    `);
+    await mobile.client.screenshot(
+      path.join(ARTIFACTS_DIR, 'evidencia_v430_09_DEPOIS_toggle_info_aberto_iphone.png'),
+      false
+    );
+
+    // Fecha explicação e testa funcionamento real do Switch (ativa modo alternativas e desativa novamente)
+    await mobile.client.eval(`document.querySelector('[data-testid="info-ocultar-valor-total"]')?.click();`);
+    await sleep(150);
+    const infoFechou = await mobile.client.eval(`return !document.querySelector('[data-testid="toggle-ocultar-valor-total-info-panel"]');`);
+
+    await mobile.client.eval(`document.querySelector('#toggleOcultarTotal')?.click();`);
+    await sleep(250);
+    const ativouFuncionalidade = await mobile.client.eval(`
+      const sw = document.querySelector('#toggleOcultarTotal');
+      const bodyTxt = document.body.innerText || '';
+      const rowTxt = document.querySelector('[data-testid="toggle-ocultar-valor-total"]')?.innerText || '';
+      return {
+        checked: sw?.getAttribute('data-state') === 'checked' || sw?.getAttribute('aria-checked') === 'true',
+        modoAlternativoAtivo: /opções alternativas de tratamento/i.test(bodyTxt),
+        semTextoAtivado: !/\\bativado\\b/i.test(rowTxt),
+      };
+    `);
+
+    await mobile.client.eval(`document.querySelector('#toggleOcultarTotal')?.click();`);
+    await sleep(200);
+
+    assert(
+      17,
+      'Toggle "Ocultar valor total do orçamento" minimalista (48-56px, sem textos redundantes, info sob demanda, regra preservada)',
+      toggleAntes.height >= 46 &&
+        toggleAntes.height <= 58 &&
+        toggleAntes.hasInfoClosed &&
+        !toggleAntes.hasMultiOpBadge &&
+        !toggleAntes.hasAtivadoDesativado &&
+        !toggleAntes.hasPermanentDesc &&
+        toggleAntes.overflowPx === 0 &&
+        infoAberto &&
+        infoFechou &&
+        ativouFuncionalidade.checked &&
+        ativouFuncionalidade.modoAlternativoAtivo &&
+        ativouFuncionalidade.semTextoAtivado,
+      JSON.stringify({ ...toggleAntes, infoAberto, infoFechou, ...ativouFuncionalidade })
+    );
   } finally {
     for (const b of browsers) {
       try { b.close(); } catch (_) {}
