@@ -1696,6 +1696,19 @@ export async function gerarContratoDoOrcamentoAprovado(params: {
 }> {
   const { orcamento, patient, configuracoes, configContrato, modeloId } = params;
 
+  // 0.0 Guardião estrito anti-contrato órfão: NUNCA emitir contrato para orçamento que não esteja aprovado
+  const statusAtualOrc = String((orcamento as any)?.status || '').toLowerCase().trim();
+  if (statusAtualOrc !== 'aprovado') {
+    return {
+      ok: false,
+      contratoId: '',
+      contratoToken: '',
+      contratoLink: '',
+      snapshot: null as any,
+      error: `Emissão bloqueada: o orçamento precisa estar aprovado no banco de dados antes de gerar contrato (status atual: ${statusAtualOrc || 'rascunho'}).`,
+    };
+  }
+
   // 0. Bloqueio estrito de duplicidade: se já houver contrato gerado para este orçamento, verifica se já está persistido no Supabase
   const existingContratoId = ('contratoId' in orcamento && orcamento.contratoId) || (orcamento as any).contrato_id;
   const existingContratoToken = ('contratoToken' in orcamento && orcamento.contratoToken) || (orcamento as any).contrato_token;

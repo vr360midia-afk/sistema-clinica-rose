@@ -4090,6 +4090,14 @@ export function gerarObrigacoesFinanceirasDaProposta(
         valorLiquido: centavosParaReais(liquidoCentavos),
       });
     } else if (forma.meio === 'parceria') {
+      const statusParceriaLabel =
+        forma.situacao === 'cumprido'
+          ? 'cumprida'
+          : forma.situacao === 'cumprido_parcialmente'
+            ? 'cumprida_parcialmente'
+            : forma.situacao === 'formalizado'
+              ? 'formalizada'
+              : 'acordada_aguardando_formalizacao';
       obrigacoes.push({
         obrigacaoId: forma.obrigacaoId,
         formaId: forma.id,
@@ -4099,12 +4107,15 @@ export function gerarObrigacoesFinanceirasDaProposta(
         categoriaFinanceira: 'compensacao_parceria',
         statusTransacao: 'parceria',
         geraInadimplenciaPaciente: false,
-        // REGRA CRÍTICA (Req 4): Parceria NUNCA conta como recebimento de dinheiro!
+        // REGRA CRÍTICA (Req 4 & Seção 6): Parceria NUNCA conta como recebimento de dinheiro nem gera entrada bancária!
         contaComoCaixaRecebido: false,
         valorCentavos: forma.valorCentavos,
         valor: forma.valor,
         valorRecebidoCentavos: 0,
         dataVencimento: normalizarDataParaIso(forma.prazoCumprimento),
+        contaFinanceiraId: null,
+        contaFinanceiraNome: null,
+        observacoes: `[parceria_status:${statusParceriaLabel}]${forma.observacoes ? ` ${forma.observacoes}` : ''}`,
         descricao: `${prefixo}: Parceria${forma.parceiroIdentificacao ? ` — ${forma.parceiroIdentificacao}` : ''}`,
       });
     } else if (forma.meio === 'financiamento_capim') {

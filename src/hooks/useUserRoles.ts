@@ -15,42 +15,79 @@ export const ROLE_LABELS: Record<AppRole, string> = {
 export const useUserRoles = () => {
   const { user, clinicaId } = useAuth();
   const qc = useQueryClient();
-  const targetId = clinicaId || user?.id || '';
+  const isOwner = Boolean(user?.id && clinicaId && user.id === clinicaId);
 
   const queryKey = ['user_roles', clinicaId, user?.id] as const;
 
-  const { data: roles = [], isLoading: loading } = useQuery<AppRole[]>({
+  const { data: roleState, isLoading: loading } = useQuery<{
+    roles: AppRole[];
+    isAdmin: boolean;
+    podeAprovarOrcamentos: boolean;
+  }>({
     queryKey,
-    enabled: Boolean(clinicaId && user?.id),
-    staleTime: 10 * 60 * 1000,
-    gcTime: 15 * 60 * 1000,
+    enabled: Boolean(user?.id),
+    staleTime: 2 * 60 * 1000,
+    gcTime: 10 * 60 * 1000,
     queryFn: async () => {
-      const idsParaConsultar = Array.from(new Set([user?.id, clinicaId, targetId].filter(Boolean) as string[]));
-      const { data, error } = await supabase.from('user_roles').select('role').in('user_id', idsParaConsultar);
+      // SEGURANÇA: consulta user_roles EXCLUSIVAMENTE para o próprio user.id autenticado
+      // (jamais consulta clinicaId para um membro da equipe, evitando falso isAdmin no frontend!)
+      const { data, error } = await supabase
+        .from('user_roles')
+        .select('role, clinica_id')
+        .eq('user_id', user!.id);
       if (error) console.error('Erro ao carregar perfis:', error);
-      const parsedRoles = ((data || []).map((r: any) => r.role) as AppRole[]) || [];
+
+      const parsedRoles = ((data || [])
+        .filter((r: any) => !r.clinica_id || !clinicaId || r.clinica_id === clinicaId)
+        .map((r: any) => r.role) as AppRole[]) || [];
+
+      let equipeAdmin = false;
+      let equipeAprovarOrcamentos = false;
+      let ehMembroEquipe = false;
 
       if (user?.id) {
         try {
           const { data: equipeData } = await supabase
             .from('equipe')
-            .select('permissoes')
+            .select('permissoes, clinica_id')
             .eq('usuario_id', user.id)
             .maybeSingle();
 
-          if (equipeData?.permissoes) {
-            const p = equipeData.permissoes as any;
-            if (p.admin === true || p.role === 'admin' || p.exclusao_financeira === true || p.admin_financeiro === true) {
+          if (equipeData) {
+            ehMembroEquipe = Boolean(equipeData.clinica_id && equipeData.clinica_id !== user.id);
+            const p = (equipeData.permissoes || {}) as any;
+            if (
+              p.admin === true ||
+              String(p.role || '').toLowerCase() === 'admin' ||
+              p.exclusao_financeira === true ||
+              p.admin_financeiro === true
+            ) {
+              equipeAdmin = true;
               if (!parsedRoles.includes('admin')) {
                 parsedRoles.push('admin');
               }
             }
+            if (p.aprovar_orcamentos === true) {
+              equipeAprovarOrcamentos = true;
+            }
           }
         } catch (_) {}
       }
-      return parsedRoles;
+
+      // Titular/dono da clínica (user.id === clinicaId e não subordinado a outra clínica) é admin
+      const titular = Boolean(user?.id && (!ehMembroEquipe) && (!clinicaId || user.id === clinicaId));
+      const isAdminReal = titular || parsedRoles.includes('admin') || equipeAdmin;
+      const podeAprovarReal = isAdminReal || equipeAprovarOrcamentos;
+
+      return {
+        roles: parsedRoles,
+        isAdmin: isAdminReal,
+        podeAprovarOrcamentos: podeAprovarReal,
+      };
     },
   });
+
+  const roles = roleState?.roles ?? [];
 
   const load = useCallback(async () => {
     await qc.invalidateQueries({ queryKey });
@@ -68,7 +105,7 @@ export const useUserRoles = () => {
       toast.success(`Perfil ${ROLE_LABELS[role]} atribuído`);
       load();
     },
-    [user, load]
+    [user, clinicaId, load]
   );
 
   const removeRole = useCallback(
@@ -83,12 +120,13 @@ export const useUserRoles = () => {
       toast.success('Perfil removido');
       load();
     },
-    [user, load]
+    [user, clinicaId, load]
   );
 
-  const isAdmin = roles.includes('admin') || (roles.length === 0 && Boolean(user));
+  const isAdmin = roleState?.isAdmin ?? isOwner;
+  const podeAprovarOrcamentos = roleState?.podeAprovarOrcamentos ?? isAdmin;
   const hasRole = (role: AppRole) => roles.includes(role);
 
-  return { roles, loading, isAdmin, hasRole, addRole, removeRole, reload: load };
+  return { roles, loading, isAdmin, isOwner, podeAprovarOrcamentos, hasRole, addRole, removeRole, reload: load };
 };
 

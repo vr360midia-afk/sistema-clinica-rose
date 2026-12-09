@@ -251,14 +251,20 @@ export const useOrcamentos = (pacienteId?: string) => {
     }
 
     if (error) {
-      console.error(error);
-      alert('Erro DB Orçamento: ' + error.message);
-      toast.error('Erro ao salvar orçamento');
-      return;
+      console.error('[useOrcamentos] Erro DB ao salvar orçamento:', error);
+      toast.error('Erro ao salvar orçamento no banco de dados', {
+        description: error.message || 'Verifique sua conexão e permissões.',
+      });
+      return null;
     }
 
     const savedId = o.id || savedRow?.id;
-    if (savedId && typeof window !== 'undefined' && window.localStorage) {
+    if (!savedId) {
+      toast.error('O banco de dados não confirmou o salvamento do orçamento.');
+      return null;
+    }
+
+    if (typeof window !== 'undefined' && window.localStorage) {
       try {
         const cacheItem = {
           ...o,
@@ -278,12 +284,6 @@ export const useOrcamentos = (pacienteId?: string) => {
       } catch (_) {}
     }
 
-    if (error) {
-      console.error(error);
-      alert('Erro DB Orçamento: ' + error.message);
-      toast.error('Erro ao salvar orçamento');
-      return;
-    }
     if (payload.status === 'aprovado' && payload.paciente_id) {
       try {
         await supabase
@@ -301,22 +301,227 @@ export const useOrcamentos = (pacienteId?: string) => {
     await registrarAuditoria({
       acao: o.id ? 'atualizou' : 'criou',
       entidade: 'orcamento',
-      entidadeId: o.id,
+      entidadeId: savedId,
       descricao: `${payload.titulo} — total ${total.toFixed(2)}`,
     });
     toast.success('Orçamento salvo');
-    load();
+    await load();
     return savedId;
   };
 
-  const updateStatus = async (id: string, status: Orcamento['status']) => {
-    const { error } = await supabase.from('orcamentos').update({ 
-      status,
-      atualizado_em: new Date().toISOString()
-    }).eq('id', id);
-    if (error) {
-      toast.error('Erro ao atualizar status');
-      return;
+  /**
+   * Garante sessão autenticada válida (especialmente no mobile/iOS PWA após retornar do segundo plano)
+   * antes de executar mutações críticas de aprovação.
+   */
+  const garantirSessaoAtiva = async (): Promise<{ ok: boolean; erro?: string; codigo?: string }> => {
+    try {
+      const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
+      if (sessionErr) {
+        return { ok: false, codigo: 'SESSION_ERROR', erro: 'Não foi possível validar sua sessão. Faça login novamente.' };
+      }
+      let sess = sessionData?.session;
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (!sess) {
+        const { data: refreshed, error: refErr } = await supabase.auth.refreshSession();
+        if (refErr || !refreshed?.session) {
+          return { ok: false, codigo: 'SESSION_EXPIRED', erro: 'Sua sessão expirou. Faça login novamente para aprovar o orçamento.' };
+        }
+        sess = refreshed.session;
+      } else if (sess.expires_at && sess.expires_at <= nowSec + 60) {
+        const { data: refreshed, error: refErr } = await supabase.auth.refreshSession();
+        if (refErr || !refreshed?.session) {
+          return { ok: false, codigo: 'SESSION_EXPIRED', erro: 'Sua sessão expirou e não pôde ser renovada. Faça login novamente.' };
+        }
+        sess = refreshed.session;
+      }
+      if (!sess?.access_token) {
+        return { ok: false, codigo: 'SESSION_EXPIRED', erro: 'Sessão inválida. Faça login novamente.' };
+      }
+      return { ok: true };
+    } catch {
+      return { ok: false, codigo: 'NETWORK_ERROR', erro: 'Sem conexão com o servidor para validar a sessão. Verifique sua internet e tente novamente.' };
+    }
+  };
+
+  /**
+   * Aprovação ATÔMICA, TRANSACIONAL e IDEMPOTENTE de orçamento via PostgreSQL RPC (`rpc_aprovar_orcamento_administrativo`).
+   * - Atualiza orçamento + paciente + obrigações financeiras na MESMA transação (tudo ou nada).
+   * - Nunca reporta sucesso se o banco rejeitar permissão, sessão, validação ou rede.
+   * - Invalida caches relacionados imediatamente após confirmação real do banco.
+   */
+  const aprovarOrcamentoAtomico = async (params: {
+    orcamentoId: string;
+    formasPagamento?: string | null;
+    condicaoEscolhida?: any;
+    desconto?: number;
+    total?: number;
+    snapshotAprovacao?: any;
+    lancarFinanceiro: boolean;
+    transacoes?: Array<Record<string, any>>;
+    removerObrigacoesIds?: string[];
+  }): Promise<{
+    ok: boolean;
+    codigo?: string;
+    erro?: string;
+    data?: {
+      orcamento_id: string;
+      status: string;
+      total: number;
+      desconto: number;
+      aprovado_em: string;
+      ja_estava_aprovado: boolean;
+      lancar_financeiro: boolean;
+      transacoes_inseridas: number;
+      transacoes_atualizadas: number;
+      transacoes_preservadas: number;
+      transacoes_removidas: number;
+    };
+  }> => {
+    const sessCheck = await garantirSessaoAtiva();
+    if (!sessCheck.ok) {
+      return { ok: false, codigo: sessCheck.codigo, erro: sessCheck.erro };
+    }
+
+    const transacoesRpc = (params.transacoes || []).map((t) => {
+      const dataIso =
+        t.data instanceof Date
+          ? t.data.toISOString().slice(0, 10)
+          : String(t.data || new Date().toISOString().slice(0, 10)).slice(0, 10);
+      const vencIso =
+        t.vencimento instanceof Date
+          ? t.vencimento.toISOString().slice(0, 10)
+          : t.vencimento
+            ? String(t.vencimento).slice(0, 10)
+            : dataIso;
+      return {
+        obrigacao_id: t.obrigacaoId || t.obrigacao_id || null,
+        categoria_financeira: t.categoriaFinanceira || t.categoria_financeira || null,
+        valor: Number(t.valor || 0),
+        valor_liquido: t.valorLiquido !== undefined ? Number(t.valorLiquido) : undefined,
+        status: t.status || 'pendente',
+        metodo_pagamento: t.metodoPagamento || t.metodo_pagamento || 'pix',
+        data: dataIso,
+        vencimento: vencIso,
+        data_liquidacao: t.dataLiquidacao || t.data_liquidacao || null,
+        conta_financeira_id: t.contaFinanceiraId || t.conta_financeira_id || null,
+        descricao: t.descricao || 'Tratamento',
+        categoria: t.categoria || 'Tratamentos',
+        parcelas: Number(t.parcelas || 1),
+        operadora_cartao: t.operadoraCartao || t.operadora_cartao || null,
+        taxa_cartao_percentual: t.taxaCartaoPercentual ?? t.taxa_cartao_percentual ?? null,
+        taxa_cartao_valor: t.taxaCartaoValor ?? t.taxa_cartao_valor ?? null,
+        observacoes: t.observacoes || null,
+      };
+    });
+
+    try {
+      const { data: rpcData, error: rpcError } = await supabase.rpc('rpc_aprovar_orcamento_administrativo', {
+        p_orcamento_id: params.orcamentoId,
+        p_formas_pagamento: params.formasPagamento ?? null,
+        p_condicao_escolhida: params.condicaoEscolhida ?? null,
+        p_desconto: params.desconto !== undefined ? Number(params.desconto) : null,
+        p_total: params.total !== undefined ? Number(params.total) : null,
+        p_snapshot_aprovacao: params.snapshotAprovacao ?? null,
+        p_lancar_financeiro: Boolean(params.lancarFinanceiro),
+        p_transacoes: transacoesRpc as any,
+        p_remover_obrigacoes_ids: params.removerObrigacoesIds || [],
+      });
+
+      if (rpcError) {
+        const msg = rpcError.message || 'Erro ao aprovar orçamento no banco de dados.';
+        const isPerm = rpcError.code === '42501' || /permiss|administrativ|sessão|autenticad/i.test(msg);
+        return {
+          ok: false,
+          codigo: isPerm ? 'PERMISSION_DENIED' : rpcError.code || 'DB_ERROR',
+          erro: msg,
+        };
+      }
+
+      const parsed = rpcData as any;
+      if (!parsed || parsed.ok !== true || String(parsed.status || '').toLowerCase() !== 'aprovado') {
+        return {
+          ok: false,
+          codigo: 'UNCONFIRMED_STATUS',
+          erro: 'O banco de dados não confirmou a aprovação do orçamento. Nenhuma alteração foi considerada concluída.',
+        };
+      }
+
+      // Invalidação seletiva e imediata de todos os caches relacionados após confirmação real no PostgreSQL
+      if (scopeId) {
+        await Promise.all([
+          qc.invalidateQueries({ queryKey: ['orcamentos', scopeId] }),
+          qc.invalidateQueries({ queryKey: ['transacoes'] }),
+          qc.invalidateQueries({ queryKey: ['pacientes'] }),
+        ]);
+        broadcastTableChange('orcamentos', scopeId);
+        broadcastTableChange('transacoes', scopeId);
+      }
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('financeiro:transacoes-atualizadas', {
+            detail: { orcamentoId: params.orcamentoId, tipo: 'aprovado' },
+          })
+        );
+      }
+
+      return { ok: true, data: parsed };
+    } catch (err: any) {
+      return {
+        ok: false,
+        codigo: 'NETWORK_ERROR',
+        erro: err?.message || 'Falha de conexão durante a aprovação. Verifique sua internet e tente novamente.',
+      };
+    }
+  };
+
+  /**
+   * Vincula contrato a um orçamento JÁ APROVADO via RPC segura (`rpc_vincular_contrato_orcamento`).
+   */
+  const vincularContratoOrcamento = async (
+    orcamentoId: string,
+    contratoId: string,
+    contratoToken: string
+  ): Promise<{ ok: boolean; erro?: string }> => {
+    try {
+      const { data, error } = await supabase.rpc('rpc_vincular_contrato_orcamento', {
+        p_orcamento_id: orcamentoId,
+        p_contrato_id: contratoId,
+        p_contrato_token: contratoToken,
+      });
+      if (error || !(data as any)?.ok) {
+        return {
+          ok: false,
+          erro: error?.message || 'Não foi possível vincular o contrato ao orçamento no banco de dados.',
+        };
+      }
+      await load();
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, erro: err?.message || 'Falha ao vincular contrato ao orçamento.' };
+    }
+  };
+
+  const updateStatus = async (id: string, status: Orcamento['status']): Promise<{ ok: boolean; error?: string }> => {
+    const sessCheck = await garantirSessaoAtiva();
+    if (!sessCheck.ok) {
+      toast.error(sessCheck.erro || 'Sessão expirada.');
+      return { ok: false, error: sessCheck.erro };
+    }
+
+    const { data, error } = await supabase
+      .from('orcamentos')
+      .update({
+        status,
+        atualizado_em: new Date().toISOString(),
+      })
+      .eq('id', id)
+      .select('id, status')
+      .maybeSingle();
+
+    if (error || !data || data.status !== status) {
+      const msg = error?.message || 'Não foi possível confirmar a alteração de status no banco de dados.';
+      toast.error('Erro ao atualizar status do orçamento', { description: msg });
+      return { ok: false, error: msg };
     }
     await registrarAuditoria({ acao: 'status', entidade: 'orcamento', entidadeId: id, descricao: status });
 
@@ -346,7 +551,8 @@ export const useOrcamentos = (pacienteId?: string) => {
       }
     }
 
-    load();
+    await load();
+    return { ok: true };
   };
 
   const deleteOrcamento = async (id: string): Promise<boolean> => {
@@ -448,5 +654,14 @@ export const useOrcamentos = (pacienteId?: string) => {
     return true;
   };
 
-  return { orcamentos, loading, saveOrcamento, updateStatus, deleteOrcamento, reload: load };
+  return {
+    orcamentos,
+    loading,
+    saveOrcamento,
+    updateStatus,
+    aprovarOrcamentoAtomico,
+    vincularContratoOrcamento,
+    deleteOrcamento,
+    reload: load,
+  };
 };

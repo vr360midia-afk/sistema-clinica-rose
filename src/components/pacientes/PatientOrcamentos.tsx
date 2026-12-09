@@ -13,6 +13,7 @@ import { supabase } from '@/integrations/supabase/client';
 import ModalApresentarOrcamento from '@/components/orcamentos/ModalApresentarOrcamento';
 import { Switch } from '@/components/ui/switch';
 import { useOrcamentos, OrcamentoItem, Orcamento } from '@/hooks/useOrcamentos';
+import { useUserRoles } from '@/hooks/useUserRoles';
 import { useProcedimentos } from '@/hooks/useProcedimentos';
 import { useParceiros, TipoRepasse } from '@/hooks/useParceiros';
 import { useConfiguracoes } from '@/hooks/useConfiguracoes';
@@ -177,7 +178,17 @@ interface Props {
 }
 
 const PatientOrcamentos = ({ patient }: Props) => {
-  const { orcamentos, loading, saveOrcamento, updateStatus, deleteOrcamento, reload } = useOrcamentos(patient?.id);
+  const {
+    orcamentos,
+    loading,
+    saveOrcamento,
+    updateStatus,
+    aprovarOrcamentoAtomico,
+    vincularContratoOrcamento,
+    deleteOrcamento,
+    reload,
+  } = useOrcamentos(patient?.id);
+  const { podeAprovarOrcamentos } = useUserRoles();
   const { procedimentos } = useProcedimentos();
   const { parceiros, addParceiro, refetch: refetchParceiros } = useParceiros();
   const { configuracoes } = useConfiguracoes();
@@ -264,6 +275,8 @@ const PatientOrcamentos = ({ patient }: Props) => {
   // Aprovação com lançamento financeiro e fechamento de contrato
   const [aprovandoOrcamento, setAprovandoOrcamento] = useState<Orcamento | null>(null);
   const [lancandoFinanceiro, setLancandoFinanceiro] = useState(false);
+  const [erroAprovacaoMsg, setErroAprovacaoMsg] = useState<string | null>(null);
+  const aprovacaoEmAndamentoRef = useRef(false);
   const [darBaixaImediataAprovacao, setDarBaixaImediataAprovacao] = useState(false);
   const [condicoesAprovacao, setCondicoesAprovacao] = useState<CondicaoPagamento[]>([]);
   const [condicaoEscolhidaAprovacaoId, setCondicaoEscolhidaAprovacaoId] = useState<string>('');
@@ -985,6 +998,7 @@ const PatientOrcamentos = ({ patient }: Props) => {
   };
 
   const handleIniciarAprovacao = (o: Orcamento, condicaoPreSelecionadaId?: string) => {
+    setErroAprovacaoMsg(null);
     setAprovandoOrcamento(o);
     const parsed = parseCondicoesPagamento(o.formasPagamento, o.total);
     let sel: CondicaoPagamento;
@@ -1028,17 +1042,25 @@ const PatientOrcamentos = ({ patient }: Props) => {
     condicoesDefinidas?: CondicaoPagamento[],
     selecionadaId?: string,
     abrirContratoApos?: boolean
-  ) => {
-    try {
-      setLancandoFinanceiro(true);
+  ): Promise<boolean> => {
+    // Bloqueio estrito contra cliques repetidos / requisições concorrentes (especialmente mobile)
+    if (aprovacaoEmAndamentoRef.current) {
+      return false;
+    }
+    aprovacaoEmAndamentoRef.current = true;
+    setLancandoFinanceiro(true);
+    setErroAprovacaoMsg(null);
 
+    try {
       let formasAtualizadas = o.formasPagamento;
       let orcamentoFinal: Orcamento = { ...o };
       let condicaoEscolhidaObj: CondicaoPagamento | undefined = undefined;
+      let totalFinal = o.total;
+      let descontoFinal = o.desconto;
 
       if (condicoesDefinidas && condicoesDefinidas.length > 0) {
-        // Ao aprovar o orçamento, apenas a opção escolhida pelo paciente é mantida
-        // As demais propostas são preservadas no histórico sem gerar receitas financeiras
+        // Ao aprovar o orçamento, apenas a opção escolhida é mantida;
+        // propostas alternativas nunca geram receitas financeiras.
         const { condicaoEscolhida, formasPagamentoFinal } = filtrarApenasCondicaoEscolhida(
           condicoesDefinidas,
           selecionadaId
@@ -1051,19 +1073,20 @@ const PatientOrcamentos = ({ patient }: Props) => {
             ignorarDivergenciaBaseSeAprovada: true,
           });
           if (!valAprov.valido) {
-            toast.error('Aprovação bloqueada por divergência financeira', {
-              description: valAprov.erros[0],
-            });
-            return;
+            const msgVal = valAprov.erros[0] || 'Divergência financeira na proposta selecionada.';
+            setErroAprovacaoMsg(msgVal);
+            toast.error('Aprovação bloqueada por divergência financeira', { description: msgVal });
+            return false;
           }
         }
 
         formasAtualizadas = formasPagamentoFinal;
         condicaoEscolhidaObj = condicaoEscolhida;
 
-        const subtotalItens = (o.itens || []).reduce((acc: number, it: any) => acc + (Number(it.valor || 0) * Number(it.quantidade || 1)), 0);
-        let totalFinal = o.total;
-        let descontoFinal = o.desconto;
+        const subtotalItens = (o.itens || []).reduce(
+          (acc: number, it: any) => acc + (it?.bonus ? 0 : Number(it.valor || 0) * Number(it.quantidade || 1)),
+          0
+        );
 
         if (typeof condicaoEscolhida?.valorTotal === 'number' && condicaoEscolhida.valorTotal > 0) {
           totalFinal = condicaoEscolhida.valorTotal;
@@ -1079,100 +1102,36 @@ const PatientOrcamentos = ({ patient }: Props) => {
           condicoes: condicaoEscolhidaObj ? [condicaoEscolhidaObj] : undefined,
           status: 'aprovado',
         };
-        await saveOrcamento({
-          id: o.id,
-          titulo: o.titulo,
-          itens: o.itens,
-          desconto: descontoFinal,
-          observacoes: o.observacoes,
-          formasPagamento: formasAtualizadas,
-          condicaoEscolhida: condicaoEscolhidaObj,
-          condicoes: condicaoEscolhidaObj ? [condicaoEscolhidaObj] : undefined,
-          pacienteId: o.pacienteId || patient?.id,
-          pacienteNome: o.pacienteNome || patient?.nome,
-          status: 'aprovado',
-          validade: o.validade,
-        });
       } else {
-        await updateStatus(o.id, 'aprovado');
+        orcamentoFinal = { ...o, status: 'aprovado' };
       }
 
-      if (updatePaciente && (patient?.id || o.pacienteId)) {
-        try {
-          await updatePaciente(patient?.id || o.pacienteId, { status: 'Em Tratamento' });
-        } catch (errP) {
-          console.error('Erro ao atualizar status do paciente para Em Tratamento:', errP);
-        }
-      }
+      // Planeja obrigações financeiras idempotentes para envio ATÔMICO na mesma transação PostgreSQL
+      let transacoesParaRpc: Array<Record<string, any>> = [];
+      let removerIdsParaRpc: string[] = [];
+      let isIntegralParceria = false;
 
-      // Geração e vinculação automática do contrato correspondente persistido
-      try {
-        const tituloNorm = String(orcamentoFinal.titulo || '')
-          .toLowerCase()
-          .normalize('NFD')
-          .replace(/[\u0300-\u036f]/g, '');
-        const modeloContrato =
-          tituloNorm.includes('lente') || tituloNorm.includes('faceta') || tituloNorm.includes('resina')
-            ? 'lentes_resina'
-            : tituloNorm.includes('canal') || tituloNorm.includes('endodont')
-              ? 'endodontia'
-              : 'geral';
-
-        const resContrato = await gerarContratoDoOrcamentoAprovado({
-          orcamento: orcamentoFinal,
-          patient: patient || { id: orcamentoFinal.pacienteId, nome: orcamentoFinal.pacienteNome },
-          configuracoes,
-          configContrato,
-          modeloId: modeloContrato,
-        });
-
-        if (resContrato && resContrato.ok && resContrato.contratoId) {
-          orcamentoFinal.contratoId = resContrato.contratoId;
-          orcamentoFinal.contratoToken = resContrato.contratoToken;
-          await saveOrcamento({
-            ...orcamentoFinal,
-            id: orcamentoFinal.id,
-            itens: orcamentoFinal.itens,
-            contratoId: resContrato.contratoId,
-            contratoToken: resContrato.contratoToken,
-          });
-
-          // Se houver documento clínico salvo para este contrato e não assinado, atualiza com o novo snapshot
-          if (resContrato.snapshot) {
-            try {
-              const docExistente = (documentos || []).find(
-                (d) =>
-                  d.tipo === 'contrato' &&
-                  !d.assinadoEm &&
-                  (d.orcamentoId === orcamentoFinal.id ||
-                    (d.itens as any)?.orcamentoId === orcamentoFinal.id ||
-                    d.identificador === resContrato.contratoId)
-              );
-              if (docExistente && salvarDocumento) {
-                await salvarDocumento({
-                  id: docExistente.id,
-                  identificador: resContrato.contratoId,
-                  pacienteId: patient?.id,
-                  pacienteNome: patient?.nome,
-                  tipo: 'contrato',
-                  titulo: docExistente.titulo || `Contrato Odontológico - Orçamento #${orcamentoFinal.id.slice(0, 8)}`,
-                  itens: resContrato.snapshot as any,
-                });
-              }
-            } catch (errSyncDoc) {
-              console.warn('[PatientOrcamentos] Sincronização de documento clínico pendente:', errSyncDoc);
-            }
-          }
-        }
-      } catch (errC) {
-        console.error('Erro na automação do contrato após aprovação:', errC);
+      if (condicaoEscolhidaObj?.propostaV3?.formas?.length) {
+        const formasPositivas = condicaoEscolhidaObj.propostaV3.formas.filter((f) => (f.valorCentavos || 0) > 0);
+        isIntegralParceria = formasPositivas.length > 0 && formasPositivas.every((f) => f.meio === 'parceria');
+      } else if (String(condicaoEscolhidaObj?.tipo || '').toLowerCase() === 'parceria') {
+        isIntegralParceria = true;
       }
 
       if (lancarFinanceiro) {
-        // Resolve contas padrão configuradas na V4 por meio de pagamento (ZERO fallback inventado!)
         const contasPadraoPorMeio: Record<string, { id: string; nome?: string } | null> = {};
-        for (const meioChave of ['pix', 'pix_parcelado', 'dinheiro', 'boleto', 'boleto_parcelado', 'cartao', 'cartao_credito', 'cartao_debito']) {
-          const chaveBusca = meioChave === 'pix_parcelado' ? 'pix' : meioChave === 'boleto_parcelado' ? 'boleto' : meioChave;
+        for (const meioChave of [
+          'pix',
+          'pix_parcelado',
+          'dinheiro',
+          'boleto',
+          'boleto_parcelado',
+          'cartao',
+          'cartao_credito',
+          'cartao_debito',
+        ]) {
+          const chaveBusca =
+            meioChave === 'pix_parcelado' ? 'pix' : meioChave === 'boleto_parcelado' ? 'boleto' : meioChave;
           const resV4 = obterResolucaoPadraoParaMeio(chaveBusca);
           if (resV4.configurado && resV4.modoPreenchimento === 'automatico' && resV4.contaRecebimentoId) {
             const conta = (contasFinanceirasV4Ativas || []).find((c) => c.id === resV4.contaRecebimentoId && c.ativa);
@@ -1182,11 +1141,6 @@ const PatientOrcamentos = ({ patient }: Props) => {
           }
         }
 
-        // Sincronização financeira IDEMPOTENTE por obrigacaoId (Req 11 & 13):
-        // - Preserva integralmente recebimentos já pagos e despesas vinculadas
-        // - Distingue receber paciente, cartão autorizado/operadora, financeira Capim e parceria
-        // - Integra contas padrão V4 sem inventar conta quando não configurada
-        // - Nunca marca conciliação bancária automaticamente
         const planoSync = planejarSincronizacaoFinanceiraIdempotente({
           orcamento: { ...orcamentoFinal, status: 'aprovado' },
           propostaAprovada: condicaoEscolhidaObj?.propostaV3
@@ -1197,56 +1151,182 @@ const PatientOrcamentos = ({ patient }: Props) => {
           operadoras,
           operadoraPadrao,
           contasPadraoPorMeio,
+          permitirNaoAprovado: true,
         });
 
-        for (const remId of planoSync.removerIds) {
-          try {
-            await deleteTransacao(remId);
-          } catch (e) {
-            console.error('Erro ao remover obrigação desatualizada:', e);
-          }
-        }
-
-        for (const upd of planoSync.atualizar) {
-          try {
-            if (updateTransacao) {
-              await updateTransacao(upd.transacaoId, upd.payloadTransacao);
-            }
-          } catch (e) {
-            console.error('Erro ao atualizar obrigação financeira:', e);
-          }
-        }
-
-        for (const ins of planoSync.inserir) {
-          await addTransacao(ins.payloadTransacao);
-        }
-
-        const totalRecebidasAgora = planoSync.inserir.filter((i) => i.obrigacao.contaComoCaixaRecebido).length;
-        const totalProgramadas = planoSync.inserir.length + planoSync.atualizar.length - totalRecebidasAgora;
-
-        if (totalRecebidasAgora > 0) {
-          toast.success(
-            `Orçamento aprovado! ${totalRecebidasAgora} recebimento(s) confirmado(s) no Caixa e ${totalProgramadas} obrigação(ões) programada(s).`
-          );
-        } else {
-          toast.success(
-            `Orçamento aprovado em Vendas! ${planoSync.inserir.length + planoSync.atualizar.length} obrigação(ões) sincronizada(s) sem duplicidade.`
-          );
-        }
-      } else {
-        toast.success('Orçamento aprovado e contabilizado em Vendas (fechado) com sucesso!');
+        transacoesParaRpc = [
+          ...planoSync.inserir.map((i) => i.payloadTransacao),
+          ...planoSync.atualizar.map((u) => u.payloadTransacao),
+        ];
+        removerIdsParaRpc = planoSync.removerIds || [];
       }
 
+      // ETAPA 1 (ATÔMICA NO POSTGRESQL): Aprova orçamento + paciente + financeiro na MESMA transação!
+      const resAprov = await aprovarOrcamentoAtomico({
+        orcamentoId: o.id,
+        formasPagamento: formasAtualizadas ?? null,
+        condicaoEscolhida: condicaoEscolhidaObj ?? null,
+        desconto: descontoFinal,
+        total: totalFinal,
+        snapshotAprovacao: {
+          origem: 'aprovacao_administrativa',
+          totalFinal,
+          desconto: descontoFinal,
+          condicaoEscolhida: condicaoEscolhidaObj ?? null,
+          isIntegralParceria,
+          confirmadoEm: new Date().toISOString(),
+        },
+        lancarFinanceiro,
+        transacoes: transacoesParaRpc,
+        removerObrigacoesIds: removerIdsParaRpc,
+      });
+
+      // ZERO FALSO SUCESSO: se o banco rejeitou, interrompe IMEDIATAMENTE, mantém modal e dados preenchidos!
+      if (!resAprov.ok || !resAprov.data || resAprov.data.status !== 'aprovado') {
+        const msgErro =
+          resAprov.erro ||
+          'Não foi possível confirmar a aprovação do orçamento no banco de dados. Tente novamente.';
+        setErroAprovacaoMsg(msgErro);
+        toast.error('Aprovação não concluída', { description: msgErro });
+        return false;
+      }
+
+      // Atualiza estado local com confirmação real do banco
+      orcamentoFinal = {
+        ...orcamentoFinal,
+        status: 'aprovado',
+        aprovadoEm: resAprov.data.aprovado_em || new Date().toISOString(),
+        total: Number(resAprov.data.total ?? totalFinal),
+        desconto: Number(resAprov.data.desconto ?? descontoFinal),
+      };
+
+      // Atualiza cache de transações imediatamente após commit atômico
+      if (lancarFinanceiro && reloadTransacoes) {
+        try {
+          await reloadTransacoes();
+        } catch (_) {}
+      }
+
+      // ETAPA 2 (SOMENTE QUANDO SOLICITADO — botão "Aprovar e Gerar Contrato" — e APÓS aprovação confirmada no DB!)
+      let contratoGeradoComSucesso = false;
+      let erroContrato: string | null = null;
+
       if (abrirContratoApos) {
+        try {
+          const tituloNorm = String(orcamentoFinal.titulo || '')
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '');
+          const modeloContrato =
+            tituloNorm.includes('lente') || tituloNorm.includes('faceta') || tituloNorm.includes('resina')
+              ? 'lentes_resina'
+              : tituloNorm.includes('canal') || tituloNorm.includes('endodont')
+                ? 'endodontia'
+                : 'geral';
+
+          const resContrato = await gerarContratoDoOrcamentoAprovado({
+            orcamento: orcamentoFinal,
+            patient: patient || { id: orcamentoFinal.pacienteId, nome: orcamentoFinal.pacienteNome },
+            configuracoes,
+            configContrato,
+            modeloId: modeloContrato,
+          });
+
+          if (resContrato && resContrato.ok && resContrato.contratoId) {
+            const resVinc = await vincularContratoOrcamento(
+              orcamentoFinal.id,
+              resContrato.contratoId,
+              resContrato.contratoToken
+            );
+
+            if (!resVinc.ok) {
+              erroContrato = resVinc.erro || 'Contrato gerado, mas falhou ao vincular ao orçamento.';
+            } else {
+              orcamentoFinal.contratoId = resContrato.contratoId;
+              orcamentoFinal.contratoToken = resContrato.contratoToken;
+              contratoGeradoComSucesso = true;
+
+              if (resContrato.snapshot) {
+                try {
+                  const docExistente = (documentos || []).find(
+                    (d) =>
+                      d.tipo === 'contrato' &&
+                      !d.assinadoEm &&
+                      (d.orcamentoId === orcamentoFinal.id ||
+                        (d.itens as any)?.orcamentoId === orcamentoFinal.id ||
+                        d.identificador === resContrato.contratoId)
+                  );
+                  if (docExistente && salvarDocumento) {
+                    await salvarDocumento({
+                      id: docExistente.id,
+                      identificador: resContrato.contratoId,
+                      pacienteId: patient?.id,
+                      pacienteNome: patient?.nome,
+                      tipo: 'contrato',
+                      titulo:
+                        docExistente.titulo || `Contrato Odontológico - Orçamento #${orcamentoFinal.id.slice(0, 8)}`,
+                      itens: resContrato.snapshot as any,
+                    });
+                  }
+                } catch (errSyncDoc) {
+                  console.warn('[PatientOrcamentos] Sincronização de documento clínico pendente:', errSyncDoc);
+                }
+              }
+            }
+          } else {
+            erroContrato = resContrato?.error || 'Falha ao gerar o contrato digital.';
+          }
+        } catch (errC: any) {
+          console.error('Erro na geração do contrato após aprovação confirmada:', errC);
+          erroContrato = errC?.message || 'Erro inesperado ao gerar o contrato.';
+        }
+      }
+
+      // Mensagem honesta refletindo o estado real persistido (nunca falso sucesso completo se contrato falhou!)
+      if (abrirContratoApos && erroContrato) {
+        toast.warning('Orçamento aprovado no banco, mas o contrato não foi finalizado', {
+          description: `${erroContrato} Clique em "Gerar Contrato" no orçamento aprovado para concluir sem duplicar a aprovação.`,
+        });
+      } else if (isIntegralParceria) {
+        toast.success(
+          contratoGeradoComSucesso
+            ? 'Orçamento por Parceria aprovado e contrato gerado! Compensação registrada sem movimentação bancária.'
+            : 'Orçamento por Parceria aprovado em Vendas! Compensação não monetária registrada (entrada bancária R$ 0,00).'
+        );
+      } else if (lancarFinanceiro) {
+        const ins = resAprov.data.transacoes_inseridas || 0;
+        const upd = resAprov.data.transacoes_atualizadas || 0;
+        toast.success(
+          contratoGeradoComSucesso
+            ? `Orçamento aprovado, contrato gerado e ${ins + upd} obrigação(ões) sincronizada(s) no financeiro!`
+            : `Orçamento aprovado em Vendas! ${ins + upd} obrigação(ões) sincronizada(s) sem duplicidade.`
+        );
+      } else {
+        toast.success(
+          resAprov.data.ja_estava_aprovado
+            ? 'Orçamento já estava aprovado no banco de dados (nenhuma duplicidade gerada).'
+            : 'Orçamento aprovado e contabilizado em Vendas com sucesso!'
+        );
+      }
+
+      // Fecha modal SOMENTE após aprovação realmente confirmada no banco
+      setAprovandoOrcamento(null);
+      setErroAprovacaoMsg(null);
+
+      if (abrirContratoApos && contratoGeradoComSucesso) {
         setContratoOrcamento(orcamentoFinal);
         setContratoModalOpen(true);
       }
+      return true;
     } catch (err: any) {
-      console.error('Erro ao aprovar orçamento:', err);
-      toast.error('Erro ao aprovar orçamento ou lançar parcelas: ' + (err?.message || 'Verifique os dados.'));
+      console.error('Erro inesperado ao aprovar orçamento:', err);
+      const msg = err?.message || 'Erro de conexão ou banco de dados. Tente novamente.';
+      setErroAprovacaoMsg(msg);
+      toast.error('Erro ao aprovar orçamento', { description: msg });
+      return false;
     } finally {
+      aprovacaoEmAndamentoRef.current = false;
       setLancandoFinanceiro(false);
-      setAprovandoOrcamento(null);
     }
   };
 
@@ -3256,10 +3336,19 @@ const PatientOrcamentos = ({ patient }: Props) => {
                       variant={o?.status === 'aprovado' ? 'default' : 'outline'}
                       className={o?.status === 'aprovado' ? 'bg-primary text-primary-foreground hover:bg-primary/90 gap-1.5' : 'gap-1.5'}
                       onClick={() => {
+                        if (o?.status !== 'aprovado') {
+                          toast.info('Aprove o orçamento primeiro para gerar o contrato formal sem inconsistências.');
+                          handleIniciarAprovacao(o);
+                          return;
+                        }
                         setContratoOrcamento(o);
                         setContratoModalOpen(true);
                       }}
-                      title="Gerar contrato formal com base neste orçamento"
+                      title={
+                        o?.status === 'aprovado'
+                          ? 'Gerar contrato formal com base neste orçamento aprovado'
+                          : 'Requer aprovação prévia antes de emitir contrato'
+                      }
                     >
                       <FileSignature className="h-4 w-4" /> Gerar Contrato
                     </Button>
@@ -4295,8 +4384,10 @@ const PatientOrcamentos = ({ patient }: Props) => {
           }}
           onAprovar={async (orcamentoAtualizado, lancarFin, darBaixa) => {
             setDarBaixaImediataAprovacao(darBaixa);
-            await handleConfirmarAprovacao(orcamentoAtualizado, lancarFin);
-            setApresentarOrcamento(null);
+            const ok = await handleConfirmarAprovacao(orcamentoAtualizado, lancarFin);
+            if (ok) {
+              setApresentarOrcamento(null);
+            }
           }}
           onGerarContrato={(o) => {
             setContratoOrcamento(o);
@@ -4309,7 +4400,15 @@ const PatientOrcamentos = ({ patient }: Props) => {
 
       {/* Diálogo de Aprovação com Seleção e Flexibilização de Condição para Contrato */}
       {aprovandoOrcamento && (
-        <Dialog open={!!aprovandoOrcamento} onOpenChange={(open) => !open && setAprovandoOrcamento(null)}>
+        <Dialog
+          open={!!aprovandoOrcamento}
+          onOpenChange={(open) => {
+            if (!open && !lancandoFinanceiro) {
+              setAprovandoOrcamento(null);
+              setErroAprovacaoMsg(null);
+            }
+          }}
+        >
           <DialogContent className="max-w-2xl w-full max-h-[90vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2 text-base sm:text-lg">
@@ -4324,6 +4423,65 @@ const PatientOrcamentos = ({ patient }: Props) => {
                 <span className="font-mono text-[11px]">#{aprovandoOrcamento.id ? aprovandoOrcamento.id.slice(0, 8).toUpperCase() : ''}</span>
               </div>
             </DialogHeader>
+
+            {!podeAprovarOrcamentos && (
+              <div className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-300 flex items-start gap-2">
+                <Lock className="h-4 w-4 shrink-0 mt-0.5 text-amber-600" />
+                <div>
+                  <p className="font-bold">Permissão administrativa necessária</p>
+                  <p className="text-[11px] opacity-90">
+                    Seu usuário atual não possui perfil <strong>Administrador</strong> nem a permissão <strong>Aprovar Orçamentos</strong>. Solicite ao titular da clínica a habilitação em <em>Configurações &gt; Equipe</em> ou utilize o link público oficial com o paciente.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {erroAprovacaoMsg && (
+              <div
+                className="rounded-lg border border-rose-500/60 bg-rose-500/10 p-3 text-xs text-rose-800 dark:text-rose-200 flex items-start gap-2"
+                role="alert"
+                data-testid="erro-aprovacao-orcamento"
+              >
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-rose-600" />
+                <div className="space-y-0.5">
+                  <p className="font-bold">Aprovação não concluída — status mantido sem alterações</p>
+                  <p className="text-[11px]">{erroAprovacaoMsg}</p>
+                  <p className="text-[10.5px] opacity-80">
+                    Os dados preenchidos foram preservados. Corrija o motivo acima e tente novamente com segurança.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {(() => {
+              const condSel =
+                condicaoAprovacaoEmEdicao ||
+                condicoesAprovacao.find((c) => c.id === condicaoEscolhidaAprovacaoId) ||
+                condicoesAprovacao[0];
+              const formasP = condSel?.propostaV3?.formas?.filter((f) => (f.valorCentavos || 0) > 0) || [];
+              const ehParceriaTotal =
+                (formasP.length > 0 && formasP.every((f) => f.meio === 'parceria')) ||
+                String(condSel?.tipo || '').toLowerCase() === 'parceria';
+              if (!ehParceriaTotal) return null;
+              const valTotalParc = Number(condSel?.valorTotal ?? aprovandoOrcamento.total ?? 0);
+              return (
+                <div className="rounded-lg border border-blue-500/40 bg-blue-500/10 p-3 text-xs text-blue-900 dark:text-blue-200 space-y-1">
+                  <p className="font-bold flex items-center gap-1.5">
+                    <Handshake className="h-4 w-4 text-blue-600 shrink-0" />
+                    Compensação 100% por Parceria (Natureza Não Monetária)
+                  </p>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-[11px]">
+                    <div><span className="opacity-75 block">Total contratado</span><strong>{formatMoney(valTotalParc)}</strong></div>
+                    <div><span className="opacity-75 block">Compensado parceria</span><strong>{formatMoney(valTotalParc)}</strong></div>
+                    <div><span className="opacity-75 block">Entrada bancária</span><strong>R$ 0,00</strong></div>
+                    <div><span className="opacity-75 block">Saldo a receber</span><strong>R$ 0,00</strong></div>
+                  </div>
+                  <p className="text-[10.5px] opacity-85">
+                    Nenhuma conta bancária é exigida e nenhuma movimentação fictícia em caixa será gerada.
+                  </p>
+                </div>
+              );
+            })()}
 
             <div className="space-y-4 py-2">
               {/* Etapa 1: Seleção da Condição Fechada */}
@@ -5478,7 +5636,11 @@ const PatientOrcamentos = ({ patient }: Props) => {
                 variant="outline"
                 size="sm"
                 disabled={lancandoFinanceiro}
-                onClick={() => setAprovandoOrcamento(null)}
+                onClick={() => {
+                  setAprovandoOrcamento(null);
+                  setErroAprovacaoMsg(null);
+                }}
+                data-testid="btn-cancelar-aprovacao"
               >
                 Cancelar
               </Button>
@@ -5487,8 +5649,9 @@ const PatientOrcamentos = ({ patient }: Props) => {
                 size="sm"
                 disabled={lancandoFinanceiro}
                 onClick={() => prepararEConfirmarAprovacao(false, false)}
+                data-testid="btn-apenas-aprovar"
               >
-                Apenas Aprovar
+                {lancandoFinanceiro ? 'Processando...' : 'Apenas Aprovar'}
               </Button>
               <Button
                 variant="outline"
@@ -5496,6 +5659,7 @@ const PatientOrcamentos = ({ patient }: Props) => {
                 disabled={lancandoFinanceiro}
                 onClick={() => prepararEConfirmarAprovacao(true, false)}
                 className="border-emerald-500/40 text-emerald-600 hover:bg-emerald-500/10"
+                data-testid="btn-aprovar-financeiro"
               >
                 {lancandoFinanceiro ? 'Lançando...' : 'Aprovar + Financeiro'}
               </Button>
@@ -5504,9 +5668,10 @@ const PatientOrcamentos = ({ patient }: Props) => {
                 disabled={lancandoFinanceiro}
                 onClick={() => prepararEConfirmarAprovacao(true, true)}
                 className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold gap-1.5 shadow-sm"
+                data-testid="btn-aprovar-gerar-contrato"
               >
                 <FileSignature className="h-4 w-4" />
-                ✓ Aprovar e Gerar Contrato
+                {lancandoFinanceiro ? 'Processando...' : '✓ Aprovar e Gerar Contrato'}
               </Button>
             </DialogFooter>
           </DialogContent>

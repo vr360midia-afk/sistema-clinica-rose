@@ -16,6 +16,8 @@ const modulosDisponiveis = [
   { id: 'prontuarios', label: 'Prontuários e Anamneses' },
   { id: 'estoque', label: 'Estoque de Materiais' },
   { id: 'configuracoes', label: 'Configurações' },
+  { id: 'aprovar_orcamentos', label: 'Aprovar Orçamentos e Emitir Contratos' },
+  { id: 'admin', label: 'Perfil Administrador (Acesso Administrativo Pleno)' },
 ];
 
 const EquipeManager = () => {
@@ -33,6 +35,8 @@ const EquipeManager = () => {
     prontuarios: true,
     estoque: true,
     configuracoes: false,
+    aprovar_orcamentos: false,
+    admin: false,
   });
   const [adicionando, setAdicionando] = useState(false);
 

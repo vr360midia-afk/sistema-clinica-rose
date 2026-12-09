@@ -397,23 +397,29 @@ export function planejarSincronizacaoFinanceiraIdempotente(params: {
     );
 
     // Conta financeira V4: usa apenas conta explícita ou padrão configurada — NUNCA inventa conta!
-    const contaPadraoCfg = contasPadraoPorMeio?.[obr.meio] || contasPadraoPorMeio?.[obr.metodoTransacao] || null;
-    const contaFinanceiraId = obr.contaFinanceiraId || contaPadraoCfg?.id || undefined;
+    // REGRA PARCERIA: Compensações não monetárias NUNCA recebem conta bancária nem liquidação em caixa.
+    const isParceria = obr.meio === 'parceria';
+    const contaPadraoCfg = isParceria
+      ? null
+      : contasPadraoPorMeio?.[obr.meio] || contasPadraoPorMeio?.[obr.metodoTransacao] || null;
+    const contaFinanceiraId = isParceria ? undefined : (obr.contaFinanceiraId || contaPadraoCfg?.id || undefined);
 
     const payloadTransacao: Record<string, any> = {
       pacienteId: orcamento?.pacienteId || orcamento?.paciente_id || '',
       pacienteNome: orcamento?.pacienteNome || orcamento?.paciente_nome || '',
       valor: obr.valor,
       tipo: 'receita',
-      status: obr.statusTransacao,
+      status: isParceria ? 'parceria' : obr.statusTransacao,
       metodoPagamento: obr.metodoTransacao,
+      obrigacaoId: obr.obrigacaoId,
+      categoriaFinanceira: obr.categoriaFinanceira,
       data: new Date(`${dataLancamento}T12:00:00`),
       vencimento: new Date(`${dataVencIso}T12:00:00`),
-      dataLiquidacao: obr.contaComoCaixaRecebido ? `${dataLancamento}T12:00:00-03:00` : undefined,
+      dataLiquidacao: !isParceria && obr.contaComoCaixaRecebido ? `${dataLancamento}T12:00:00-03:00` : undefined,
       contaFinanceiraId,
       conciliado: false, // REGRA OBRIGATÓRIA: NUNCA marcar como conciliado automaticamente!
       descricao: obr.descricao,
-      categoria: obr.meio === 'parceria' ? 'Parceria' : 'Tratamentos',
+      categoria: isParceria ? 'Parceria' : 'Tratamentos',
       orcamentoId: orcamento?.id,
       parcelas: obr.parcelas,
       operadoraCartao: obr.operadoraId || undefined,

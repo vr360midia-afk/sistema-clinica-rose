@@ -9,6 +9,8 @@ export interface UserPermissions {
   prontuarios: boolean;
   estoque: boolean;
   configuracoes: boolean;
+  aprovar_orcamentos?: boolean;
+  admin?: boolean;
 }
 
 const defaultPermissions: UserPermissions = {
@@ -18,6 +20,19 @@ const defaultPermissions: UserPermissions = {
   prontuarios: true,
   estoque: true,
   configuracoes: true,
+  aprovar_orcamentos: true,
+  admin: true,
+};
+
+const defaultMemberPermissions: UserPermissions = {
+  pacientes: false,
+  agenda: false,
+  financeiro: false,
+  prontuarios: false,
+  estoque: false,
+  configuracoes: false,
+  aprovar_orcamentos: false,
+  admin: false,
 };
 
 export const usePermissoes = () => {
@@ -45,7 +60,7 @@ export const usePermissoes = () => {
         return {
           isOwner: false,
           permissoes: {
-            ...defaultPermissions,
+            ...defaultMemberPermissions,
             ...((row.permissoes as unknown) as Partial<UserPermissions>),
           },
         };
