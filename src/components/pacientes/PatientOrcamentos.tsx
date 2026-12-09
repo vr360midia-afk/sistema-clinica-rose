@@ -2615,12 +2615,12 @@ const PatientOrcamentos = ({ patient }: Props) => {
 
   return (
     <Card>
-      <CardHeader className="pb-3 flex flex-row items-center justify-between gap-2">
-        <CardTitle className="flex items-center gap-2 text-base sm:text-lg">
-          <ClipboardList className="h-5 w-5 text-primary" />
-          Orçamentos e planos de tratamento
+      <CardHeader className="pb-3 flex flex-row flex-wrap items-center justify-between gap-2">
+        <CardTitle className="flex items-center gap-2 text-base sm:text-lg min-w-0">
+          <ClipboardList className="h-5 w-5 text-primary shrink-0" />
+          <span className="truncate">Orçamentos</span>
         </CardTitle>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 shrink-0">
           <Button
             size="sm"
             variant="outline"
@@ -2906,17 +2906,17 @@ const PatientOrcamentos = ({ patient }: Props) => {
                   </div>
                 )}
 
-                {/* Barra compacta de ações do cartão (ações essenciais + Detalhes + Menu Mais) */}
+                {/* Barra compacta de ações do cartão (ações essenciais + Detalhes + Menu Mais em linha limpa) */}
                 <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-border/50">
                   <Button
                     type="button"
                     size="sm"
-                    className="h-10 px-3 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold shadow-2xs gap-1.5 text-xs flex-1 sm:flex-none"
+                    className="h-10 px-2.5 sm:px-3 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold shadow-2xs gap-1.5 text-xs flex-1 sm:flex-none min-w-[120px]"
                     onClick={() => setApresentarOrcamento(o)}
                     title="Apresentar este plano de tratamento ao paciente"
                   >
                     <Eye className="h-3.5 w-3.5 shrink-0" />
-                    <span>Apresentar ao Paciente</span>
+                    <span className="truncate">Apresentar ao Paciente</span>
                   </Button>
 
                   {!isAprovado && o?.status !== 'recusado' && (o?.status as string) !== 'cancelado' && (
@@ -2925,7 +2925,7 @@ const PatientOrcamentos = ({ patient }: Props) => {
                       size="sm"
                       variant="outline"
                       onClick={() => handleIniciarAprovacao(o)}
-                      className="h-10 px-3 text-xs font-semibold border-emerald-500/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10 gap-1"
+                      className="h-10 px-2.5 text-xs font-semibold border-emerald-500/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10 gap-1 shrink-0"
                     >
                       <Check className="h-3.5 w-3.5 shrink-0" />
                       <span>Aprovar</span>
@@ -2937,7 +2937,7 @@ const PatientOrcamentos = ({ patient }: Props) => {
                     size="sm"
                     variant="outline"
                     onClick={() => abrirEdicao(o)}
-                    className="h-10 px-3 text-xs gap-1"
+                    className="h-10 px-2.5 text-xs gap-1 shrink-0"
                     title="Editar orçamento"
                   >
                     <Pencil className="h-3.5 w-3.5 shrink-0" />
@@ -2952,7 +2952,7 @@ const PatientOrcamentos = ({ patient }: Props) => {
                     onClick={() =>
                       setDetalhesOrcamentoAberto((prev) => ({ ...prev, [o.id]: !prev[o.id] }))
                     }
-                    className="h-10 px-2.5 text-xs text-muted-foreground hover:text-foreground gap-1"
+                    className="h-10 px-2 text-xs text-muted-foreground hover:text-foreground gap-0.5 shrink-0"
                   >
                     <span>{detalhesAbertos ? 'Ocultar' : 'Detalhes'}</span>
                     {detalhesAbertos ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
@@ -2964,7 +2964,7 @@ const PatientOrcamentos = ({ patient }: Props) => {
                     variant="ghost"
                     data-testid={`btn-mais-orcamento-${o.id}`}
                     onClick={() => setSheetAcoesOrcamento(o)}
-                    className="h-10 w-10 p-0 ml-auto text-muted-foreground hover:text-foreground"
+                    className="h-10 w-9 p-0 text-muted-foreground hover:text-foreground shrink-0"
                     title="Mais ações do orçamento"
                     aria-label="Mais ações do orçamento"
                   >
@@ -3152,11 +3152,10 @@ const PatientOrcamentos = ({ patient }: Props) => {
                       setModoCriacaoModal('manual');
                       setPendenteSubstituirInteligente(null);
                     }}
-                    className={`flex items-center justify-center gap-1.5 rounded-lg py-2 px-3 text-xs font-semibold transition-all min-h-[38px] ${
-                      modoCriacaoModal === 'manual'
-                        ? 'bg-background text-foreground shadow-sm border border-border/70'
-                        : 'text-muted-foreground hover:text-foreground'
-                    }`}
+                    className={`flex items-center justify-center gap-1.5 rounded-lg py-2 px-3 text-xs font-semibold transition-all min-h-[38px] ${modoCriacaoModal === 'manual'
+                      ? 'bg-background text-foreground shadow-sm border border-border/70'
+                      : 'text-muted-foreground hover:text-foreground'
+                      }`}
                   >
                     <Pencil className="h-3.5 w-3.5" />
                     Criar manualmente
@@ -3165,11 +3164,10 @@ const PatientOrcamentos = ({ patient }: Props) => {
                     type="button"
                     data-testid="modo-criacao-inteligente"
                     onClick={() => setModoCriacaoModal('inteligente')}
-                    className={`flex items-center justify-center gap-1.5 rounded-lg py-2 px-3 text-xs font-semibold transition-all min-h-[38px] ${
-                      modoCriacaoModal === 'inteligente'
-                        ? 'bg-primary text-primary-foreground shadow-sm'
-                        : 'text-muted-foreground hover:text-foreground'
-                    }`}
+                    className={`flex items-center justify-center gap-1.5 rounded-lg py-2 px-3 text-xs font-semibold transition-all min-h-[38px] ${modoCriacaoModal === 'inteligente'
+                      ? 'bg-primary text-primary-foreground shadow-sm'
+                      : 'text-muted-foreground hover:text-foreground'
+                      }`}
                   >
                     <Sparkles className="h-3.5 w-3.5" />
                     Criar por texto ou áudio

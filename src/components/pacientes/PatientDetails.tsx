@@ -368,13 +368,13 @@ const PatientDetails = ({ patient, onClose, onEdit, onSchedule, onAddProcediment
           </button>
         </div>
 
-        {/* Barra de abas acessíveis (preserva [role="tab"] em todas as larguras sem cortar texto) */}
-        <TabsList className="flex overflow-x-auto w-full h-auto p-1 gap-1 border border-border bg-card/80 rounded-xl no-scrollbar justify-start">
+        {/* Barra de abas acessíveis (sr-only no mobile onde há o seletor nativo "Trocar", wrap limpo no tablet/desktop) */}
+        <TabsList className="sr-only sm:not-sr-only sm:!flex sm:!flex-wrap sm:!justify-start w-full !h-auto p-1.5 gap-1 border border-border bg-card/80 rounded-xl">
           {SECOES_PACIENTE.map((sec) => (
             <TabsTrigger
               key={sec.id}
               value={sec.id}
-              className="flex items-center gap-1.5 shrink-0 text-xs py-2 px-3 rounded-lg min-h-[40px] data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-xs"
+              className="flex items-center gap-1.5 shrink-0 text-xs py-2 px-3 rounded-lg min-h-[38px] data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-xs"
             >
               {sec.icon}
               <span>{sec.label}</span>

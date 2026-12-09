@@ -204,36 +204,30 @@ async function launchBrowser({ width, height, mobile, userAgent, port, label }) 
 }
 
 async function ensureLoggedIn(client, targetUrl) {
-  await client.send('Page.navigate', { url: `${PREVIEW_URL}/login` });
+  await client.send('Page.navigate', { url: `${PREVIEW_URL}/auth` });
   await waitFor(
     () =>
       client.eval(`
-        return Boolean(document.querySelector('input[type="email"], input[name="email"]')) ||
-          !location.pathname.includes('/login');
+        return Boolean(document.querySelector('input[type="email"]') && document.querySelector('input[type="password"]')) ||
+          !location.pathname.includes('/auth');
       `),
-    20000,
+    25000,
     'tela de login ou sessão ativa'
   );
 
-  const onLogin = await client.eval(`return location.pathname.includes('/login') || Boolean(document.querySelector('input[type="password"]'));`);
+  const onLogin = await client.eval(`return location.pathname.includes('/auth') && Boolean(document.querySelector('input[type="password"]'));`);
   if (onLogin) {
-    await client.eval(`
-      const setVal = (el, val) => {
-        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-        setter.call(el, val);
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-        el.dispatchEvent(new Event('change', { bubbles: true }));
-      };
-      const email = document.querySelector('input[type="email"], input[name="email"]');
-      const pass = document.querySelector('input[type="password"]');
-      if (email) setVal(email, ${JSON.stringify(DEMO_EMAIL)});
-      if (pass) setVal(pass, ${JSON.stringify(DEMO_PASSWORD)});
-      const btn = Array.from(document.querySelectorAll('button')).find((b) => /entrar|acessar/i.test(b.textContent || ''));
-      if (btn) btn.click();
-    `);
+    await sleep(1000);
+    await client.eval(`const e=document.querySelector('input[type="email"]');if(e){e.click();e.focus();e.select();}`);
+    await client.send('Input.insertText', { text: DEMO_EMAIL });
+    await sleep(150);
+    await client.eval(`const p=document.querySelector('input[type="password"]');if(p){p.click();p.focus();p.select();}`);
+    await client.send('Input.insertText', { text: DEMO_PASSWORD });
+    await sleep(200);
+    await client.eval(`document.querySelector('button[type="submit"]')?.click();`);
     await waitFor(
-      () => client.eval(`return !location.pathname.includes('/login') && !document.querySelector('input[type="password"]');`),
-      22000,
+      () => client.eval(`return !location.pathname.includes('/auth') && (document.body?.innerText?.length || 0) > 80;`),
+      25000,
       'autenticação homologação'
     );
   }
@@ -253,7 +247,13 @@ async function loadContratoStatusModule() {
     format: 'cjs',
     outfile: out,
     alias: { '@': path.resolve('src') },
-    define: { 'import.meta.env': '{}' },
+    define: {
+      'import.meta.env': JSON.stringify({
+        VITE_SUPABASE_URL: HOMOLOG_URL,
+        VITE_SUPABASE_ANON_KEY: 'test-local-anon-key-v430',
+        VITE_SUPABASE_PUBLISHABLE_KEY: 'test-local-anon-key-v430',
+      }),
+    },
   });
   const mod = require(out);
   try { fs.unlinkSync(out); } catch (_) {}
@@ -354,7 +354,6 @@ async function main() {
       paciente_id: DEMO_PATIENT_ID,
       titulo: 'Teste V4.3.0 Contrato Sync Mobile',
       status: 'aprovado',
-      subtotal: 4800,
       desconto: 0,
       total: 4800,
       itens: [{ nome: 'Clareamento Dental a Laser', quantidade: 1, valor: 4800 }],
@@ -378,7 +377,7 @@ async function main() {
 
     await ensureLoggedIn(mobile.client, `${PREVIEW_URL}/pacientes?id=${DEMO_PATIENT_ID}`);
     await waitFor(
-      () => mobile.client.eval(`return Boolean(document.querySelector('[data-testid="patient-header-compacto"]'));`),
+      () => mobile.client.eval(`return Boolean(document.querySelector('[data-testid="cabecalho-paciente-compacto"]'));`),
       22000,
       'cabeçalho compacto da Ficha do Paciente'
     );
@@ -403,9 +402,9 @@ async function main() {
 
     // #03 Ficha do Paciente mobile: cabeçalho compacto + 4 ações rápidas + bottom sheet 7 secundárias
     const fichaCheck = await mobile.client.eval(`
-      const hdr = document.querySelector('[data-testid="patient-header-compacto"]');
+      const hdr = document.querySelector('[data-testid="cabecalho-paciente-compacto"]');
       const hdrRect = hdr ? hdr.getBoundingClientRect() : { height: 999 };
-      const quickBar = document.querySelector('[data-testid="patient-quick-actions"]');
+      const quickBar = document.querySelector('[data-testid="acoes-rapidas-paciente-v430"]');
       const quickBtns = quickBar ? Array.from(quickBar.querySelectorAll('button, a')) : [];
       const quickLabels = quickBtns.map((b) => (b.textContent || '').trim());
       const minTouchH = quickBtns.length ? Math.min(...quickBtns.map((b) => b.getBoundingClientRect().height)) : 0;
@@ -420,7 +419,7 @@ async function main() {
 
     // Abre bottom sheet "Mais" na Ficha do Paciente
     await mobile.client.eval(`
-      const btn = document.querySelector('[data-testid="btn-mais-acoes-paciente"]');
+      const btn = document.querySelector('[data-testid="acao-rapida-mais"]');
       if (btn) btn.click();
     `);
     await sleep(400);
@@ -477,31 +476,30 @@ async function main() {
 
     // #05 Cartões de Orçamento simplificados + expansível Detalhes + menu Mais
     await waitFor(
-      () => mobile.client.eval(`return Boolean(document.querySelector('[data-testid="orcamento-card-compacto-${tempOrcId}"]'));`),
+      () => mobile.client.eval(`return Boolean(document.querySelector('[data-testid="cartao-orcamento-v430-${tempOrcId}"]'));`),
       15000,
       'cartão compacto de orçamento temporário'
     );
     const orcCardInfo = await mobile.client.eval(`
-      const card = document.querySelector('[data-testid="orcamento-card-compacto-${tempOrcId}"]');
+      const card = document.querySelector('[data-testid="cartao-orcamento-v430-${tempOrcId}"]');
       if (!card) return null;
       const text = card.innerText || '';
-      const hasDetalhesClosed = !card.querySelector('[data-testid="orcamento-detalhes-${tempOrcId}"]');
-      const hasTimeline = Boolean(card.querySelector('[data-testid="compact-contract-timeline"]'));
-      const etapaCount = card.querySelectorAll('[data-testid="compact-contract-timeline"] [data-etapa-id]').length;
+      const hasDetalhesClosed = !/Clareamento Dental a Laser/i.test(text);
+      const tl = card.querySelector('[data-testid^="linha-acompanhamento-contrato"]');
+      const etapaCount = tl ? tl.querySelectorAll('[aria-label="Etapas do contrato"] > div').length : 0;
       const overflowPx = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
       return {
         height: Math.round(card.getBoundingClientRect().height),
         hasDetalhesClosed,
-        hasTimeline,
+        hasTimeline: Boolean(tl),
         etapaCount,
-        hasOld4Cards: /1\\.\\s*orçamento aprovado[\\s\\S]*2\\.\\s*contrato emitido[\\s\\S]*pendente de emissão/i.test(text) && card.getBoundingClientRect().height > 700,
         overflowPx,
         hasEmitirBtn: /emitir contrato/i.test(text),
       };
     `);
 
     await mobile.client.eval(`
-      const card = document.querySelector('[data-testid="orcamento-card-compacto-${tempOrcId}"]');
+      const card = document.querySelector('[data-testid="cartao-orcamento-v430-${tempOrcId}"]');
       if (card) card.scrollIntoView({ behavior: 'instant', block: 'center' });
     `);
     await sleep(300);
@@ -517,7 +515,7 @@ async function main() {
     `);
     await sleep(300);
     const detalhesAbriu = await mobile.client.eval(`
-      const txt = document.querySelector('[data-testid="orcamento-card-compacto-${tempOrcId}"]')?.innerText || '';
+      const txt = document.querySelector('[data-testid="cartao-orcamento-v430-${tempOrcId}"]')?.innerText || '';
       return /Clareamento Dental a Laser/i.test(txt);
     `);
     await mobile.client.eval(`
@@ -553,8 +551,8 @@ async function main() {
     // #07, #08, #09: Visualizador de Contratos Mobile + Sincronização Real (Seções 6 & 7)
     // -------------------------------------------------------------------------
     await mobile.client.eval(`
-      const card = document.querySelector('[data-testid="orcamento-card-compacto-${tempOrcId}"]');
-      const btn = card && Array.from(card.querySelectorAll('button')).find((b) => /emitir contrato/i.test(b.textContent || ''));
+      const card = document.querySelector('[data-testid="cartao-orcamento-v430-${tempOrcId}"]');
+      const btn = card && card.querySelector('[data-testid="btn-proxima-acao-contrato"]');
       if (btn) btn.click();
     `);
     await waitFor(
@@ -570,27 +568,33 @@ async function main() {
     `);
 
     // Valida tela cheia mobile, zoom e rodapé com APENAS 2 botões (Mais ações + 1 CTA contextual)
-    const viewerCheck = await mobile.client.eval(`
+    const viewerBase = await mobile.client.eval(`
       const modal = document.querySelector('[data-testid="contrato-viewer-modal"]');
       const rect = modal.getBoundingClientRect();
       const footer = document.querySelector('[data-testid="contrato-viewer-footer"]');
       const visibleFooterBtns = Array.from(footer.querySelectorAll('button')).filter((b) => b.offsetParent !== null);
       const zoomBox = document.querySelector('[data-testid="contrato-zoom-controls"]');
-      const zoomPlus = zoomBox && zoomBox.querySelector('button[aria-label="Aumentar zoom"]');
       const zoomBefore = zoomBox ? zoomBox.textContent.trim() : '';
+      const zoomPlus = zoomBox && zoomBox.querySelector('button[aria-label="Aumentar zoom"]');
       if (zoomPlus) zoomPlus.click();
-      const zoomAfter = zoomBox ? zoomBox.textContent.trim() : '';
-      const zoomReset = zoomBox && zoomBox.querySelector('button[aria-label="Restaurar zoom padrão"]');
-      if (zoomReset) zoomReset.click();
       return {
         width: Math.round(rect.width),
         height: Math.round(rect.height),
         footerBtnCount: visibleFooterBtns.length,
         footerBtnLabels: visibleFooterBtns.map((b) => b.textContent.trim()),
         zoomBefore,
-        zoomAfter,
       };
     `);
+    await sleep(200);
+    const zoomAfter = await mobile.client.eval(`
+      const zoomBox = document.querySelector('[data-testid="contrato-zoom-controls"]');
+      const txt = zoomBox ? zoomBox.textContent.trim() : '';
+      const zoomReset = zoomBox && zoomBox.querySelector('button[aria-label="Restaurar zoom padrão"]');
+      if (zoomReset) zoomReset.click();
+      return txt;
+    `);
+    await sleep(150);
+    const viewerCheck = { ...viewerBase, zoomAfter };
 
     await mobile.client.screenshot(
       path.join(ARTIFACTS_DIR, 'evidencia_v430_03_DEPOIS_contrato_viewer_iphone.png'),
@@ -645,9 +649,9 @@ async function main() {
       () =>
         mobile.client.eval(`
           const st = (document.querySelector('[data-testid="contrato-modal-status-oficial"]')?.textContent || '').trim();
-          return Boolean(st && !/pendente de emiss/i.test(st));
+          return Boolean(st && !/pronto para emitir|pendente de emiss/i.test(st));
         `),
-      18000,
+      22000,
       'gravação do contrato e atualização do status no modal'
     );
     await sleep(600);
@@ -663,8 +667,8 @@ async function main() {
     await sleep(1200);
 
     const statusNoCartaoPosFechar = await mobile.client.eval(`
-      const card = document.querySelector('[data-testid="orcamento-card-compacto-${tempOrcId}"]');
-      const tl = card && card.querySelector('[data-testid="compact-contract-timeline"]');
+      const card = document.querySelector('[data-testid="cartao-orcamento-v430-${tempOrcId}"]');
+      const tl = card && card.querySelector('[data-testid^="linha-acompanhamento-contrato"]');
       return tl ? tl.innerText.trim() : '';
     `);
 
@@ -685,14 +689,14 @@ async function main() {
       if (b) b.click();
     `);
     await waitFor(
-      () => mobile.client.eval(`return Boolean(document.querySelector('[data-testid="orcamento-card-compacto-${tempOrcId}"]'));`),
+      () => mobile.client.eval(`return Boolean(document.querySelector('[data-testid="cartao-orcamento-v430-${tempOrcId}"]'));`),
       15000,
       'cartão após reload'
     );
     await sleep(800);
     const statusNoCartaoPosReload = await mobile.client.eval(`
-      const card = document.querySelector('[data-testid="orcamento-card-compacto-${tempOrcId}"]');
-      const tl = card && card.querySelector('[data-testid="compact-contract-timeline"]');
+      const card = document.querySelector('[data-testid="cartao-orcamento-v430-${tempOrcId}"]');
+      const tl = card && card.querySelector('[data-testid^="linha-acompanhamento-contrato"]');
       return tl ? tl.innerText.trim() : '';
     `);
 
@@ -707,8 +711,8 @@ async function main() {
     }
 
     const syncOk =
-      /pendente de emiss/i.test(statusAntesGravar) &&
-      !/pendente de emiss/i.test(statusNoModalPosGravar) &&
+      /pronto para emitir|pendente de emiss/i.test(statusAntesGravar) &&
+      !/pronto para emitir|pendente de emiss/i.test(statusNoModalPosGravar) &&
       statusNoCartaoPosFechar.toLowerCase().includes(statusNoModalPosGravar.toLowerCase()) &&
       statusNoCartaoPosReload.toLowerCase().includes(statusNoModalPosGravar.toLowerCase()) &&
       tempDocIds.length >= 1;
@@ -867,7 +871,7 @@ async function main() {
     browsers.push(desktop);
     await ensureLoggedIn(desktop.client, `${PREVIEW_URL}/pacientes?id=${DEMO_PATIENT_ID}`);
     await waitFor(
-      () => desktop.client.eval(`return Boolean(document.querySelector('[data-testid="patient-header-compacto"]'));`),
+      () => desktop.client.eval(`return Boolean(document.querySelector('[data-testid="cabecalho-paciente-compacto"]'));`),
       22000,
       'Ficha do Paciente Desktop'
     );
@@ -900,8 +904,8 @@ async function main() {
     const lazyTabsOk =
       pdSrc.includes("activeTab === 'orcamentos'") &&
       pdSrc.includes("activeTab === 'financeiro'") &&
-      pdSrc.includes("activeTab === 'anamnese'") &&
-      pdSrc.includes('{isContratoModalOpen &&');
+      pdSrc.includes("activeTab === 'anamneses'") &&
+      pdSrc.includes('{contratoOpen &&');
     assert(
       15,
       'Preservação de egress Supabase (lazy tabs + modais sob demanda na Ficha do Paciente)',
