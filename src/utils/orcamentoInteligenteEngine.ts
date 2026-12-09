@@ -394,7 +394,8 @@ export function extrairValorCentavosDaFrase(
   }
 
   // Expressão por extenso pura (ex.: "cinco mil e quinhentos", "mil", "setecentos e cinquenta")
-  const tokens = norm.split(/\s+/);
+  const normSemPontuacao = norm.replace(/([a-z])([.,;:!?]+)/g, '$1 ').replace(/\s+/g, ' ').trim();
+  const tokens = normSemPontuacao.split(/\s+/);
   let melhorSeq = '';
   let seqAtual: string[] = [];
   for (let i = 0; i < tokens.length; i++) {
@@ -737,16 +738,16 @@ export function interpretarFrequenciaPtBr(trecho: string): FrequenciaInterpretad
       norm
     )
   ) {
-    return { frequencia: '15_dias', descricao: 'A cada 15 dias' };
+    return { frequencia: 'a_cada_15_dias', descricao: 'A cada 15 dias' };
   }
   if (/\b(?:a\s+cada\s+(?:10|dez)\s+dias?|de\s+(?:10|dez)\s+em\s+(?:10|dez)\s+dias?)\b/.test(norm)) {
-    return { frequencia: '10_dias', descricao: 'A cada 10 dias' };
+    return { frequencia: 'a_cada_10_dias', descricao: 'A cada 10 dias' };
   }
   if (/\b(?:a\s+cada\s+(?:20|vinte)\s+dias?|de\s+(?:20|vinte)\s+em\s+(?:20|vinte)\s+dias?)\b/.test(norm)) {
-    return { frequencia: '20_dias', descricao: 'A cada 20 dias' };
+    return { frequencia: 'a_cada_20_dias', descricao: 'A cada 20 dias' };
   }
   if (/\b(?:a\s+cada\s+(?:30|trinta)\s+dias?|de\s+(?:30|trinta)\s+em\s+(?:30|trinta)\s+dias?)\b/.test(norm)) {
-    return { frequencia: '30_dias', descricao: 'A cada 30 dias (fixos)' };
+    return { frequencia: 'a_cada_30_dias', descricao: 'A cada 30 dias (fixos)' };
   }
 
   // Intervalo personalizado: "a cada 12 dias", "de 14 em 14 dias", "intervalo de 25 dias"
@@ -760,12 +761,12 @@ export function interpretarFrequenciaPtBr(trecho: string): FrequenciaInterpretad
     if (dias && dias >= 1 && dias <= 180) {
       const d = Math.round(dias);
       if (d === 7) return { frequencia: 'semanal', descricao: 'Semanal' };
-      if (d === 10) return { frequencia: '10_dias', descricao: 'A cada 10 dias' };
-      if (d === 15) return { frequencia: '15_dias', descricao: 'A cada 15 dias' };
-      if (d === 20) return { frequencia: '20_dias', descricao: 'A cada 20 dias' };
-      if (d === 30) return { frequencia: '30_dias', descricao: 'A cada 30 dias (fixos)' };
+      if (d === 10) return { frequencia: 'a_cada_10_dias', descricao: 'A cada 10 dias' };
+      if (d === 15) return { frequencia: 'a_cada_15_dias', descricao: 'A cada 15 dias' };
+      if (d === 20) return { frequencia: 'a_cada_20_dias', descricao: 'A cada 20 dias' };
+      if (d === 30) return { frequencia: 'a_cada_30_dias', descricao: 'A cada 30 dias (fixos)' };
       return {
-        frequencia: 'personalizado',
+        frequencia: 'personalizado_dias',
         intervaloDiasPersonalizado: d,
         descricao: `A cada ${d} dias`,
       };
@@ -1035,18 +1036,21 @@ function interpretarBlocoProposta(params: {
   }
 
   // Desconto explícito no texto ("desconto de quinhentos reais", "desconto de 10%", "10% de desconto", "com 500 de desconto")
+  let textoSemDesconto = textoBloco;
   const mDescPos = textoBloco.match(
-    /(?:desconto\s+(?:de\s+)?([^,.;]+?)(?=,|\.|;|\be\b|\bcom\b|\bno\b|\bem\b|$)|([^,.;]+?)\s+de\s+desconto)/i
+    /(?:com\s+)?(?:desconto\s+(?:de\s+)?([^,.;]+?)(?=,|\.|;|\be\b|\bcom\b|\bno\b|\bem\b|$)|([^,.;]+?)\s+de\s+desconto)/i
   );
   if (mDescPos) {
     const rawDesc = (mDescPos[1] || mDescPos[2] || '').trim();
     const percDesc = extrairPercentualDaFrase(rawDesc);
     if (percDesc != null && percDesc > 0 && valorBase > 0) {
       descontoCentavos = calcularValorCentavosPorPercentual(valorBase, percDesc);
+      textoSemDesconto = textoBloco.replace(mDescPos[0], ' ').replace(/\s+/g, ' ').trim();
     } else {
       const valDesc = extrairValorCentavosDaFrase(rawDesc);
       if (valDesc && valDesc.centavos > 0) {
         descontoCentavos = Math.min(valorBase > 0 ? valorBase : valDesc.centavos, valDesc.centavos);
+        textoSemDesconto = textoBloco.replace(mDescPos[0], ' ').replace(/\s+/g, ' ').trim();
       }
     }
   }
@@ -1110,7 +1114,7 @@ function interpretarBlocoProposta(params: {
       finalidade: 'entrada',
       modoValor: 'manual',
       valorCentavos: valEntrada,
-      situacao: /\b(?:pendente|a\s+vencer|nao\s+pagou)\b/.test(norm) ? 'pendente' : 'recebido',
+      situacao: /\b(?:pendente|a\s+vencer|nao\s+pagou)\b/.test(norm) ? 'a_vencer' : 'recebido',
       dataPrevista: hojeIso,
       dataRecebimento: /\b(?:pendente|a\s+vencer|nao\s+pagou)\b/.test(norm) ? null : hojeIso,
       contaFinanceiraId: meioEntrada === 'parceria' ? null : contaEnt?.id || null,
@@ -1129,7 +1133,7 @@ function interpretarBlocoProposta(params: {
       intervaloDiasPersonalizado: freqGlobal?.intervaloDiasPersonalizado || null,
       dataPrevista: dataSaldo,
       diaVencimento: dataGlobal?.diaFixo || null,
-      situacao: isMeioPagamentoDiretoClinica(meioSaldo) ? 'pendente' : undefined,
+      situacao: isMeioPagamentoDiretoClinica(meioSaldo) ? 'a_vencer' : undefined,
     });
     const prop = montarPropostaCanonica({
       indiceProposta,
@@ -1157,7 +1161,7 @@ function interpretarBlocoProposta(params: {
   }
 
   // 4. Segmentação inteligente das cláusulas de pagamento (ex.: "2 mil no PIX, mil em dinheiro e o restante em 4x no cartão")
-  const segmentos = segmentarClausulasPagamento(textoBloco);
+  const segmentos = segmentarClausulasPagamento(textoSemDesconto);
   const formas: FormaPagamentoComposicao[] = [];
   let ultimoMeioDireto: MeioPagamentoCanonico | null = null;
   let dataEntradaIso: string | null = null;
@@ -1203,12 +1207,18 @@ function interpretarBlocoProposta(params: {
       }
     }
 
-    // Detecta "4 parcelas de setecentos e cinquenta" (valor por parcela × quantidade!)
+    // Detecta "4 parcelas de setecentos e cinquenta" (valor por parcela × quantidade!), ignorando "parcelas de quinze em quinze dias"
     let valorExtraidoCentavos: number | null = null;
     const mParcDe = seg.match(
       /(?:\d{1,2}|[a-z]+)\s+(?:parcelas?|vezes|x)\s+(?:mensais\s+|quinzenais\s+|semanais\s+)?de\s+([^,.;]+)/i
     );
-    if (mParcDe && mParcDe[1] && qtdParcelas && qtdParcelas >= 1) {
+    if (
+      mParcDe &&
+      mParcDe[1] &&
+      qtdParcelas &&
+      qtdParcelas >= 1 &&
+      !/\bem\s+\S+\s+dias?\b|\bdias?\b/i.test(normalizarTextoBusca(mParcDe[1]))
+    ) {
       const valParcela = extrairValorCentavosDaFrase(mParcDe[1]);
       if (valParcela && valParcela.centavos > 0) {
         valorExtraidoCentavos = valParcela.centavos * qtdParcelas;
@@ -1220,11 +1230,12 @@ function interpretarBlocoProposta(params: {
     }
 
     if (valorExtraidoCentavos == null && !isSaldoResidual) {
-      // Remove prefixo "tratamento de 5 mil" se estiver grudado no mesmo segmento antes da vírgula
-      const semPrefixoTrat = trechoParaValor.replace(
-        /^(?:tratamento|or[cç]amento|plano)\s+de\s+[^,.;]+?\s+(?:com\s+|sendo\s+)?/i,
-        ''
-      );
+      // Remove prefixo "tratamento de 5 mil" e cláusulas de frequência ("de quinze em quinze dias") antes de extrair valor monetário
+      const semPrefixoTrat = trechoParaValor
+        .replace(/^(?:tratamento|or[cç]amento|plano)\s+de\s+[^,.;]+?\s+(?:com\s+|sendo\s+)?/i, '')
+        .replace(/\bde\s+(?:\d+|quinze|dez|vinte|trinta)\s+em\s+(?:\d+|quinze|dez|vinte|trinta)\s+dias?\b/gi, ' ')
+        .replace(/\ba\s+cada\s+(?:\d+|[a-z]+)\s+dias?\b/gi, ' ')
+        .replace(/\b(?:comecando|começando|a\s+partir\s+do?)\s+dia\s+[^,.;]+/gi, ' ');
       const val = extrairValorCentavosDaFrase(semPrefixoTrat);
       if (val && val.centavos > 0) {
         valorExtraidoCentavos = val.centavos;
@@ -1291,7 +1302,7 @@ function interpretarBlocoProposta(params: {
         valorRecebidoCentavos = valorEntradaParcialRecebidoCentavos;
         dataRecebimento = hojeIso;
       } else if (isPendenteExplicito && !isQuitadoExplicito) {
-        situacao = 'pendente';
+        situacao = 'a_vencer';
         valorRecebidoCentavos = 0;
         dataRecebimento = null;
       } else {
@@ -1301,7 +1312,7 @@ function interpretarBlocoProposta(params: {
       }
       dataEntradaIso = dataSeg?.dataIso || hojeIso;
     } else if (isMeioPagamentoDiretoClinica(meio)) {
-      situacao = isQuitadoExplicito && !qtdParcelas ? 'recebido' : 'pendente';
+      situacao = isQuitadoExplicito && !qtdParcelas ? 'recebido' : 'a_vencer';
       dataRecebimento = situacao === 'recebido' ? dataSeg?.dataIso || hojeIso : null;
     }
 
@@ -1870,7 +1881,7 @@ function aplicarAlteracaoIncremental(params: {
     const fEnt = alvo.formas[idxEnt];
     if (fEnt && isMeioPagamentoDiretoClinica(fEnt.meio)) {
       const querPendente = /\b(?:pendente|a\s+vencer)\b/.test(norm);
-      const novaSit: SituacaoPagamentoCanonico = querPendente ? 'pendente' : 'recebido';
+      const novaSit: SituacaoPagamentoCanonico = querPendente ? 'a_vencer' : 'recebido';
       const antesLabel = obterLabelSituacao(fEnt.situacao);
       const novasFormas = alvo.formas.map((f, i) =>
         i === idxEnt
@@ -1982,24 +1993,17 @@ function aplicarAlteracaoIncremental(params: {
     const fAlvo = alvo.formas[idxRestante];
     if (fAlvo) {
       const antesFreq = fAlvo.frequencia || 'mensal';
-      const parcelasAtualizadas = gerarParcelasForma({
-        formaId: fAlvo.id,
-        obrigacaoIdBase: fAlvo.obrigacaoId,
-        meio: fAlvo.meio,
-        valorCentavos: fAlvo.valorCentavos,
-        quantidadeParcelas: fAlvo.quantidadeParcelas,
-        dataBaseIso: fAlvo.dataPrevista || hojeIso,
-        frequencia: novaFreq.frequencia,
-        intervaloDiasPersonalizado: novaFreq.intervaloDiasPersonalizado || null,
-        diaVencimento: fAlvo.diaVencimento || null,
-        situacaoPadrao: fAlvo.situacao,
-        parcelasExistentes: fAlvo.parcelas,
-        preservarDatasManuais: true,
-      });
-      const formaAtualizada = aplicarAjusteCentavosUltimaParcela({
+      const formaBaseNovaFreq: FormaPagamentoComposicao = {
         ...fAlvo,
         frequencia: novaFreq.frequencia,
         intervaloDiasPersonalizado: novaFreq.intervaloDiasPersonalizado || null,
+      };
+      const parcelasAtualizadas = gerarParcelasForma(formaBaseNovaFreq, fAlvo.parcelas, {
+        preservarManuais: true,
+        recalcularDatasAutomaticas: true,
+      });
+      const formaAtualizada = aplicarAjusteCentavosUltimaParcela({
+        ...formaBaseNovaFreq,
         parcelas: parcelasAtualizadas,
       });
       alvo = {
@@ -2020,24 +2024,17 @@ function aplicarAlteracaoIncremental(params: {
     const fAlvo = alvo.formas[idxRestante];
     if (fAlvo) {
       const antesData = fAlvo.dataPrevista ? formatarDataIsoParaBr(fAlvo.dataPrevista) : 'Não definida';
-      const parcelasAtualizadas = gerarParcelasForma({
-        formaId: fAlvo.id,
-        obrigacaoIdBase: fAlvo.obrigacaoId,
-        meio: fAlvo.meio,
-        valorCentavos: fAlvo.valorCentavos,
-        quantidadeParcelas: fAlvo.quantidadeParcelas,
-        dataBaseIso: novaData.dataIso,
-        frequencia: fAlvo.frequencia || 'mensal',
-        intervaloDiasPersonalizado: fAlvo.intervaloDiasPersonalizado || null,
-        diaVencimento: novaData.diaFixo || null,
-        situacaoPadrao: fAlvo.situacao,
-        parcelasExistentes: fAlvo.parcelas,
-        preservarDatasManuais: true,
-      });
-      const formaAtualizada = aplicarAjusteCentavosUltimaParcela({
+      const formaBaseNovaData: FormaPagamentoComposicao = {
         ...fAlvo,
         dataPrevista: novaData.dataIso,
         diaVencimento: novaData.diaFixo || fAlvo.diaVencimento || null,
+      };
+      const parcelasAtualizadas = gerarParcelasForma(formaBaseNovaData, fAlvo.parcelas, {
+        preservarManuais: true,
+        recalcularDatasAutomaticas: true,
+      });
+      const formaAtualizada = aplicarAjusteCentavosUltimaParcela({
+        ...formaBaseNovaData,
         parcelas: parcelasAtualizadas,
       });
       alvo = {
