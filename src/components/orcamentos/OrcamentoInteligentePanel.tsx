@@ -122,6 +122,7 @@ export const OrcamentoInteligentePanel: React.FC<OrcamentoInteligentePanelProps>
 
   const [expandido, setExpandido] = useState(true);
   const [modo, setModo] = useState<ModoOrcamentoInteligente>(modoInicial);
+  const [propostaAlvoAlteracaoId, setPropostaAlvoAlteracaoId] = useState<string | null>(null);
   const [texto, setTexto] = useState('');
   const [origemTexto, setOrigemTexto] = useState<'texto' | 'audio'>('texto');
   const [processando, setProcessando] = useState(false);
@@ -143,7 +144,12 @@ export const OrcamentoInteligentePanel: React.FC<OrcamentoInteligentePanelProps>
         descontoAtualCentavos,
         itensAtuais,
         propostasAtuais,
-        propostaAtivaId,
+        propostaAtivaId:
+          modo === 'alterar'
+            ? propostaAlvoAlteracaoId ||
+              propostasAtuais.find((p) => p.formas.some((f) => f.finalidade === 'entrada'))?.id ||
+              propostaAtivaId
+            : propostaAtivaId,
         procedimentosCatalogo,
         resolverContaPadrao,
       });
@@ -302,6 +308,35 @@ export const OrcamentoInteligentePanel: React.FC<OrcamentoInteligentePanelProps>
               )}
             </div>
             <p className="text-[11px] text-muted-foreground">{modoDescricao}</p>
+            {modo === 'alterar' && propostasAtuais.length > 1 && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5" data-testid="oi-seletor-proposta-alvo">
+                <span className="text-[11px] text-muted-foreground font-medium">Proposta a ajustar:</span>
+                {propostasAtuais.map((p, idx) => {
+                  const ativo =
+                    (propostaAlvoAlteracaoId ||
+                      propostasAtuais.find((x) => x.formas.some((f) => f.finalidade === 'entrada'))?.id ||
+                      propostaAtivaId ||
+                      propostasAtuais[0]?.id) === p.id;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        setPropostaAlvoAlteracaoId(p.id);
+                        setResultado(null);
+                      }}
+                      className={`text-[11px] px-2.5 py-0.5 rounded-full border transition-colors ${
+                        ativo
+                          ? 'border-primary bg-primary/15 text-primary font-semibold'
+                          : 'border-border bg-background hover:border-primary/40'
+                      }`}
+                    >
+                      Proposta {idx + 1}: {p.titulo}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Controles de Gravação e Envio de Áudio */}

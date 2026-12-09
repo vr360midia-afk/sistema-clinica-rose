@@ -1757,10 +1757,19 @@ function aplicarAlteracaoIncremental(params: {
   const alertas: AlertaInterpretacaoInteligente[] = [];
 
   const propostasClonadas: PropostaComercialCanonica[] = JSON.parse(JSON.stringify(propostasAtuais));
-  const idxAlvo = Math.max(
+  let idxAlvo = Math.max(
     0,
     propostasClonadas.findIndex((p) => p.id === params.propostaAtivaId || p.padrao)
   );
+  // Se o comando cita "entrada" e a proposta ativa não tem entrada, mas outra proposta tem, seleciona-a automaticamente
+  if (
+    !params.propostaAtivaId &&
+    /\bentrada\b/.test(norm) &&
+    !propostasClonadas[idxAlvo]?.formas.some((f) => f.finalidade === 'entrada')
+  ) {
+    const idxComEntrada = propostasClonadas.findIndex((p) => p.formas.some((f) => f.finalidade === 'entrada'));
+    if (idxComEntrada >= 0) idxAlvo = idxComEntrada;
+  }
   let alvo = propostasClonadas[idxAlvo];
   if (!alvo) {
     return { propostas: propostasClonadas, propostaPadraoId: null, comparativo, alertas };
@@ -1824,13 +1833,15 @@ function aplicarAlteracaoIncremental(params: {
     }
   }
 
-  // 2. "muda a entrada para mil e quinhentos" ou "altera a entrada para 30%"
-  if (/\bentrada\b/.test(norm) && /\b(?:muda|mudar|altera|alterar|para|pra)\b/.test(norm) && !/\b(?:pendente|quitad[ao]|pag[ao]|recebid[ao])\b/.test(norm)) {
-    const perc = extrairPercentualDaFrase(texto);
-    const val = extrairValorCentavosDaFrase(texto);
+  // 2. "muda a entrada para mil e quinhentos" ou "altera a entrada para 30%" (suporta comando composto com status na mesma frase!)
+  const mEntradaValor = texto.match(/\bentrada\s+(?:para|pra|em|de)\s+([^,.;]+?)(?=\s+e\s+(?:marca|coloca|altera|troca|muda)|,|\.|;|$)/i);
+  if (/\bentrada\b/.test(norm) && (mEntradaValor || /\b(?:muda|mudar|altera|alterar|para|pra)\b/.test(norm))) {
+    const trechoEntradaVal = mEntradaValor ? mEntradaValor[1] : texto;
+    const perc = extrairPercentualDaFrase(trechoEntradaVal);
+    const val = extrairValorCentavosDaFrase(trechoEntradaVal);
     const idxEnt = idxEntrada >= 0 ? idxEntrada : 0;
     const formaEntAntes = alvo.formas[idxEnt];
-    if (formaEntAntes) {
+    if (formaEntAntes && (perc != null || (val && val.centavos > 0))) {
       if (perc != null) {
         const antesStr = `${formatarCentavos(formaEntAntes.valorCentavos)} (${formaEntAntes.percentualSobreProposta ?? calcularPercentualPorValorCentavos(formaEntAntes.valorCentavos, alvo.valorFinalCentavos)}%)`;
         alvo = aplicarPercentualNaFormaProposta(alvo, formaEntAntes.id, perc);
@@ -1851,10 +1862,11 @@ function aplicarAlteracaoIncremental(params: {
           });
         } else {
           const antesStr = formatarCentavos(formaEntAntes.valorCentavos);
-          const novasFormas = alvo.formas.map((f, i) =>
+          let novasFormas = alvo.formas.map((f, i) =>
             i === idxEnt
               ? {
                   ...f,
+                  finalidade: 'entrada' as const,
                   modoValor: 'manual' as const,
                   modoCalculoEntrada: 'valor_fixo' as const,
                   valorCentavos: val.centavos,
@@ -1864,6 +1876,20 @@ function aplicarAlteracaoIncremental(params: {
                 }
               : f
           );
+          // Se a proposta tinha apenas 1 forma (ex.: à vista) e agora recebeu entrada parcial, cria forma residual automática
+          if (novasFormas.length === 1 && val.centavos < alvo.valorFinalCentavos) {
+            const restante = alvo.valorFinalCentavos - val.centavos;
+            const formaSaldo = criarFormaPagamento({
+              meio: 'pix_parcelado',
+              finalidade: 'saldo',
+              modoValor: 'automatico',
+              valorCentavos: restante,
+              quantidadeParcelas: 1,
+              dataPrevista: adicionarMesesCalendarioIso(hojeIso, 1),
+              situacao: 'a_vencer',
+            });
+            novasFormas = [...novasFormas, formaSaldo];
+          }
           alvo = redistribuirSaldoAutomatico({ ...alvo, formas: novasFormas });
           comparativo.push({
             campo: 'Valor da entrada',
@@ -1877,7 +1903,8 @@ function aplicarAlteracaoIncremental(params: {
 
   // 3. "marca a entrada como pendente" / "marca a entrada como paga/quitada"
   if (/\bentrada\b/.test(norm) && /\b(?:pendente|a\s+vencer|quitad[ao]|pag[ao]|recebid[ao])\b/.test(norm)) {
-    const idxEnt = idxEntrada >= 0 ? idxEntrada : 0;
+    const idxEntAtual = alvo.formas.findIndex((f) => f.finalidade === 'entrada');
+    const idxEnt = idxEntAtual >= 0 ? idxEntAtual : 0;
     const fEnt = alvo.formas[idxEnt];
     if (fEnt && isMeioPagamentoDiretoClinica(fEnt.meio)) {
       const querPendente = /\b(?:pendente|a\s+vencer)\b/.test(norm);
@@ -1900,11 +1927,19 @@ function aplicarAlteracaoIncremental(params: {
           : f
       );
       alvo = { ...alvo, formas: novasFormas };
-      comparativo.push({
-        campo: 'Status da entrada',
-        antes: antesLabel,
-        depois: obterLabelSituacao(novaSit),
-      });
+      if (antesLabel !== obterLabelSituacao(novaSit)) {
+        comparativo.push({
+          campo: 'Status da entrada',
+          antes: antesLabel,
+          depois: obterLabelSituacao(novaSit),
+        });
+      } else {
+        comparativo.push({
+          campo: 'Status da entrada',
+          antes: `${antesLabel} (mantido)`,
+          depois: obterLabelSituacao(novaSit),
+        });
+      }
     }
   }
 

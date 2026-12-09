@@ -708,9 +708,9 @@ async function launchBrowserSession({ width, height, mobile, userAgent, port, la
     tab?.click();
   `);
   await waitFor(
-    () => client.eval(`return Boolean(Array.from(document.querySelectorAll('button')).find(b => /\\+\\s*novo/i.test(b.textContent || '')));`),
+    () => client.eval(`return Boolean(Array.from(document.querySelectorAll('button')).find(b => /^novo$/i.test((b.textContent || '').trim())));`),
     20000,
-    'Botão + Novo orçamento'
+    'Botão Novo orçamento'
   );
 
   return {
@@ -743,7 +743,7 @@ async function runPart3BrowserTests() {
   try {
     // Abre modal Novo Orçamento
     await desk.client.eval(`
-      const btnNovo = Array.from(document.querySelectorAll('button')).find(b => /\\+\\s*novo/i.test(b.textContent || ''));
+      const btnNovo = Array.from(document.querySelectorAll('button')).find(b => /^novo$/i.test((b.textContent || '').trim()));
       btnNovo?.click();
     `);
     await waitFor(
@@ -985,7 +985,7 @@ async function runPart3BrowserTests() {
   });
   try {
     await iphone.client.eval(`
-      const btnNovo = Array.from(document.querySelectorAll('button')).find(b => /\\+\\s*novo/i.test(b.textContent || ''));
+      const btnNovo = Array.from(document.querySelectorAll('button')).find(b => /^novo$/i.test((b.textContent || '').trim()));
       btnNovo?.click();
     `);
     await waitFor(
@@ -1038,7 +1038,7 @@ async function runPart3BrowserTests() {
   });
   try {
     await android.client.eval(`
-      const btnNovo = Array.from(document.querySelectorAll('button')).find(b => /\\+\\s*novo/i.test(b.textContent || ''));
+      const btnNovo = Array.from(document.querySelectorAll('button')).find(b => /^novo$/i.test((b.textContent || '').trim()));
       btnNovo?.click();
     `);
     await waitFor(
@@ -1086,30 +1086,28 @@ async function runPart3BrowserTests() {
       p_total: 5500,
       p_desconto: 0,
       p_lancar_financeiro: true,
-      p_obrigacoes: [
+      p_transacoes: [
         {
-          obrigacaoId: 'obr_v420_ent',
+          obrigacao_id: 'obr_v420_ent',
           valor: 2000,
-          valorLiquido: 2000,
-          taxa: 0,
-          metodo: 'pix',
+          valor_liquido: 2000,
+          taxa_valor: 0,
+          metodo_pagamento: 'pix',
           status: 'pago',
-          dataVencimento: '2026-12-09',
-          dataLiquidacao: '2026-12-09',
+          data: '2026-12-09',
+          data_liquidacao: '2026-12-09',
           descricao: 'Entrada PIX V420',
-          ehEntrada: true,
           conciliado: false,
         },
         {
-          obrigacaoId: 'obr_v420_p1',
+          obrigacao_id: 'obr_v420_p1',
           valor: 875,
-          valorLiquido: 875,
-          taxa: 0,
-          metodo: 'pix',
+          valor_liquido: 875,
+          taxa_valor: 0,
+          metodo_pagamento: 'pix',
           status: 'pendente',
-          dataVencimento: '2027-01-16',
+          data: '2027-01-16',
           descricao: 'Parcela 1/4 PIX Parcelado V420',
-          ehEntrada: false,
           conciliado: false,
         },
       ],
@@ -1129,7 +1127,7 @@ async function runPart3BrowserTests() {
         !errCtr &&
         resCtr?.contrato_id === 'CTR-V420-TESTE' &&
         txFinal?.length === 2,
-      `aprovado=${resAp?.status}, ctr=${resCtr?.contrato_id}, txCount=${txFinal?.length}`
+      `aprovado=${resAp?.status}, ctr=${resCtr?.contrato_id}, txCount=${txFinal?.length}${errAp ? `, errAp=${errAp.message}` : ''}${errCtr ? `, errCtr=${errCtr.message}` : ''}`
     );
   }
 }
