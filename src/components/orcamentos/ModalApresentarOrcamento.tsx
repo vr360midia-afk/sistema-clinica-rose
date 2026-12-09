@@ -173,8 +173,15 @@ interface ModalApresentarOrcamentoProps {
   onClose: () => void;
   orcamento: Orcamento | null;
   patient?: any;
+  modoInicial?: 'presencial' | 'administrativo';
   onSalvarAlteracoes?: (novoOrcamento: Partial<Orcamento> & { itens: OrcamentoItem[] }) => Promise<void>;
-  onAprovar?: (orcamentoAtualizado: Orcamento, lancarFinanceiro: boolean, darBaixaImediata: boolean) => Promise<void>;
+  onAprovar?: (
+    orcamentoAtualizado: Orcamento,
+    lancarFinanceiro: boolean,
+    darBaixaImediata: boolean,
+    condicoesDefinidas?: CondicaoPagamento[],
+    selecionadaId?: string
+  ) => Promise<boolean | void>;
   onGerarContrato?: (orcamento: Orcamento) => void;
   onBaixarPdf?: (orcamento: Orcamento) => void;
   onEnviarWhatsApp?: (orcamento: Orcamento) => void;
@@ -187,6 +194,7 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
   onClose,
   orcamento,
   patient,
+  modoInicial = 'presencial',
   onSalvarAlteracoes,
   onAprovar,
   onGerarContrato,
@@ -198,7 +206,8 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
   const { user } = useAuth();
 
   const [isFullScreen, setIsFullScreen] = useState(false);
-  const [modoTela, setModoTela] = useState<'administrativo' | 'presencial'>('administrativo');
+  const [modoTela, setModoTela] = useState<'administrativo' | 'presencial'>(modoInicial);
+  const [detalhesCondicaoAbertos, setDetalhesCondicaoAbertos] = useState<Record<string, boolean>>({});
   const [menuAcoesAberto, setMenuAcoesAberto] = useState(false);
   const [menuCompartilharAberto, setMenuCompartilharAberto] = useState(false);
   const [fotoAmpliadaPresencial, setFotoAmpliadaPresencial] = useState<FotoPlanejamento | null>(null);
@@ -258,15 +267,18 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
     }
   }, [orcamento, isOpen]);
 
-  // Reseta menus ao abrir/fechar
+  // Reseta menus e modo de exibição ao abrir/fechar
   useEffect(() => {
-    if (!isOpen) {
+    if (isOpen) {
+      setModoTela(modoInicial);
+    } else {
       setMenuAcoesAberto(false);
       setMenuCompartilharAberto(false);
       setFotoAmpliadaPresencial(null);
-      setModoTela('administrativo');
+      setDetalhesCondicaoAbertos({});
+      setModoTela(modoInicial);
     }
-  }, [isOpen]);
+  }, [isOpen, modoInicial]);
 
   // Cálculos de subtotal e total (com normalização segura de nomes/valores)
   const itens = orcamento?.itens || [];
@@ -919,14 +931,17 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
     }
   };
 
-  // Aprovação imediata com o paciente na sala
+  // Aprovação imediata com o paciente na sala (fluxo oficial atômico — sem falso sucesso)
   const handleConfirmarAprovacao = async () => {
     if (!orcamento || !onAprovar) return;
     try {
       setAprovando(true);
       const { condicaoEscolhida, formasPagamentoFinal } = filtrarApenasCondicaoEscolhida(condicoes, condicaoSelecionadaId);
 
-      const subtotalItens = (orcamento.itens || []).reduce((acc: number, it: any) => acc + (Number(it.valor || 0) * Number(it.quantidade || 1)), 0);
+      const subtotalItens = (orcamento.itens || []).reduce(
+        (acc: number, it: any) => acc + (it?.bonus ? 0 : Number(it.valor || 0) * Math.max(1, Number(it.quantidade || 1))),
+        0
+      );
       let totalFinal = total;
       let descontoFinal = desconto;
 
@@ -941,28 +956,23 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
         total: totalFinal,
         formasPagamento: formasPagamentoFinal,
         condicaoEscolhida,
-        status: 'aprovado',
       };
 
-      if (onSalvarAlteracoes) {
-        await onSalvarAlteracoes({
-          id: orcamento.id,
-          titulo: orcamento.titulo,
-          itens: orcamento.itens,
-          desconto: descontoFinal,
-          formasPagamento: formasPagamentoFinal,
-          condicaoEscolhida,
-          status: 'aprovado',
-        });
+      const resultado = await onAprovar(
+        orcamentoAtualizado,
+        lancarFinanceiro,
+        darBaixaImediata,
+        condicoes,
+        condicaoSelecionadaId || condicaoEscolhida?.id
+      );
+      if (resultado === false) {
+        return;
       }
-
-      await onAprovar(orcamentoAtualizado, lancarFinanceiro, darBaixaImediata);
-      toast.success('Orçamento APROVADO com sucesso com o paciente!');
       setMostrarOpcoesAprovacao(false);
       onClose();
     } catch (err: any) {
       console.error(err);
-      toast.error('Erro ao aprovar orçamento');
+      toast.error(err?.message || 'Erro ao aprovar orçamento');
     } finally {
       setAprovando(false);
     }
@@ -1110,20 +1120,6 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
                         </span>
                       </div>
                     </div>
-                  </div>
-
-                  {/* Atalho imediato para Apresentação Presencial em Tela Cheia */}
-                  <div className="flex items-center gap-2 self-start sm:self-center">
-                    <Button
-                      type="button"
-                      size="sm"
-                      data-testid="btn-entrar-modo-presencial-topo"
-                      onClick={() => setModoTela('presencial')}
-                      className="h-9 px-3.5 text-xs font-semibold gap-1.5 rounded-full bg-[#262018] hover:bg-[#19150F] text-[#FAF6EE] shadow-xs"
-                    >
-                      <Presentation className="h-3.5 w-3.5 text-[#D9BC84]" />
-                      Apresentar ao paciente
-                    </Button>
                   </div>
                 </div>
               </div>
@@ -1393,35 +1389,22 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
                   )}
                 </div>
 
-                {/* 3. Propostas & Condições de Pagamento / Negociação */}
+                {/* 3. Propostas & Condições de Pagamento (Cartões administrativos simplificados — V4.3.1) */}
                 <div className="p-4 sm:p-5 rounded-2xl border border-border/80 bg-card space-y-4 shadow-xs">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 flex-wrap">
-                    <div>
-                      <h4 className="font-bold text-sm sm:text-base text-foreground flex items-center gap-2">
-                        {orcamento?.status === 'aprovado' ? (
-                          <>
-                            <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                            Condição de Pagamento Aprovada
-                            <Badge className="bg-emerald-600 text-white text-[11px] font-semibold">
-                              Opção Contratada
-                            </Badge>
-                          </>
-                        ) : (
-                          <>
-                            <Wallet className="h-4 w-4 text-primary" />
-                            Condições & Propostas de Negociação
-                            <Badge variant="outline" className="text-[11px] font-normal border-primary/30 text-primary">
-                              {condicoes.length} {condicoes.length === 1 ? 'opção' : 'opções'} de pagamento
-                            </Badge>
-                          </>
-                        )}
-                      </h4>
-                      <p className="text-xs text-muted-foreground mt-0.5">
-                        {orcamento?.status === 'aprovado'
-                          ? 'Este orçamento já se encontra aprovado, exibindo exclusivamente a condição de pagamento contratada pelo paciente.'
-                          : 'Apresente e compare condições diferentes para o paciente escolher na consulta (ex.: À Vista com desconto, Entrada facilitada, Parcelado).'}
-                      </p>
-                    </div>
+                    <h4 className="font-bold text-sm sm:text-base text-foreground flex items-center gap-2">
+                      {orcamento?.status === 'aprovado' ? (
+                        <>
+                          <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                          Condição Contratada
+                        </>
+                      ) : (
+                        <>
+                          <Wallet className="h-4 w-4 text-primary" />
+                          Condições de Pagamento ({condicoes.length})
+                        </>
+                      )}
+                    </h4>
 
                     <div className="flex items-center gap-2 flex-wrap">
                       {orcamento?.status !== 'aprovado' && (
@@ -1431,10 +1414,10 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
                           variant="outline"
                           onClick={handleGerarTrioSugerido}
                           className="h-8 text-xs gap-1.5 border-primary/40 text-primary hover:bg-primary/10"
-                          title="Gera automaticamente 3 opções recomendadas: À Vista com 10% OFF, Entrada Facilitada + 5x, e 10x sem juros"
+                          title="Gera automaticamente 3 opções recomendadas"
                         >
                           <Sparkles className="h-3.5 w-3.5" />
-                          Sugerir 3 Opções Rápidas
+                          3 sugestões
                         </Button>
                       )}
                       {mostrarMargemInterna && (
@@ -1462,167 +1445,155 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
                     </div>
                   </div>
 
-                  {/* Grid de Cards de Propostas de Negociação */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                  {/* Grid de Cartões Limpos (sem duplicação de valores, numeração ou cartões internos aninhados) */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                     {condicoes.map((c, index) => {
-                      const isAprovado = orcamento?.status === 'aprovado';
+                      const isAprovadoCard = orcamento?.status === 'aprovado';
                       const isSelected = c.id === condicaoSelecionadaId;
 
-                      // Se o orçamento já foi formalmente aprovado, exibe exclusivamente a condição escolhida pelo paciente
-                      if (isAprovado && condicaoSelecionadaId && !isSelected) {
+                      if (isAprovadoCard && condicaoSelecionadaId && !isSelected) {
                         return null;
                       }
                       const isAVista = c.tipo === 'a_vista';
                       const isEntrada = c.tipo === 'entrada_saldo';
                       const isCartao = c.tipo === 'cartao';
                       const isPixParc = c.tipo === 'pix_parcelado';
+                      const vTotalCond = typeof c.valorTotal === 'number' && c.valorTotal > 0 ? c.valorTotal : total;
+                      const diff = Math.max(0, total - vTotalCond);
+                      const temDesc = diff > 0.01;
+                      const pDesc = temDesc && total > 0 ? Math.round((diff / total) * 100) : Math.round(c.descontoPercentual || 0);
+                      const tituloLimpo = String(c.titulo || `Opção ${index + 1}`)
+                        .replace(new RegExp(`^op[cç][aã]o\\s*${index + 1}\\s*[:\\-—–]?\\s*`, 'i'), '')
+                        .trim() || `Opção ${index + 1}`;
+                      const detalhesAbertosCard = Boolean(detalhesCondicaoAbertos[c.id]);
 
                       return (
                         <div
                           key={c.id || index}
+                          data-testid={`admin-condicao-card-${index}`}
                           className={cn(
-                            'rounded-2xl border p-4 transition-all relative flex flex-col justify-between gap-3 text-xs',
+                            'rounded-xl border p-3.5 transition-all relative flex flex-col justify-between gap-3 text-xs',
                             isSelected
-                              ? 'border-emerald-500 bg-emerald-500/5 dark:bg-emerald-950/20 shadow-md ring-2 ring-emerald-500/20'
-                              : 'border-border/80 bg-background hover:border-primary/40 hover:bg-muted/20'
+                              ? 'border-emerald-500 bg-emerald-500/5 dark:bg-emerald-950/20 ring-1 ring-emerald-500/30'
+                              : 'border-border/80 bg-background hover:border-primary/40'
                           )}
                         >
-                          {/* Topo do Card */}
-                          <div className="space-y-2">
-                            <div className="flex items-center justify-between gap-1">
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <span
-                                  className={cn(
-                                    'px-2 py-0.5 rounded-full font-bold text-[10px]',
-                                    isSelected
-                                      ? 'bg-emerald-600 text-white'
-                                      : 'bg-muted text-muted-foreground'
-                                  )}
-                                >
-                                  Opção {index + 1}
-                                </span>
+                          <div className="space-y-2.5">
+                            {/* Linha superior enxuta: título único + tag recomendada + ícones discretos */}
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0 space-y-1">
+                                <h5 className="font-bold text-sm text-foreground leading-snug">
+                                  {tituloLimpo}
+                                </h5>
                                 {(c.destaque || c.propostaV3?.recomendada) && (
-                                  <span className="px-2 py-0.5 rounded-full font-semibold text-[10px] bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 flex items-center gap-1">
-                                    ★ Condição recomendada
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-semibold text-[10px] bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                                    ★ Recomendada
                                   </span>
                                 )}
                               </div>
 
-                              <div className="flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  onClick={() => handleAbrirEditarCondicao(c)}
-                                  className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-                                  title="Editar esta condição"
-                                >
-                                  <Pencil className="h-3.5 w-3.5" />
-                                </button>
-                                {condicoes.length > 1 && (
+                              {!isAprovadoCard && (
+                                <div className="flex items-center gap-0.5 shrink-0">
                                   <button
                                     type="button"
-                                    onClick={() => handleRemoverCondicao(c.id)}
-                                    className="p-1 rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
-                                    title="Remover esta condição"
+                                    onClick={() => handleAbrirEditarCondicao(c)}
+                                    className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+                                    title="Editar condição"
+                                    style={{ minHeight: 'auto', minWidth: 'auto' }}
                                   >
-                                    <Trash2 className="h-3.5 w-3.5" />
+                                    <Pencil className="h-3.5 w-3.5" />
                                   </button>
-                                )}
-                              </div>
-                            </div>
-
-                            {/* Título da Opção */}
-                            <h5 className="font-bold text-sm text-foreground leading-snug">
-                              {c.titulo}
-                            </h5>
-
-                            {/* Destaque Visual de Valores */}
-                            <div className="p-3 rounded-xl bg-card border border-border/70 space-y-2">
-                              {/* Barra do Valor Total da Forma */}
-                              {(() => {
-                                const vTotalCond = typeof c.valorTotal === 'number' && c.valorTotal > 0 ? c.valorTotal : total;
-                                const diff = total - vTotalCond;
-                                const temDesc = diff > 0.01;
-                                const pDesc = temDesc ? Math.round((diff / total) * 100) : 0;
-                                return (
-                                  <div className="flex items-center justify-between pb-1.5 border-b border-border/50">
-                                    <span className="text-[10px] uppercase font-bold tracking-wider text-muted-foreground flex items-center gap-1">
-                                      <DollarSign className="w-3.5 h-3.5 text-emerald-500" />
-                                      Valor Total da Forma:
-                                    </span>
-                                    <div className="flex items-center gap-1.5">
-                                      <span className="text-base font-black text-emerald-600 dark:text-emerald-400">
-                                        {formatMoney(vTotalCond)}
-                                      </span>
-                                      {temDesc && (
-                                        <span className="text-[10px] font-bold text-emerald-600 bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/30">
-                                          -{pDesc}% OFF
-                                        </span>
-                                      )}
-                                    </div>
-                                  </div>
-                                );
-                              })()}
-
-                              {isAVista ? (
-                                <div>
-                                  <span className="text-[10px] text-muted-foreground block">Valor à vista:</span>
-                                  <div className="text-xl sm:text-2xl font-extrabold text-foreground tracking-tight">
-                                    {formatMoney(c.valorTotal || total)}
-                                  </div>
-                                  {(c.descontoPercentual || 0) > 0 && (
-                                    <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-none font-semibold text-[10px] mt-0.5">
-                                      Economia de {formatMoney(c.descontoValor || (total * (c.descontoPercentual || 0)) / 100)} ({c.descontoPercentual}% OFF)
-                                    </Badge>
+                                  {condicoes.length > 1 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRemoverCondicao(c.id)}
+                                      className="p-1.5 rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
+                                      title="Remover condição"
+                                      style={{ minHeight: 'auto', minWidth: 'auto' }}
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
                                   )}
-                                </div>
-                              ) : isEntrada ? (
-                                <div>
-                                  <div className="flex justify-between items-baseline">
-                                    <span className="text-[10px] text-muted-foreground">Entrada + Saldo:</span>
-                                  </div>
-                                  <div className="text-base sm:text-lg font-extrabold text-foreground">
-                                    Entrada: {formatMoney(c.valorEntrada || 0)}
-                                  </div>
-                                  <div className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                                    + {c.saldoParcelas || 1}x de {formatMoney(c.saldoValorParcela || (Math.max(0, (c.valorTotal || total) - (c.valorEntrada || 0)) / (c.saldoParcelas || 1)))}
-                                  </div>
-                                </div>
-                              ) : isCartao ? (
-                                <div>
-                                  <span className="text-[10px] text-muted-foreground block">Parcelado no Cartão:</span>
-                                  <div className="text-xl sm:text-2xl font-extrabold text-foreground tracking-tight">
-                                    {c.parcelas || 1}x de {formatMoney(c.valorParcela || (c.valorTotal || total) / (c.parcelas || 1))}
-                                  </div>
-                                  <span className="text-[10px] text-muted-foreground block mt-0.5">
-                                    Sem juros (Total: {formatMoney(c.valorTotal || total)})
-                                  </span>
-                                </div>
-                              ) : isPixParc ? (
-                                <div>
-                                  <span className="text-[10px] text-muted-foreground block">PIX Parcelado:</span>
-                                  <div className="text-xl sm:text-2xl font-extrabold text-foreground tracking-tight">
-                                    {c.parcelas || 3}x de {formatMoney((c.valorTotal || total) / (c.parcelas || 3))}
-                                  </div>
-                                  <span className="text-[10px] text-muted-foreground block mt-0.5">
-                                    Vencimento mensal todo dia {c.diaVencimento || 10}
-                                  </span>
-                                </div>
-                              ) : (
-                                <div>
-                                  <span className="text-[10px] text-muted-foreground block">Condição especial:</span>
-                                  <div className="text-lg font-bold text-foreground">
-                                    {formatMoney(c.valorTotal || total)}
-                                  </div>
                                 </div>
                               )}
                             </div>
 
-                            {/* Descrição legível */}
-                            <p className="text-[11px] text-muted-foreground leading-relaxed line-clamp-3">
-                              {c.descricao}
-                            </p>
+                            {/* Bloco financeiro direto (sem cartão interno aninhado e sem valor repetido) */}
+                            <div className="space-y-1">
+                              {isAVista ? (
+                                <div className="text-xl font-extrabold text-foreground tracking-tight tabular-nums">
+                                  {formatMoney(vTotalCond)}
+                                </div>
+                              ) : isEntrada ? (
+                                <>
+                                  <div className="text-base font-extrabold text-foreground tabular-nums">
+                                    Entrada {formatMoney(c.valorEntrada || 0)}
+                                  </div>
+                                  <div className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                                    + {c.saldoParcelas || 1}x de{' '}
+                                    {formatMoney(
+                                      c.saldoValorParcela ||
+                                        Math.max(0, vTotalCond - (c.valorEntrada || 0)) / (c.saldoParcelas || 1)
+                                    )}
+                                  </div>
+                                  <div className="text-[11px] text-muted-foreground tabular-nums">
+                                    Total: <strong className="text-foreground">{formatMoney(vTotalCond)}</strong>
+                                  </div>
+                                </>
+                              ) : isCartao ? (
+                                <>
+                                  <div className="text-xl font-extrabold text-foreground tracking-tight tabular-nums">
+                                    {c.parcelas || 1}x de{' '}
+                                    {formatMoney(c.valorParcela || vTotalCond / (c.parcelas || 1))}
+                                  </div>
+                                  <div className="text-[11px] text-muted-foreground tabular-nums">
+                                    Total: <strong className="text-foreground">{formatMoney(vTotalCond)}</strong>
+                                  </div>
+                                </>
+                              ) : isPixParc ? (
+                                <>
+                                  <div className="text-xl font-extrabold text-foreground tracking-tight tabular-nums">
+                                    {c.parcelas || 3}x de {formatMoney(vTotalCond / (c.parcelas || 3))}
+                                  </div>
+                                  <div className="text-[11px] text-muted-foreground tabular-nums">
+                                    Total: <strong className="text-foreground">{formatMoney(vTotalCond)}</strong>
+                                  </div>
+                                </>
+                              ) : (
+                                <div className="text-lg font-extrabold text-foreground tabular-nums">
+                                  {formatMoney(vTotalCond)}
+                                </div>
+                              )}
 
-                            {/* Visão Interna Confidencial do Líquido do Cartão para a Clínica (Ativada pelo Toggle) */}
+                              {temDesc && (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                                  Economia de {formatMoney(diff)}{pDesc > 0 ? ` (${pDesc}% OFF)` : ''}
+                                </span>
+                              )}
+                            </div>
+
+                            {/* Detalhes sob demanda */}
+                            {c.descricao && (
+                              <div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setDetalhesCondicaoAbertos((prev) => ({ ...prev, [c.id]: !prev[c.id] }))
+                                  }
+                                  className="text-[11px] font-medium text-muted-foreground hover:text-foreground underline-offset-2 hover:underline"
+                                  style={{ minHeight: 'auto', minWidth: 'auto' }}
+                                >
+                                  {detalhesAbertosCard ? 'Ocultar detalhes' : 'Ver detalhes'}
+                                </button>
+                                {detalhesAbertosCard && (
+                                  <p className="mt-1.5 text-[11px] text-muted-foreground leading-relaxed">
+                                    {c.descricao}
+                                  </p>
+                                )}
+                              </div>
+                            )}
+
+                            {/* Visão Interna Confidencial do Líquido do Cartão (quando ativada no menu) */}
                             {mostrarMargemInterna && (
                               <BadgeLiquidoInternoCartao condicao={c} totalBase={total} />
                             )}
@@ -1635,7 +1606,7 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
                             onClick={() => handleSelecionarCondicao(c.id)}
                             variant={isSelected ? 'default' : 'outline'}
                             className={cn(
-                              'w-full h-8 text-xs font-bold gap-1.5 transition-all',
+                              'w-full h-8 text-xs font-semibold gap-1.5 transition-all',
                               isSelected
                                 ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs'
                                 : 'border-border/80 hover:bg-primary/10 hover:text-primary hover:border-primary/50'
@@ -1643,12 +1614,12 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
                           >
                             {isSelected ? (
                               <>
-                                <CheckCircle2 className="h-4 w-4" />
-                                Proposta Escolhida pelo Paciente
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                Selecionada
                               </>
                             ) : (
                               <>
-                                Escolher esta Proposta
+                                Selecionar
                                 <ArrowRight className="h-3 w-3 opacity-70" />
                               </>
                             )}

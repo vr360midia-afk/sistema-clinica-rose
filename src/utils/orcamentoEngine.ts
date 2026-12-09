@@ -712,6 +712,54 @@ export async function localizarRegistroOrcamento(
   };
 }
 
+async function extrairPayloadErroEdgeFunction(edgeErr: any, edgeData: any): Promise<{
+  error?: string;
+  code?: string;
+  isExpirado?: boolean;
+  status?: number;
+} | null> {
+  if (edgeData && typeof edgeData === 'object' && edgeData.ok === false) {
+    return {
+      error: edgeData.error,
+      code: edgeData.code,
+      isExpirado: Boolean(edgeData.isExpirado || edgeData.code === 'EXPIRED_TOKEN'),
+    };
+  }
+  if (!edgeErr) return null;
+  const ctx = (edgeErr as any)?.context;
+  if (ctx && typeof ctx.json === 'function') {
+    try {
+      const cloned = typeof ctx.clone === 'function' ? ctx.clone() : ctx;
+      const body = await cloned.json();
+      if (body && typeof body === 'object') {
+        return {
+          error: body.error || body.message || edgeErr.message,
+          code: body.code,
+          isExpirado: Boolean(body.isExpirado || body.code === 'EXPIRED_TOKEN' || ctx.status === 410),
+          status: ctx.status,
+        };
+      }
+    } catch (_) {
+      try {
+        const text = await ctx.text();
+        if (text) {
+          const parsed = JSON.parse(text);
+          return {
+            error: parsed.error || parsed.message || edgeErr.message,
+            code: parsed.code,
+            isExpirado: Boolean(parsed.isExpirado || parsed.code === 'EXPIRED_TOKEN' || ctx.status === 410),
+            status: ctx.status,
+          };
+        }
+      } catch (_) {}
+    }
+  }
+  return {
+    error: edgeErr?.message || undefined,
+    status: ctx?.status,
+  };
+}
+
 /**
  * Consulta o orçamento público com validação estrita de token e permissões
  */
@@ -747,13 +795,17 @@ export async function obterOrcamentoPublico(
           condicoes: parseCondicoesPagamento(o.formasPagamentoRaw, Number(o.total || 0)),
         },
       };
-    } else if (edgeData && !edgeData.ok) {
-      if (edgeData.code === 'EXPIRED_TOKEN' || edgeData.isExpirado) {
-        return { ok: false, error: edgeData.error || 'Esta proposta de orçamento expirou.', code: 'EXPIRED_TOKEN', isExpirado: true };
-      }
-      if (edgeData.code === 'INVALID_TOKEN' || edgeData.code === 'NOT_FOUND') {
-        return { ok: false, error: edgeData.error || 'Orçamento não encontrado. Verifique o link ou solicite um novo à clínica.', code: edgeData.code };
-      }
+    }
+    const errInfo = await extrairPayloadErroEdgeFunction(edgeErr, edgeData);
+    if (errInfo?.code === 'EXPIRED_TOKEN' || errInfo?.isExpirado) {
+      return { ok: false, error: errInfo.error || 'Esta proposta de orçamento expirou.', code: 'EXPIRED_TOKEN', isExpirado: true };
+    }
+    if (errInfo?.code === 'INVALID_TOKEN' || errInfo?.code === 'NOT_FOUND' || errInfo?.status === 403 || errInfo?.status === 404) {
+      return {
+        ok: false,
+        error: errInfo.error || 'Orçamento não encontrado ou token inválido. Verifique o link ou solicite um novo à clínica.',
+        code: errInfo.code || (errInfo.status === 403 ? 'INVALID_TOKEN' : 'NOT_FOUND'),
+      };
     }
   } catch (_) {}
 
@@ -1290,11 +1342,14 @@ export async function aprovarOrcamentoPublico(params: {
   ok: boolean;
   aprovadoEm?: string;
   error?: string;
+  code?: string;
   jaAprovado?: boolean;
+  condicaoEscolhida?: CondicaoPagamento;
   contratoId?: string;
   contratoToken?: string;
   contratoLink?: string;
   contratoStatus?: string;
+  contratoVerificado?: boolean;
   assinaturaDraStatus?: 'concluida' | 'pendente';
 }> {
   const { identificador, token, condicaoEscolhida, versaoAprovada, orcamentoId, evidencias } = params;
@@ -1409,18 +1464,36 @@ export async function aprovarOrcamentoPublico(params: {
         ok: true,
         aprovadoEm: edgeData.aprovadoEm,
         jaAprovado: edgeData.jaAprovado,
+        condicaoEscolhida: edgeData.condicaoEscolhida || condicaoEscolhida,
         contratoId: contratoIdFinal,
         contratoToken: contratoTokenFinal,
         contratoLink: contratoLinkFinal,
         contratoStatus: contratoStatusFinal,
+        contratoVerificado: Boolean(edgeData.contratoVerificado || (contratoIdFinal && contratoTokenFinal)),
         assinaturaDraStatus: assinaturaDraStatusFinal,
       };
-    } else if (edgeData && !edgeData.ok && edgeData.error) {
-      return { ok: false, error: edgeData.error };
     }
-  } catch (_) {}
 
-  // 2. Tenta RPC segura do PostgreSQL
+    // Extrai erro real retornado pela Edge Function (mesmo em HTTP 400/403/409/500 onde edgeData === null!)
+    // Jamais mascara falha de negócio ou gera falso sucesso via fallback anônimo bloqueado por RLS.
+    const errPayload = await extrairPayloadErroEdgeFunction(edgeErr, edgeData);
+    if (errPayload?.error && (errPayload.code || (errPayload.status && errPayload.status >= 400))) {
+      return {
+        ok: false,
+        code: errPayload.code || `HTTP_${errPayload.status || 400}`,
+        error: errPayload.error,
+      };
+    }
+  } catch (invokeEx: any) {
+    console.error('[OrcamentoEngine] Falha de conexão ao chamar orcamento-publico (approve):', invokeEx);
+    return {
+      ok: false,
+      code: 'NETWORK_ERROR',
+      error: 'Não foi possível conectar ao servidor para registrar sua aprovação. Verifique sua conexão e tente novamente — nenhuma duplicidade foi criada.',
+    };
+  }
+
+  // 2. Fallback exclusivo para RPC SECURITY DEFINER no servidor (jamais escrita anônima simulada no cliente)
   try {
     const { data: rpcData, error: rpcErr } = await (supabase.rpc as any)('aprovar_orcamento_publico', {
       p_identificador: orcamentoId || identificador.trim(),
@@ -1435,245 +1508,25 @@ export async function aprovarOrcamentoPublico(params: {
         ok: true,
         aprovadoEm: rpcData.aprovadoEm,
         jaAprovado: rpcData.jaAprovado,
+        condicaoEscolhida: rpcData.condicaoEscolhida || condicaoEscolhida,
         contratoId: rpcData.contratoId,
         contratoToken: rpcData.contratoToken,
         contratoLink: rpcData.contratoLink,
         contratoStatus: rpcData.contratoStatus,
+        contratoVerificado: Boolean(rpcData.contratoId && rpcData.contratoToken),
         assinaturaDraStatus: rpcData.assinaturaDraStatus,
       };
-    } else if (rpcData && !rpcData.ok && rpcData.error) {
-      return { ok: false, error: rpcData.error };
+    }
+    if (rpcData && !rpcData.ok && rpcData.error) {
+      return { ok: false, code: rpcData.code || 'RPC_REJECTED', error: rpcData.error };
     }
   } catch (_) {}
 
-  // 3. Serviço centralizado de localização e validação
-  const localizacao = await localizarRegistroOrcamento(identificador, token, orcamentoId);
-  if (!localizacao.ok || !localizacao.row) {
-    return { ok: false, error: localizacao.error || 'Orçamento não encontrado no sistema.' };
-  }
-
-  const orc = localizacao.row;
-  const uuid = localizacao.uuid || orc.id;
-  const snap = (orc.assinatura_paciente || {}) as any;
-  const nowIso = new Date().toISOString();
-
-  // Bloqueio de aprovação duplicada
-  if (orc.status === 'aprovado' || snap.status === 'aprovado') {
-    let existingContratoId = orc.contrato_id || snap.contratoId;
-    let existingContratoToken = orc.contrato_token || snap.contratoToken;
-    let existingLink = undefined;
-
-    if (existingContratoId && existingContratoToken) {
-      existingLink = construirUrlPublicaContrato({
-        pacienteNome: orc.paciente_nome,
-        identificador: existingContratoId,
-        token: existingContratoToken,
-      });
-    } else {
-      try {
-        const resContrato = await gerarContratoDoOrcamentoAprovado({
-          orcamento: {
-            id: uuid,
-            identificador: localizacao.identificador,
-            titulo: orc.titulo,
-            itens: orc.itens,
-            total: orc.total,
-            desconto: orc.desconto,
-            status: 'aprovado',
-            pacienteId: orc.paciente_id,
-            pacienteNome: orc.paciente_nome,
-            condicaoEscolhida: snap.condicaoEscolhida || condicaoEscolhida,
-            validade: orc.validade,
-            observacoes: orc.observacoes,
-            criadoEm: new Date(),
-            atualizadoEm: new Date(),
-          },
-          patient: { id: orc.paciente_id, nome: orc.paciente_nome },
-          configuracoes: {},
-          configContrato: {},
-        });
-        if (resContrato.ok && resContrato.contratoId) {
-          existingContratoId = resContrato.contratoId;
-          existingContratoToken = resContrato.contratoToken;
-          existingLink = resContrato.contratoLink;
-        }
-      } catch (_) {}
-    }
-
-    return {
-      ok: true,
-      jaAprovado: true,
-      aprovadoEm: orc.data_assinatura || snap.aprovadoEm || nowIso,
-      contratoId: existingContratoId,
-      contratoToken: existingContratoToken,
-      contratoLink: existingLink,
-      contratoStatus: snap.contratoStatus || 'pendente',
-    };
-  }
-
-  const versaoAtual = Number(localizacao.versao || snap.versao || 1);
-
-  if (versaoAprovada !== undefined && versaoAprovada < versaoAtual) {
-    return {
-      ok: false,
-      error: 'Uma nova proposta foi enviada pela clínica. Por favor, atualize a página para visualizar e aprovar a versão mais recente.',
-    };
-  }
-
-  const subtotalItens = (orc.itens || []).reduce(
-    (acc: number, it: any) => acc + (Number(it.valor || 0) * Number(it.quantidade || 1)),
-    0
-  );
-
-  let totalFinal = Number(orc.total || 0);
-  let descontoFinal = Number(orc.desconto || 0);
-
-  if (typeof condicaoEscolhida.valorTotal === 'number' && condicaoEscolhida.valorTotal > 0) {
-    totalFinal = condicaoEscolhida.valorTotal;
-    descontoFinal = Math.max(0, Number((subtotalItens - totalFinal).toFixed(2)));
-  }
-
-  const snapshot = {
-    orcamentoId: uuid,
-    identificador: localizacao.identificador,
-    versaoAprovada: versaoAtual,
-    titulo: orc.titulo,
-    itens: orc.itens,
-    subtotal: subtotalItens,
-    desconto: descontoFinal,
-    total: totalFinal,
-    condicaoEscolhida,
-    aprovadoEm: nowIso,
-    pacienteNome: orc.paciente_nome,
-    pacienteId: orc.paciente_id,
-    evidencias: evidencias || {},
-  };
-
-  const updatedAssinatura = {
-    ...snap,
-    identificador: localizacao.identificador,
-    status: 'aprovado',
-    aprovadoEm: nowIso,
-    condicaoEscolhida,
-    snapshotAprovacao: snapshot,
-    versaoAprovada: versaoAtual,
-  };
-
-  const updPayload: Record<string, any> = {
-    status: 'aprovado',
-    desconto: descontoFinal,
-    total: totalFinal,
-    data_assinatura: nowIso,
-    aprovado_em: nowIso,
-    condicao_escolhida: condicaoEscolhida,
-    assinatura_paciente: updatedAssinatura,
-    atualizado_em: nowIso,
-  };
-
-  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(uuid);
-  if (isUuid) {
-    try {
-      const { error: updErr } = await supabase
-        .from('orcamentos')
-        .update(updPayload)
-        .eq('id', uuid);
-
-      if (updErr) {
-        console.warn('[OrcamentoEngine] Aviso ao atualizar aprovacao no banco:', updErr);
-      }
-    } catch (e) {
-      console.warn('[OrcamentoEngine] Erro de rede ao atualizar aprovacao:', e);
-    }
-  }
-
-  // Se houver paciente vinculado, atualiza status para 'Em Tratamento'
-  if (orc.paciente_id) {
-    try {
-      await supabase
-        .from('pacientes')
-        .update({
-          status: 'Em Tratamento',
-          atualizado_em: nowIso,
-        })
-        .eq('id', orc.paciente_id);
-    } catch (_) {}
-  }
-
-  // Gera automaticamente o contrato correspondente
-  let contratoRes: any = null;
-  try {
-    let pacRow: any = null;
-    if (orc.paciente_id) {
-      const { data } = await supabase.from('pacientes').select('*').eq('id', orc.paciente_id).maybeSingle();
-      if (data) pacRow = data;
-    }
-
-    contratoRes = await gerarContratoDoOrcamentoAprovado({
-      orcamento: {
-        id: uuid,
-        identificador: localizacao.identificador,
-        titulo: orc.titulo,
-        itens: orc.itens,
-        total: totalFinal,
-        desconto: descontoFinal,
-        status: 'aprovado',
-        pacienteId: orc.paciente_id,
-        pacienteNome: orc.paciente_nome,
-        condicaoEscolhida,
-        validade: orc.validade,
-        observacoes: orc.observacoes,
-        criadoEm: new Date(),
-        atualizadoEm: new Date(),
-      },
-      patient: pacRow || { id: orc.paciente_id, nome: orc.paciente_nome },
-      configuracoes: {},
-      configContrato: {},
-    });
-  } catch (err) {
-    console.warn('[OrcamentoEngine] Erro ao gerar contrato automático:', err);
-  }
-
-  // Atualiza cache local
-  if (typeof window !== 'undefined' && window.localStorage) {
-    try {
-      const keysToUpdate = [
-        `orcamento_${localizacao.identificador}`,
-        `orcamento_${identificador}`,
-        uuid ? `orcamento_${uuid}` : '',
-      ].filter(Boolean);
-
-      for (const k of keysToUpdate) {
-        const prev = window.localStorage.getItem(k);
-        let baseObj: any = {};
-        if (prev) {
-          try { baseObj = JSON.parse(prev); } catch (_) {}
-        }
-        const merged = {
-          ...baseObj,
-          ...orc,
-          status: 'aprovado',
-          desconto: descontoFinal,
-          total: totalFinal,
-          aprovadoEm: nowIso,
-          condicaoEscolhida,
-          snapshotAprovacao: snapshot,
-          contratoId: contratoRes?.contratoId,
-          contratoToken: contratoRes?.contratoToken,
-          contratoLink: contratoRes?.contratoLink,
-        };
-        window.localStorage.setItem(k, JSON.stringify(merged));
-      }
-    } catch (_) {}
-  }
-
+  // Nunca retornar falso sucesso se nem a Edge Function nem a RPC confirmaram a persistência real
   return {
-    ok: true,
-    aprovadoEm: nowIso,
-    contratoId: contratoRes?.contratoId,
-    contratoToken: contratoRes?.contratoToken,
-    contratoLink: contratoRes?.contratoLink,
-    contratoStatus: contratoRes?.snapshot?.status,
-    assinaturaDraStatus: contratoRes?.snapshot?.assinaturaDentista ? 'concluida' : 'pendente',
+    ok: false,
+    code: 'APPROVAL_PERSISTENCE_UNCONFIRMED',
+    error: 'Não foi possível confirmar o registro da sua aprovação no servidor. Tente novamente em instantes — nenhum contrato ou cobrança duplicada foi gerada.',
   };
 }
 

@@ -112,6 +112,14 @@ export function useClinicRealtimeSync(
             if (typeof window !== 'undefined') {
               window.dispatchEvent(new CustomEvent('clinic:crm_leads_sync_refresh'));
             }
+          } else if (table === 'orcamentos') {
+            queryClient.invalidateQueries({ queryKey: ['orcamentos', clinicaId] });
+            queryClient.invalidateQueries({ queryKey: ['documentos_clinicos', clinicaId] });
+            queryClient.invalidateQueries({ queryKey: ['transacoes', clinicaId] });
+            queryClient.invalidateQueries({ queryKey: ['pacientes', clinicaId] });
+          } else if (table === 'documentos_clinicos') {
+            queryClient.invalidateQueries({ queryKey: ['documentos_clinicos', clinicaId] });
+            queryClient.invalidateQueries({ queryKey: ['orcamentos', clinicaId] });
           } else {
             queryClient.invalidateQueries({ queryKey: [table, clinicaId] });
           }
@@ -240,8 +248,22 @@ export function useClinicRealtimeSync(
     };
 
     let lastVisibilityAt = Date.now();
+    let hiddenAt: number | null = null;
     const handleVisibility = () => {
-      lastVisibilityAt = Date.now();
+      if (typeof document === 'undefined') return;
+      if (document.visibilityState === 'hidden') {
+        hiddenAt = Date.now();
+        return;
+      }
+      const agora = Date.now();
+      const tempoFora = hiddenAt ? agora - hiddenAt : 0;
+      hiddenAt = null;
+      lastVisibilityAt = agora;
+      // Ao retornar após >= 15s em segundo plano (ex.: paciente aprovou em outro dispositivo),
+      // dispara uma única checagem ultraleve de delta (~60 bytes) sem polling contínuo.
+      if (tempoFora >= 15_000) {
+        void checkActiveRouteDeltas(true);
+      }
     };
 
     const checkActiveRouteDeltas = async (force = false) => {

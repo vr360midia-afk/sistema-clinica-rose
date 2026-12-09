@@ -487,6 +487,34 @@ async function runTests() {
       }
       return false;
     `);
+    // #02 — Clicar em "Apresentar ao Paciente" abre DIRETAMENTE o Modo Apresentação Presencial Tela Cheia (Desktop)
+    await waitFor(() => deskAdmin.client.eval(`return Boolean(document.querySelector('[data-testid="apresentacao-premium-presencial"]'));`), 15000, 'Modo Presencial direto');
+    await sleep(450);
+    await deskAdmin.client.screenshot(path.join(ARTIFACTS_DIR, 'evidencia_v423_02_DEPOIS_presencial_desktop.png'));
+
+    const presDesk = await deskAdmin.client.eval(`
+      const root = document.querySelector('[data-testid="apresentacao-premium-presencial"]');
+      const txt = root?.innerText || '';
+      const logo = root?.querySelector('[data-testid="logo-oficial-apresentacao"]');
+      return {
+        temTituloHero: txt.includes('Seu novo sorriso começa aqui.'),
+        temSlogan: txt.includes('Lapidando sorrisos.'),
+        temPrimeiroNome: txt.includes('Preparado especialmente para Maria'),
+        temLogoOficial: Boolean(logo && logo.complete && logo.naturalWidth > 0 && !logo.src.endsWith('/logo.png')),
+        semLixoAdmin: !/margem interna|sugerir 3 op|fotos \\(0\\)|mais escolhida|infinitepay|rascunho/i.test(txt),
+        semSecaoFotosVazia: !root?.querySelector('[data-testid="secao-planejamento-visual"]'),
+        cardsPropostas: root?.querySelectorAll('[data-testid^="cartao-proposta-premium-"]').length || 0,
+      };
+    `);
+    assert(
+      2,
+      '[DESKTOP] Modo Apresentação Presencial Tela Cheia (abertura direta): tema boutique, logo oficial, 3 propostas e zero ruído admin',
+      presDesk.temTituloHero && presDesk.temSlogan && presDesk.temPrimeiroNome && presDesk.temLogoOficial && presDesk.semLixoAdmin && presDesk.semSecaoFotosVazia && presDesk.cardsPropostas === 3,
+      JSON.stringify(presDesk)
+    );
+
+    // #01 — Alterna para Modo Administrativo compacto via botão discreto e valida rodapé + menu secundário
+    await deskAdmin.client.eval(`document.querySelector('[data-testid="btn-voltar-modo-admin"]')?.click();`);
     await waitFor(() => deskAdmin.client.eval(`return Boolean(document.querySelector('[data-testid="rodape-admin-compacto"]'));`), 15000, 'Rodapé admin compacto');
     await sleep(300);
 
@@ -518,32 +546,10 @@ async function runTests() {
       JSON.stringify(adminCheck)
     );
 
-    // #02 — Entra no Modo Apresentação Presencial Tela Cheia (Desktop)
+    // Volta para o Modo Presencial para o teste de iPad (#03)
     await deskAdmin.client.eval(`document.querySelector('[data-testid="btn-admin-apresentar-paciente"]')?.click();`);
-    await waitFor(() => deskAdmin.client.eval(`return Boolean(document.querySelector('[data-testid="apresentacao-premium-presencial"]'));`), 12000, 'Modo Presencial');
-    await sleep(450);
-    await deskAdmin.client.screenshot(path.join(ARTIFACTS_DIR, 'evidencia_v423_02_DEPOIS_presencial_desktop.png'));
-
-    const presDesk = await deskAdmin.client.eval(`
-      const root = document.querySelector('[data-testid="apresentacao-premium-presencial"]');
-      const txt = root?.innerText || '';
-      const logo = root?.querySelector('[data-testid="logo-oficial-apresentacao"]');
-      return {
-        temTituloHero: txt.includes('Seu novo sorriso começa aqui.'),
-        temSlogan: txt.includes('Lapidando sorrisos.'),
-        temPrimeiroNome: txt.includes('Preparado especialmente para Maria'),
-        temLogoOficial: Boolean(logo && logo.complete && logo.naturalWidth > 0 && !logo.src.endsWith('/logo.png')),
-        semLixoAdmin: !/margem interna|sugerir 3 op|fotos \(0\)|mais escolhida|infinitepay|rascunho/i.test(txt),
-        semSecaoFotosVazia: !root?.querySelector('[data-testid="secao-planejamento-visual"]'),
-        cardsPropostas: root?.querySelectorAll('[data-testid^="cartao-proposta-premium-"]').length || 0,
-      };
-    `);
-    assert(
-      2,
-      '[DESKTOP] Modo Apresentação Presencial Tela Cheia: tema boutique independente, logo oficial, 3 propostas e zero ruído admin',
-      presDesk.temTituloHero && presDesk.temSlogan && presDesk.temPrimeiroNome && presDesk.temLogoOficial && presDesk.semLixoAdmin && presDesk.semSecaoFotosVazia && presDesk.cardsPropostas === 3,
-      JSON.stringify(presDesk)
-    );
+    await waitFor(() => deskAdmin.client.eval(`return Boolean(document.querySelector('[data-testid="apresentacao-premium-presencial"]'));`), 12000, 'Modo Presencial retorno');
+    await sleep(350);
 
     // #03 — Mesma Apresentação Presencial no iPad (768x1024)
     await deskAdmin.client.send('Emulation.setDeviceMetricsOverride', { width: 768, height: 1024, deviceScaleFactor: 2, mobile: true });

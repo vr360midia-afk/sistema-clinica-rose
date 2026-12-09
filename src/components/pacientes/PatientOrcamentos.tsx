@@ -2743,9 +2743,14 @@ const PatientOrcamentos = ({ patient }: Props) => {
                         {formatMoney(o.total || 0)}
                       </span>
                     )}
-                    <span className="text-[11px] text-muted-foreground">
+                    <span className="text-[11px] text-muted-foreground block">
                       {(o.itens || []).length} {(o.itens || []).length === 1 ? 'procedimento' : 'procedimentos'}
                     </span>
+                    {isAprovado && !o.ocultarValorTotal && (o.desconto || 0) > 0 && (
+                      <span className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 block tabular-nums">
+                        Desconto: -{formatMoney(o.desconto || 0)}
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -4192,12 +4197,18 @@ const PatientOrcamentos = ({ patient }: Props) => {
             });
             setApresentarOrcamento(null);
           }}
-          onAprovar={async (orcamentoAtualizado, lancarFin, darBaixa) => {
+          onAprovar={async (orcamentoAtualizado, lancarFin, darBaixa, condsPresencial, selIdPresencial) => {
             setDarBaixaImediataAprovacao(darBaixa);
-            const ok = await handleConfirmarAprovacao(orcamentoAtualizado, lancarFin);
+            const ok = await handleConfirmarAprovacao(
+              orcamentoAtualizado,
+              lancarFin,
+              condsPresencial,
+              selIdPresencial
+            );
             if (ok) {
               setApresentarOrcamento(null);
             }
+            return ok;
           }}
           onGerarContrato={(o) => {
             setContratoOrcamento(o);

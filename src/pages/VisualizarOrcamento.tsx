@@ -114,6 +114,7 @@ export default function VisualizarOrcamento() {
   const [modalConfirmarOpen, setModalConfirmarOpen] = useState(false);
   const [aprovando, setAprovando] = useState(false);
   const [preparandoContrato, setPreparandoContrato] = useState(false);
+  const [contratoProntoParaAssinar, setContratoProntoParaAssinar] = useState(false);
   const [erroPreparoContrato, setErroPreparoContrato] = useState<string | null>(null);
   const aprovandoRef = useRef(false);
 
@@ -355,6 +356,7 @@ export default function VisualizarOrcamento() {
         return;
       }
 
+      const condicaoOficial = res.condicaoEscolhida || condicaoAtiva;
       const contratoIdFinal = res.contratoId || orcamento.contratoId || '';
       const contratoTokenFinal = res.contratoToken || orcamento.contratoToken || '';
       const linkLocalAbsoluto =
@@ -372,7 +374,10 @@ export default function VisualizarOrcamento() {
               ...prev,
               status: 'aprovado',
               aprovadoEm: res.aprovadoEm || new Date().toISOString(),
-              condicaoEscolhida: condicaoAtiva,
+              total: typeof condicaoOficial.valorTotal === 'number' && condicaoOficial.valorTotal > 0 ? condicaoOficial.valorTotal : prev.total,
+              desconto: typeof condicaoOficial.descontoValor === 'number' ? condicaoOficial.descontoValor : prev.desconto,
+              condicaoEscolhida: condicaoOficial,
+              condicoes: [condicaoOficial],
               contratoId: contratoIdFinal || prev.contratoId,
               contratoToken: contratoTokenFinal || prev.contratoToken,
               contratoLink: linkLocalAbsoluto || prev.contratoLink,
@@ -380,36 +385,33 @@ export default function VisualizarOrcamento() {
             }
           : null
       );
+      if (condicaoOficial?.id) {
+        setCondicaoSelecionadaId(condicaoOficial.id);
+      }
 
       // Passo obrigatório: confirmar que o contrato está efetivamente disponível para consulta pública
-      // antes de redirecionar o paciente para a assinatura
+      // antes de liberar o botão "Acessar e assinar meu contrato" na tela de confirmação elegante.
       if (contratoIdFinal && contratoTokenFinal) {
         const disponivel = await confirmarContratoDisponivelPublicamente(contratoIdFinal, contratoTokenFinal);
+        setContratoProntoParaAssinar(disponivel);
+        setModalConfirmarOpen(false);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
         if (disponivel) {
-          toast.success('Orçamento aprovado! Abrindo seu contrato para assinatura...');
-          setModalConfirmarOpen(false);
-          const rotaLocal = construirRotaContratoLocal({
-            pacienteNome: orcamento.pacienteNome,
-            contratoId: contratoIdFinal,
-            contratoToken: contratoTokenFinal,
-          });
-          if (rotaLocal) {
-            navigate(rotaLocal);
-            return;
-          }
+          toast.success('Seu tratamento foi aprovado! Seu contrato já está disponível para assinatura.');
         } else {
           setErroPreparoContrato(
-            'Sua aprovação foi registrada, mas o contrato ainda está sendo finalizado. Clique em "Visualizar e assinar contrato" para abrir sem duplicar.'
+            'Sua aprovação foi registrada, mas o contrato ainda está sendo finalizado. Clique abaixo para verificar novamente sem risco de duplicação.'
           );
-          setModalConfirmarOpen(false);
-          toast.warning('Aprovação registrada! Clique em "Visualizar e assinar contrato" para continuar.');
-          return;
+          toast.warning('Aprovação registrada! Aguarde a preparação final do contrato.');
         }
+        return;
       } else {
+        setContratoProntoParaAssinar(false);
         setErroPreparoContrato(
-          'Sua aprovação foi registrada, mas não recebemos a referência do contrato. Clique em "Tentar abrir contrato novamente" para recuperar sem duplicar.'
+          'Sua aprovação foi registrada, mas o contrato apresentou pendência na geração automática. Clique abaixo para tentar gerar novamente sem duplicar.'
         );
         setModalConfirmarOpen(false);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
       }
     } catch (err: any) {
       console.error(err);
@@ -432,28 +434,41 @@ export default function VisualizarOrcamento() {
       let cid = orcamento.contratoId || orcamento.contratoIdentificador || '';
       let tok = orcamento.contratoToken || '';
 
-      // Se faltar referência, recarrega orçamento idempotentemente do backend (sem duplicar)
+      // Se faltar referência, aciona recuperação idempotente via Edge Function (nunca duplica)
       if ((!cid || !tok) && targetId && queryToken) {
         const rec = await obterOrcamentoPublico(targetId, queryToken);
         if (rec.ok && rec.orcamento) {
           cid = rec.orcamento.contratoId || rec.orcamento.contratoIdentificador || cid;
           tok = rec.orcamento.contratoToken || tok;
-          if (cid && tok) {
-            setOrcamento((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    contratoId: cid,
-                    contratoToken: tok,
-                    contratoLink: construirUrlPublicaContrato({
-                      pacienteNome: prev.pacienteNome,
-                      identificador: cid,
-                      token: tok,
-                    }),
-                  }
-                : prev
-            );
+        }
+        if ((!cid || !tok) && (orcamento.condicaoEscolhida || condicaoAtiva)) {
+          const recAprov = await aprovarOrcamentoPublico({
+            identificador: orcamento.identificador || targetId,
+            orcamentoId: orcamento.id,
+            token: queryToken,
+            condicaoEscolhida: orcamento.condicaoEscolhida || condicaoAtiva!,
+            versaoAprovada: orcamento.versao,
+          });
+          if (recAprov.ok && recAprov.contratoId && recAprov.contratoToken) {
+            cid = recAprov.contratoId;
+            tok = recAprov.contratoToken;
           }
+        }
+        if (cid && tok) {
+          setOrcamento((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  contratoId: cid,
+                  contratoToken: tok,
+                  contratoLink: construirUrlPublicaContrato({
+                    pacienteNome: prev.pacienteNome,
+                    identificador: cid,
+                    token: tok,
+                  }),
+                }
+              : prev
+          );
         }
       }
 
@@ -712,89 +727,169 @@ export default function VisualizarOrcamento() {
         </div>
       )}
 
-      {isAprovado && (
-        <div
-          className="rounded-3xl border p-5 sm:p-7 space-y-4"
-          style={{ backgroundColor: '#F4FAF6', borderColor: '#BBDFC8' }}
-        >
-          <div className="flex items-start gap-3.5">
-            <div className="h-10 w-10 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
-              <CheckCircle2 className="h-5 w-5" />
+      {isAprovado && (() => {
+        const condAprov = orcamento.condicaoEscolhida || condicaoAtiva;
+        const propV3Aprov = condAprov?.propostaV3;
+        const valorContratado =
+          propV3Aprov?.valorFinalCentavos
+            ? propV3Aprov.valorFinalCentavos / 100
+            : (typeof condAprov?.valorTotal === 'number' && condAprov.valorTotal > 0 ? condAprov.valorTotal : orcamento.total);
+        const formaEntrada = propV3Aprov?.formas?.find((f) => f.finalidade === 'entrada');
+        const valorEntrada = formaEntrada
+          ? (formaEntrada.valorCentavos ? formaEntrada.valorCentavos / 100 : formaEntrada.valor)
+          : (Number(condAprov?.valorEntrada || 0) > 0 ? Number(condAprov?.valorEntrada) : 0);
+        const formaParcelada = propV3Aprov?.formas?.find((f) => (f.quantidadeParcelas || 1) > 1);
+        const textoParcelamento = formaParcelada
+          ? `${formaParcelada.quantidadeParcelas}x de ${formatMoney(((formaParcelada.valorCentavos || Math.round((formaParcelada.valor || 0) * 100)) / (formaParcelada.quantidadeParcelas || 1)) / 100)}`
+          : (condAprov?.parcelas && condAprov.parcelas > 1 && condAprov.valorParcela
+              ? `${condAprov.parcelas}x de ${formatMoney(condAprov.valorParcela)}`
+              : 'Pagamento à vista');
+        const temRefContrato = Boolean(
+          (orcamento.contratoId || orcamento.contratoIdentificador) && orcamento.contratoToken
+        );
+        const contratoDisponivel = temRefContrato && (contratoProntoParaAssinar || Boolean(orcamento.contratoLink)) && !erroPreparoContrato;
+
+        return (
+          <div
+            data-testid="tela-confirmacao-aprovacao"
+            className="rounded-3xl border p-6 sm:p-8 space-y-5 shadow-[0_14px_40px_-24px_rgba(33,96,60,0.22)]"
+            style={{ backgroundColor: '#FAFDFB', borderColor: '#C5E1CF' }}
+          >
+            <div className="flex items-start gap-4">
+              <div className="h-12 w-12 rounded-2xl bg-emerald-700 text-white flex items-center justify-center shrink-0 shadow-sm">
+                <CheckCircle2 className="h-6 w-6" />
+              </div>
+              <div className="space-y-1 flex-1 min-w-0">
+                <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-700 block">
+                  Aprovação confirmada
+                </span>
+                <h3
+                  className="text-2xl sm:text-3xl font-medium text-emerald-950 leading-tight"
+                  style={{ fontFamily: "'Cormorant Garamond', Georgia, serif" }}
+                >
+                  Seu tratamento foi aprovado!
+                </h3>
+                {orcamento.aprovadoEm && (
+                  <p className="text-xs text-emerald-900/75">
+                    Registrado oficialmente em {new Date(orcamento.aprovadoEm).toLocaleString('pt-BR')}
+                  </p>
+                )}
+              </div>
             </div>
-            <div className="space-y-1 flex-1">
-              <h3
-                className="text-2xl font-medium text-emerald-950"
-                style={{ fontFamily: "'Cormorant Garamond', Georgia, serif" }}
-              >
-                Plano aprovado com sucesso!
-              </h3>
-              <p className="text-xs sm:text-sm text-emerald-900/90 leading-relaxed">
-                Seu contrato de prestação de serviços foi preparado e está aguardando sua leitura e assinatura digital.
-              </p>
-              {orcamento.aprovadoEm && (
-                <p className="text-[11px] text-emerald-800/80 pt-0.5">
-                  Registrado em {new Date(orcamento.aprovadoEm).toLocaleString('pt-BR')}
-                  {orcamento.condicaoEscolhida?.titulo ? ` • ${sanitizarTextoPublicoCondicao(orcamento.condicaoEscolhida.titulo)}` : ''}
+
+            {/* Resumo estruturado da aprovação (Seção 3) */}
+            <div
+              className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-2xl border p-4 text-xs"
+              style={{ backgroundColor: '#FFFDF9', borderColor: '#E4DAC7' }}
+            >
+              <div className="space-y-0.5">
+                <span className="text-[10.5px] uppercase tracking-wider font-semibold" style={{ color: '#8C7552' }}>
+                  Condição escolhida
+                </span>
+                <p className="font-semibold text-sm" style={{ color: '#211C16' }}>
+                  {sanitizarTextoPublicoCondicao(condAprov?.titulo || 'Condição aprovada')}
                 </p>
+              </div>
+              <div className="space-y-0.5">
+                <span className="text-[10.5px] uppercase tracking-wider font-semibold" style={{ color: '#8C7552' }}>
+                  Valor contratado
+                </span>
+                <p className="font-bold text-base tabular-nums" style={{ color: '#211C16' }}>
+                  {formatMoney(valorContratado)}
+                </p>
+              </div>
+              {valorEntrada > 0 && (
+                <div className="space-y-0.5">
+                  <span className="text-[10.5px] uppercase tracking-wider font-semibold" style={{ color: '#8C7552' }}>
+                    Entrada
+                  </span>
+                  <p className="font-semibold text-sm tabular-nums" style={{ color: '#211C16' }}>
+                    {formatMoney(valorEntrada)}
+                  </p>
+                </div>
               )}
+              <div className="space-y-0.5">
+                <span className="text-[10.5px] uppercase tracking-wider font-semibold" style={{ color: '#8C7552' }}>
+                  Parcelamento
+                </span>
+                <p className="font-semibold text-sm tabular-nums" style={{ color: '#211C16' }}>
+                  {textoParcelamento}
+                </p>
+              </div>
+              <div className="sm:col-span-2 pt-2 border-t space-y-0.5" style={{ borderColor: '#EFE6D7' }}>
+                <span className="text-[10.5px] uppercase tracking-wider font-semibold" style={{ color: '#8C7552' }}>
+                  Próximo passo
+                </span>
+                <p className="text-xs leading-relaxed" style={{ color: '#4E4438' }}>
+                  {contratoDisponivel
+                    ? 'Seu contrato de prestação de serviços já está pronto. Acesse abaixo para revisar as cláusulas e concluir sua assinatura digital.'
+                    : preparandoContrato
+                      ? 'Estamos preparando seu contrato oficial com os valores e condições escolhidos.'
+                      : 'Clique abaixo para verificar a disponibilidade do seu contrato sem risco de duplicação.'}
+                </p>
+              </div>
+            </div>
+
+            {preparandoContrato && (
+              <div
+                data-testid="status-preparando-contrato"
+                className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900 flex items-center gap-2"
+              >
+                <Loader2 className="h-4 w-4 animate-spin shrink-0 text-emerald-700" />
+                <span>Estamos preparando seu contrato. Aguarde alguns instantes...</span>
+              </div>
+            )}
+
+            {erroPreparoContrato && (
+              <div
+                data-testid="erro-preparo-contrato"
+                className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950"
+              >
+                {erroPreparoContrato}
+              </div>
+            )}
+
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                data-testid="btn-acessar-assinar-contrato"
+                onClick={handleAbrirContratoSeguro}
+                disabled={preparandoContrato}
+                className="flex-1 inline-flex items-center justify-center gap-2 rounded-full bg-emerald-700 hover:bg-emerald-800 text-white font-semibold text-xs sm:text-sm px-6 py-3.5 min-h-[48px] shadow-sm transition-colors disabled:opacity-50"
+              >
+                {preparandoContrato ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Preparando contrato...
+                  </>
+                ) : (
+                  <>
+                    <FileSignature className="h-4 w-4" />
+                    {contratoDisponivel
+                      ? 'Acessar e assinar meu contrato'
+                      : 'Verificar e abrir meu contrato'}
+                    <ArrowRight className="h-4 w-4" />
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const tel = orcamento.clinica?.telefone || '';
+                  const msg = `Olá! Acabei de aprovar o plano *${orcamento.titulo}* (${sanitizarTextoPublicoCondicao(condAprov?.titulo || '')} — ${formatMoney(valorContratado)}).`;
+                  openWhatsApp(tel, msg);
+                }}
+                className="inline-flex items-center justify-center gap-2 rounded-full border px-5 py-3 min-h-[48px] text-xs font-semibold transition-colors hover:bg-[#F5ECDC]"
+                style={{ backgroundColor: '#FFFDF9', borderColor: '#DFD2BC', color: '#3F352A' }}
+              >
+                <MessageCircle className="h-4 w-4 text-emerald-700" />
+                Falar pelo WhatsApp
+              </button>
             </div>
           </div>
-
-          <div className="pt-3 border-t border-emerald-200 flex flex-col sm:flex-row items-center justify-between gap-3">
-            <span className="text-xs font-medium text-emerald-900 flex items-center gap-1.5 text-center sm:text-left">
-              <FileSignature className="h-4 w-4 text-emerald-700 shrink-0" />
-              Leia todas as cláusulas e condições antes de assinar digitalmente.
-            </span>
-
-            {(() => {
-              const temRefContrato = Boolean(
-                (orcamento.contratoId || orcamento.contratoIdentificador) && orcamento.contratoToken
-              );
-              return (
-                <div className="flex flex-col items-stretch sm:items-end gap-1.5 w-full sm:w-auto">
-                  {preparandoContrato && (
-                    <div
-                      data-testid="status-preparando-contrato"
-                      className="text-xs font-medium text-emerald-800 flex items-center gap-1.5"
-                    >
-                      <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
-                      Estamos preparando seu contrato. Aguarde alguns instantes...
-                    </div>
-                  )}
-                  {erroPreparoContrato && (
-                    <div className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-3 py-1.5 text-left">
-                      {erroPreparoContrato}
-                    </div>
-                  )}
-                  <button
-                    type="button"
-                    onClick={handleAbrirContratoSeguro}
-                    disabled={preparandoContrato}
-                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-full bg-emerald-700 hover:bg-emerald-800 text-white font-semibold text-xs px-6 py-3 shadow-sm transition-colors disabled:opacity-50"
-                  >
-                    {preparandoContrato ? (
-                      <>
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                        Preparando contrato...
-                      </>
-                    ) : (
-                      <>
-                        <FileSignature className="h-4 w-4" />
-                        {temRefContrato || orcamento.contratoLink
-                          ? erroPreparoContrato
-                            ? 'Tentar abrir contrato novamente'
-                            : 'Visualizar e assinar contrato'
-                          : 'Verificar disponibilidade do contrato'}
-                        <ArrowRight className="h-3.5 w-3.5" />
-                      </>
-                    )}
-                  </button>
-                </div>
-              );
-            })()}
-          </div>
-        </div>
-      )}
+        );
+      })()}
     </>
   );
 

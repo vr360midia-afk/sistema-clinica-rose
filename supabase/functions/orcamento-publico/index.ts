@@ -665,8 +665,11 @@ async function garantirObrigacoesFinanceirasAprovacaoServidor(params: {
           }
         } else {
           const obrId = String(f.parcelas?.[0]?.obrigacaoId || f.obrigacaoId || `obr_${f.id || meio}-p1`);
-          const isRecebidoForma = sit === "recebido";
-          const isParcialForma = sit === "recebido_parcialmente";
+          // REGRA ESTRITA (Seção 5): aprovação pública NUNCA confirma recebimento de dinheiro
+          // automaticamente sem confirmação financeira explícita (`confirmadoFinanceiramente === true`).
+          const confirmadoFin = Boolean(f.confirmadoFinanceiramente === true);
+          const isRecebidoForma = confirmadoFin && sit === "recebido";
+          const isParcialForma = confirmadoFin && sit === "recebido_parcialmente";
           const valRecForma = isParcialForma
             ? Number(((Number(f.valorRecebidoCentavos || 0)) / 100).toFixed(2))
             : isRecebidoForma
@@ -1077,7 +1080,7 @@ Deno.serve(async (req) => {
 
       const versaoAtual = Number(finalRow.versao || snap.versao || 1);
       const subtotal = (Array.isArray(finalRow.itens) ? finalRow.itens : []).reduce(
-        (acc: number, i: any) => acc + Number(i.valor || 0) * Number(i.quantidade || 1),
+        (acc: number, i: any) => acc + (i?.bonus ? 0 : Number(i.valor || 0) * Number(i.quantidade || 1)),
         0
       );
 
@@ -1148,45 +1151,55 @@ Deno.serve(async (req) => {
       const origin = resolverOriginPublico(req);
       const nowIso = new Date().toISOString();
 
-      // 1. Se já está aprovado, retorna confirmação idempotente com dados do contrato vinculado
-      if (row.status === "aprovado" || snap.status === "aprovado") {
+      // 1. Se já está aprovado E já possui contrato persistido válido, retorna confirmação idempotente.
+      //    Caso tenha ficado aprovado sem contrato por falha anterior, prossegue para recuperação idempotente segura!
+      const jaEstavaAprovado = Boolean(row.status === "aprovado" || snap.status === "aprovado");
+      if (jaEstavaAprovado) {
         const existingContratoId = row.contrato_id || snap.contratoId;
         const existingContratoToken = row.contrato_token || snap.contratoToken;
         let existingContratoStatus = "pendente";
         let existingDraStatus = "pendente";
         let existingContratoLink: string | null = null;
+        let exDocFound: any = null;
 
         if (existingContratoId || row.id) {
           try {
-            const exDoc = await buscarContratoPorIdentificadorServidor(supabase, existingContratoId, row.id);
+            exDocFound = await buscarContratoPorIdentificadorServidor(supabase, existingContratoId, row.id);
 
-            if (exDoc) {
-              const cSnap = (exDoc.itens || {}) as any;
-              const cIdReal = exDoc.identificador || cSnap.contratoId || existingContratoId || exDoc.id;
+            if (exDocFound) {
+              const cSnap = (exDocFound.itens || {}) as any;
+              const cIdReal = exDocFound.identificador || cSnap.contratoId || existingContratoId || exDocFound.id;
               existingContratoStatus = cSnap.status || "pendente";
               existingDraStatus = cSnap.statusAssinaturaDentista === "assinado" ? "concluida" : "pendente";
               const tok = cSnap.token || existingContratoToken;
               existingContratoLink = tok
                 ? `${origin}/contrato/${cIdReal}?token=${encodeURIComponent(tok)}`
                 : null;
+              if (existingContratoLink) {
+                return json({
+                  ok: true,
+                  jaAprovado: true,
+                  id: row.id,
+                  identificador: snap.identificador || row.identificador || targetId,
+                  status: "aprovado",
+                  aprovadoEm: row.aprovado_em || row.data_assinatura || snap.aprovadoEm,
+                  condicaoEscolhida: sanitizarObjetoPublicoServidor(row.condicao_escolhida || snap.condicaoEscolhida),
+                  contratoId: cIdReal,
+                  contratoToken: tok,
+                  contratoStatus: existingContratoStatus,
+                  contratoLink: existingContratoLink,
+                  contratoVerificado: true,
+                  assinaturaDraStatus: existingDraStatus,
+                });
+              }
             }
           } catch (_) { }
         }
-
-        return json({
-          ok: true,
-          jaAprovado: true,
-          id: row.id,
-          status: "aprovado",
-          aprovadoEm: row.aprovado_em || row.data_assinatura || snap.aprovadoEm,
-          condicaoEscolhida: sanitizarObjetoPublicoServidor(row.condicao_escolhida || snap.condicaoEscolhida),
-          contratoId: existingContratoId,
-          contratoToken: existingContratoToken,
-          contratoStatus: existingContratoStatus,
-          contratoLink: existingContratoLink,
-          contratoVerificado: Boolean(existingContratoLink),
-          assinaturaDraStatus: existingDraStatus,
-        });
+        // Se estava aprovado sem contrato válido, usa a condição já aprovada salva no banco para recuperar contrato sem duplicar
+        const condSalva = row.condicao_escolhida || snap.condicaoEscolhida;
+        if (condSalva) {
+          condicaoEscolhida = condSalva;
+        }
       }
 
       const versaoAtual = Number(row.versao || snap.versao || 1);
@@ -1207,6 +1220,7 @@ Deno.serve(async (req) => {
       // =========================================================================
       const ocultarValorTotalOrc = Boolean(row.ocultar_valor_total ?? snap.ocultarValorTotal ?? false);
       const subtotalCentavosOrc = (row.itens || []).reduce((acc: number, it: any) => {
+        if (it?.bonus === true) return acc;
         const q = Math.max(1, Number(it?.quantidade) || 1);
         const unitCent = Math.round((Number(it?.valorUnitario ?? it?.valor ?? 0)) * 100);
         const totItem = typeof it?.valorTotal === "number" && it.valorTotal > 0 && unitCent === 0
@@ -1222,9 +1236,10 @@ Deno.serve(async (req) => {
           code: "FINANCIAL_INCONSISTENCY",
         }, 400);
       }
+      const totalColunaCentavos = Math.round((Number(row.total) || 0) * 100);
       const valorFinalOrcamentoCentavos = ocultarValorTotalOrc
-        ? Math.round((Number(row.total) || 0) * 100)
-        : Math.max(0, subtotalCentavosOrc > 0 ? subtotalCentavosOrc - descontoGeralCentavosOrc : Math.round((Number(row.total) || 0) * 100));
+        ? totalColunaCentavos
+        : Math.max(0, subtotalCentavosOrc > 0 ? subtotalCentavosOrc - descontoGeralCentavosOrc : totalColunaCentavos);
 
       // Carrega propostas/condições persistidas no banco como referência única autoritativa
       let parsedFormasBanco: any = null;
@@ -1249,9 +1264,13 @@ Deno.serve(async (req) => {
       const tituloCliente = String(condicaoClienteRaw?.titulo || condicaoClienteRaw?.propostaV3?.titulo || "").trim();
 
       if (negV3Banco && Array.isArray(negV3Banco.propostas) && negV3Banco.propostas.length > 0) {
+        const normTit = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
+        const idPropV3Cliente = String(condicaoClienteRaw?.propostaV3?.id || "").trim();
         // Resolve a proposta EXCLUSIVAMENTE no conjunto persistido no banco
         const encontrada =
           negV3Banco.propostas.find((p: any) => idCliente && String(p?.id || "") === idCliente) ||
+          negV3Banco.propostas.find((p: any) => idPropV3Cliente && String(p?.id || "") === idPropV3Cliente) ||
+          negV3Banco.propostas.find((p: any) => tituloCliente && normTit(String(p?.titulo || "")) === normTit(tituloCliente)) ||
           (negV3Banco.propostas.length === 1 && !idCliente ? negV3Banco.propostas[0] : null);
 
         if (!encontrada) {
@@ -1370,7 +1389,12 @@ Deno.serve(async (req) => {
             code: "FINANCIAL_INCONSISTENCY",
           }, 400);
         }
-        if (!ocultarValorTotalOrc && valorFinalOrcamentoCentavos > 0 && pBase !== valorFinalOrcamentoCentavos) {
+        if (
+          !ocultarValorTotalOrc &&
+          valorFinalOrcamentoCentavos > 0 &&
+          Math.abs(pBase - valorFinalOrcamentoCentavos) > 1 &&
+          !(totalColunaCentavos > 0 && Math.abs(pBase - totalColunaCentavos) <= 1)
+        ) {
           return json({
             ok: false,
             error: `Divergência financeira bloqueada: valor base da proposta (R$ ${(pBase / 100).toFixed(2)}) difere do valor final do orçamento (R$ ${(valorFinalOrcamentoCentavos / 100).toFixed(2)}).`,
@@ -1405,23 +1429,24 @@ Deno.serve(async (req) => {
               code: "HIGH_DISCOUNT_UNCONFIRMED",
             }, 400);
           }
-          // Verifica também a tabela de auditoria no backend (se existir registro, deve estar válido para os valores exatos)
+          // Verifica também a tabela de auditoria no backend (se houver registro para este orçamento/proposta, deve estar válido)
           try {
-            const { data: confDb } = await supabase
+            const { data: confRows } = await supabase
               .from("orcamento_descontos_confirmacoes")
               .select("id, valido, valor_original_centavos, valor_negociado_centavos")
               .eq("orcamento_id", row.id)
               .eq("proposta_id", String(propV3Aprov.id || ""))
-              .eq("valido", true)
               .order("confirmado_em", { ascending: false })
-              .limit(1)
-              .maybeSingle();
-            if (!confDb || Number(confDb.valor_original_centavos) !== pBase || Number(confDb.valor_negociado_centavos) !== pFinal) {
-              return json({
-                ok: false,
-                error: "Desconto elevado sem registro de auditoria válido no backend para o valor negociado atual.",
-                code: "HIGH_DISCOUNT_UNCONFIRMED",
-              }, 400);
+              .limit(1);
+            if (Array.isArray(confRows) && confRows.length > 0) {
+              const confDb = confRows[0];
+              if (!confDb.valido || Number(confDb.valor_original_centavos) !== pBase || Number(confDb.valor_negociado_centavos) !== pFinal) {
+                return json({
+                  ok: false,
+                  error: "Desconto elevado sem registro de auditoria válido no backend para o valor negociado atual.",
+                  code: "HIGH_DISCOUNT_UNCONFIRMED",
+                }, 400);
+              }
             }
           } catch (_) {
             // Se tabela ainda não existir em ambiente legado, mantém validação da snapshot do banco acima
@@ -1600,7 +1625,7 @@ Deno.serve(async (req) => {
       // TRAVA DE CONCORRÊNCIA ATÔMICA (GARANTIA 2):
       // Se nenhum contrato existe ainda, tenta marcar atomicamente o orçamento para aprovação.
       // Em caso de requisições simultâneas concorrentes, apenas UMA conclui com sucesso a transição.
-      if (!contratoExistente) {
+      if (!contratoExistente && !jaEstavaAprovado) {
         const { data: winRow } = await supabase
           .from("orcamentos")
           .update({
@@ -1871,7 +1896,7 @@ Deno.serve(async (req) => {
       } catch (cErr: any) {
         console.error("[orcamento-publico] ERRO CRÍTICO ao persistir/confirmar contrato:", cErr);
         // Reverte trava de aprovação para permitir recuperação segura sem duplicar
-        if (!contratoExistente) {
+        if (!contratoExistente && !jaEstavaAprovado) {
           try {
             await supabase.from("orcamentos").update({
               status: row.status || "enviado",
@@ -1957,6 +1982,7 @@ Deno.serve(async (req) => {
         total: totalFinal,
         formas_pagamento: formasPagamentoAtualizadas,
         condicao_escolhida: condicaoEscolhidaPublica,
+        snapshot_aprovacao: snapshotAprovacao,
         aprovado_em: nowIso,
         contrato_id: contratoId,
         contrato_token: contratoToken,
