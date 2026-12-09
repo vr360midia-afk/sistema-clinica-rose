@@ -61,6 +61,9 @@ import {
 } from '@/utils/orcamentoCondicoes';
 import CardSimulacaoTaxasCartao, { BadgeLiquidoInternoCartao } from '@/components/orcamentos/CardSimulacaoTaxasCartao';
 import { EditorPropostasComerciais } from '@/components/orcamentos/EditorPropostasComerciais';
+import { OrcamentoInteligentePanel } from '@/components/orcamentos/OrcamentoInteligentePanel';
+import { isOrcamentoInteligenteEnabled } from '@/config/featureFlags';
+import type { ResultadoInterpretacaoInteligente } from '@/utils/orcamentoInteligenteEngine';
 import { CampoMoedaBRL } from '@/components/orcamentos/CampoMoedaBRL';
 import { CampoPercentualBR } from '@/components/orcamentos/CampoPercentualBR';
 import {
@@ -3416,6 +3419,68 @@ const PatientOrcamentos = ({ patient }: Props) => {
             <DialogTitle>{editingId ? 'Editar orçamento' : 'Novo orçamento'}</DialogTitle>
           </DialogHeader>
           <div className="space-y-4">
+            {isOrcamentoInteligenteEnabled() && statusEdicao !== 'aprovado' && (
+              <OrcamentoInteligentePanel
+                valorAtualOrcamentoCentavos={totalCentavos}
+                descontoAtualCentavos={descontoCentavos}
+                itensAtuais={itens}
+                propostasAtuais={propostasV3}
+                propostaAtivaId={propostaPadraoIdV3}
+                procedimentosCatalogo={procedimentosAtivos}
+                somenteLeitura={statusEdicao === 'aprovado'}
+                resolverContaPadrao={(meio) => {
+                  if (meio === 'parceria' || !obterResolucaoPadraoParaMeio) {
+                    return { id: null, nome: null };
+                  }
+                  const resV4 = obterResolucaoPadraoParaMeio(meio);
+                  const conta = (contasFinanceirasV4Ativas || []).find(
+                    (c) => c.id === resV4?.contaRecebimentoId && c.ativa
+                  );
+                  return conta ? { id: conta.id, nome: conta.nome } : { id: null, nome: null };
+                }}
+                onAplicarConfiguracao={(res: ResultadoInterpretacaoInteligente) => {
+                  if (!res.validoParaAplicar || res.propostas.length === 0) return;
+
+                  if (res.modoAplicado === 'completo' && res.itensInterpretados && res.itensInterpretados.length > 0) {
+                    setOcultarValorTotal(false);
+                    setItens(
+                      res.itensInterpretados.map((it) => ({
+                        nome: it.nome,
+                        quantidade: it.quantidade,
+                        valor: it.valorUnitario,
+                      }))
+                    );
+                    setDesconto(centavosParaReais(res.descontoGlobalCentavos));
+                    if (res.tituloSugerido && (!titulo.trim() || titulo.trim() === 'Plano de Tratamento')) {
+                      setTitulo(res.tituloSugerido);
+                    }
+                  }
+
+                  if (res.observacoesSugeridas) {
+                    setObservacoes((prev) =>
+                      prev.trim() ? `${prev.trim()}\n${res.observacoesSugeridas}` : res.observacoesSugeridas || ''
+                    );
+                  }
+
+                  const padraoId = res.propostaPadraoId || res.propostas[0]?.id || null;
+                  setModoFormaPagamento('propostas');
+                  setPropostasV3(res.propostas);
+                  setPropostaPadraoIdV3(padraoId);
+                  setCondicoesNegociacao(
+                    res.propostas.map((p) => converterPropostaV3ParaCondicaoCompativel(p) as CondicaoPagamento)
+                  );
+                  setCondicaoAtivaId(padraoId || '');
+
+                  toast.success(
+                    'Configuração aplicada ao rascunho! Revise os campos preenchidos e clique em Salvar orçamento.'
+                  );
+                }}
+                onEditarManualmente={() => {
+                  comboboxProcedimentoRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }}
+              />
+            )}
+
             <div className="space-y-1.5">
               <Label>Título</Label>
               <Input value={titulo} onChange={(e) => setTitulo(e.target.value)} maxLength={120} />
