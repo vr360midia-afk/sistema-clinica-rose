@@ -470,7 +470,7 @@ async function runPart1DatabaseAndRpcTests() {
   // #12 & #18 — Aprovação pública pelo paciente (token inválido bloqueado + token válido aprovado via Edge Function)
   const orcPub = await createTempDraftOrcamento({
     titulo: 'Teste V411 Aprovação Pública',
-    total: 2500,
+    total: 1900,
     formasPagamento: buildPropostaParceria1900(),
     status: 'aguardando_aprovacao',
   });
@@ -564,22 +564,35 @@ async function runPart1DatabaseAndRpcTests() {
   assert(23, '5 requisições concorrentes simultâneas (FOR UPDATE): todas resolvem limpo com exatamente 3 obrigações', concAllOk && txConcDb?.length === 3, `okCount=${concResults.filter((r) => r.data?.ok).length}/5, txDb=${txConcDb?.length}`);
   assert(28, 'Ausência absoluta de duplicidades financeiras (soma exata = R$ 4.000,00)', txConcDb?.reduce((s, t) => s + Number(t.valor), 0) === 4000, `soma=${txConcDb?.reduce((s, t) => s + Number(t.valor), 0)}`);
 
-  // #29 — Preservação de contratos assinados (imutabilidade)
+  // #29 — Preservação de contratos assinados (imutabilidade via trigger mesmo com service_role)
   const { data: signedDocs } = await adminSb
     .from('documentos_clinicos')
-    .select('id, identificador, assinado_em')
+    .select('id, titulo, assinado_em')
     .eq('tipo', 'contrato')
     .not('assinado_em', 'is', null)
     .limit(1);
   let imutavelOk = true;
+  let imutavelMsg = 'sem_docs';
   if (signedDocs && signedDocs.length > 0) {
-    const { error: errMut } = await ownerSb
+    const origTitulo = signedDocs[0].titulo;
+    const { error: errMut } = await adminSb
       .from('documentos_clinicos')
       .update({ titulo: 'Tentativa adulteração V411' })
       .eq('id', signedDocs[0].id);
-    imutavelOk = Boolean(errMut);
+    const { data: afterDoc } = await adminSb
+      .from('documentos_clinicos')
+      .select('titulo')
+      .eq('id', signedDocs[0].id)
+      .single();
+    imutavelOk = Boolean(errMut) && afterDoc?.titulo === origTitulo;
+    imutavelMsg = errMut?.message || 'sem_erro';
   }
-  assert(29, 'Preservação e imutabilidade dos contratos assinados confirmada no PostgreSQL', imutavelOk, `docsAssinadosTestados=${signedDocs?.length || 0}`);
+  assert(
+    29,
+    'Preservação e imutabilidade dos contratos assinados confirmada no PostgreSQL',
+    imutavelOk,
+    `docsAssinadosTestados=${signedDocs?.length || 0}, bloqueio="${imutavelMsg.slice(0, 60)}"`
+  );
 
   return { memberEmail, memberPass, equipeRowId: equipeRow.id };
 }
@@ -933,11 +946,27 @@ async function runPart2RealBrowserTests({ memberEmail, memberPass }) {
       'Orçamento após reload'
     );
     const persistidoUi = await sessMobileAdmin.client.eval(`
-      const cards = Array.from(document.querySelectorAll('div')).filter(d => d.innerText && d.innerText.includes(${JSON.stringify(orcMobileAdmin.titulo)}));
-      const card = cards[cards.length - 1];
-      return Boolean(card && /aprovado/i.test(card.innerText || '') && !/\\brascunho\\b/i.test(card.innerText || ''));
+      const titleEl = Array.from(document.querySelectorAll('h3, h4, p, span, div')).find(
+        el => el.children.length === 0 && (el.textContent || '').includes(${JSON.stringify(orcMobileAdmin.titulo)})
+      );
+      let node = titleEl;
+      let cardText = '';
+      for (let i = 0; i < 8 && node; i++) {
+        const txt = node.innerText || '';
+        if (/aprovado/i.test(txt) && txt.includes('1.900')) {
+          cardText = txt;
+          break;
+        }
+        node = node.parentElement;
+      }
+      return { ok: Boolean(cardText && /aprovado/i.test(cardText) && !/\\brascunho\\b/i.test(cardText)), snippet: cardText.slice(0, 120) };
     `);
-    assert(26, '[MOBILE iPhone REAL] Persistência do status "Aprovado" confirmada após recarregar a página', persistidoUi);
+    assert(
+      26,
+      '[MOBILE iPhone REAL] Persistência do status "Aprovado" confirmada após recarregar a página',
+      Boolean(persistidoUi?.ok),
+      `ui="${(persistidoUi?.snippet || '').replace(/\s+/g, ' ').slice(0, 80)}"`
+    );
   } finally {
     sessMobileAdmin.cleanup();
   }
