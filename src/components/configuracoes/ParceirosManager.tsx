@@ -8,6 +8,8 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { Handshake, Plus, Trash2, Loader2, Pencil } from 'lucide-react';
 import { useParceiros, type Parceiro, type TipoRepasse } from '@/hooks/useParceiros';
 import { formatMoney } from '@/utils/exportCsv';
+import { CampoMoedaBRL } from '@/components/orcamentos/CampoMoedaBRL';
+import { CampoPercentualBR } from '@/components/orcamentos/CampoPercentualBR';
 
 const emptyForm = {
   nome: '',
@@ -93,14 +95,20 @@ const ParceirosManager = () => {
       </div>
       <div>
         <Label>{state.tipoRepasse === 'percentual' ? 'Percentual (%)' : 'Valor fixo (R$)'}</Label>
-        <Input
-          type="number"
-          step="0.01"
-          min="0"
-          placeholder="0,00"
-          value={state.valorRepasse}
-          onChange={(e) => set({ ...state, valorRepasse: e.target.value })}
-        />
+        {state.tipoRepasse === 'percentual' ? (
+          <CampoPercentualBR
+            placeholder="0"
+            valuePercentual={parseFloat(state.valorRepasse) || 0}
+            onChangePercentual={(p) => set({ ...state, valorRepasse: p > 0 ? String(p) : '' })}
+          />
+        ) : (
+          <CampoMoedaBRL
+            placeholder="0,00"
+            valueReais={state.valorRepasse}
+            vazioQuandoZero={true}
+            onChangeReais={(r) => set({ ...state, valorRepasse: r > 0 ? String(r) : '' })}
+          />
+        )}
       </div>
     </div>
   );

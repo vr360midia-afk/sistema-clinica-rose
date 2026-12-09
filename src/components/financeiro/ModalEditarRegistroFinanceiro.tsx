@@ -29,6 +29,7 @@ import { useSecurityGate } from '@/context/SecurityContext';
 import { useAuth } from '@/context/AuthContext';
 import { toast } from 'sonner';
 import type { Orcamento } from '@/hooks/useOrcamentos';
+import { CampoMoedaBRL } from '@/components/orcamentos/CampoMoedaBRL';
 
 interface ModalEditarRegistroFinanceiroProps {
   orcamento: Orcamento | null;
@@ -170,13 +171,11 @@ export function ModalEditarRegistroFinanceiro({
           {/* Campo Valor Total (Se permitido) */}
           <div className="space-y-1">
             <Label className="text-xs font-semibold">Valor Total (R$)</Label>
-            <Input
-              type="number"
-              step="0.01"
-              value={total}
+            <CampoMoedaBRL
+              valueReais={total}
               disabled={!validacao.podeEditarValores}
-              onChange={(e) => setTotal(Number(e.target.value))}
-              className="text-xs h-9"
+              onChangeReais={setTotal}
+              className="text-xs h-9 font-semibold"
             />
             {!validacao.podeEditarValores && (
               <p className="text-[10px] text-muted-foreground">

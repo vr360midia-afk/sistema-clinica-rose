@@ -3,6 +3,8 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { CampoMoedaBRL } from '@/components/orcamentos/CampoMoedaBRL';
+import { CampoPercentualBR } from '@/components/orcamentos/CampoPercentualBR';
 import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -452,57 +454,31 @@ export const MaquinasCartaoManager: React.FC = () => {
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div className="p-3 rounded-lg border border-border bg-card space-y-1.5">
                       <Label className="text-xs font-medium text-foreground">Taxa Débito (%)</Label>
-                      <div className="relative">
-                        <Input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          max="100"
-                          value={op.taxas.debito ?? 0}
-                          onChange={(e) =>
-                            handleUpdateOperadoraCampo(op.id, 'debito', Number(e.target.value) || 0)
-                          }
-                          className="h-8 text-xs font-semibold pr-8"
-                        />
-                        <span className="absolute right-2.5 top-2 text-xs text-muted-foreground">%</span>
-                      </div>
-                      <p className="text-[10px] text-muted-foreground">Ex: 1.38%</p>
+                      <CampoPercentualBR
+                        valuePercentual={op.taxas.debito ?? 0}
+                        onChangePercentual={(val) => handleUpdateOperadoraCampo(op.id, 'debito', val)}
+                        className="h-8 text-xs font-semibold"
+                      />
+                      <p className="text-[10px] text-muted-foreground">Ex: 1,38%</p>
                     </div>
 
                     <div className="p-3 rounded-lg border border-border bg-card space-y-1.5">
                       <Label className="text-xs font-medium text-foreground">Crédito à Vista 1x (%)</Label>
-                      <div className="relative">
-                        <Input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          max="100"
-                          value={op.taxas.creditoAVista ?? 0}
-                          onChange={(e) =>
-                            handleUpdateOperadoraCampo(op.id, 'creditoAVista', Number(e.target.value) || 0)
-                          }
-                          className="h-8 text-xs font-semibold pr-8"
-                        />
-                        <span className="absolute right-2.5 top-2 text-xs text-muted-foreground">%</span>
-                      </div>
-                      <p className="text-[10px] text-muted-foreground">Ex: 3.15%</p>
+                      <CampoPercentualBR
+                        valuePercentual={op.taxas.creditoAVista ?? 0}
+                        onChangePercentual={(val) => handleUpdateOperadoraCampo(op.id, 'creditoAVista', val)}
+                        className="h-8 text-xs font-semibold"
+                      />
+                      <p className="text-[10px] text-muted-foreground">Ex: 3,15%</p>
                     </div>
 
                     <div className="p-3 rounded-lg border border-border bg-card space-y-1.5">
                       <Label className="text-xs font-medium text-foreground">Taxa Fixa por Transação (R$)</Label>
-                      <div className="relative">
-                        <Input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          value={op.taxas.taxaFixaTransacao ?? 0}
-                          onChange={(e) =>
-                            handleUpdateOperadoraCampo(op.id, 'taxaFixaTransacao', Number(e.target.value) || 0)
-                          }
-                          className="h-8 text-xs font-semibold pl-8"
-                        />
-                        <span className="absolute left-2.5 top-2 text-xs text-muted-foreground">R$</span>
-                      </div>
+                      <CampoMoedaBRL
+                        valueReais={op.taxas.taxaFixaTransacao ?? 0}
+                        onChangeReais={(val) => handleUpdateOperadoraCampo(op.id, 'taxaFixaTransacao', val)}
+                        className="h-8 text-xs font-semibold"
+                      />
                       <p className="text-[10px] text-muted-foreground">Custo fixo por venda (geralmente R$ 0,00)</p>
                     </div>
                   </div>
@@ -526,20 +502,11 @@ export const MaquinasCartaoManager: React.FC = () => {
                             <span className="font-bold text-foreground">{num}x</span>
                             <span className="text-[10px] text-muted-foreground">Parcelas</span>
                           </div>
-                          <div className="relative">
-                            <Input
-                              type="number"
-                              step="0.01"
-                              min="0"
-                              max="100"
-                              value={taxaAtual}
-                              onChange={(e) =>
-                                handleUpdateTaxaParcela(op.id, num, Number(e.target.value) || 0)
-                              }
-                              className="h-8 text-xs font-semibold pr-7 text-right"
-                            />
-                            <span className="absolute right-2 top-2 text-xs text-muted-foreground">%</span>
-                          </div>
+                          <CampoPercentualBR
+                            valuePercentual={taxaAtual}
+                            onChangePercentual={(val) => handleUpdateTaxaParcela(op.id, num, val)}
+                            className="h-8 text-xs font-semibold"
+                          />
                         </div>
                       );
                     })}
@@ -556,12 +523,9 @@ export const MaquinasCartaoManager: React.FC = () => {
                   <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 items-end">
                     <div className="space-y-1">
                       <Label className="text-xs text-muted-foreground">Valor Cobrado (Bruto) (R$)</Label>
-                      <Input
-                        type="number"
-                        step="10"
-                        min="0"
-                        value={simuladorValor}
-                        onChange={(e) => setSimuladorValor(Number(e.target.value) || 0)}
+                      <CampoMoedaBRL
+                        valueReais={simuladorValor}
+                        onChangeReais={setSimuladorValor}
                         className="h-8 text-xs font-semibold"
                       />
                     </div>
@@ -683,47 +647,29 @@ export const MaquinasCartaoManager: React.FC = () => {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 rounded-lg border bg-muted/20">
               <div className="space-y-1">
                 <Label className="text-xs">Taxa Débito (%)</Label>
-                <div className="relative">
-                  <Input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={novaDebito}
-                    onChange={(e) => setNovaDebito(e.target.value)}
-                    className="h-8 text-xs font-semibold pr-7"
-                  />
-                  <span className="absolute right-2 top-2 text-xs text-muted-foreground">%</span>
-                </div>
+                <CampoPercentualBR
+                  valuePercentual={parseFloat(novaDebito) || 0}
+                  onChangePercentual={(p) => setNovaDebito(String(p))}
+                  className="h-8 text-xs font-semibold"
+                />
               </div>
 
               <div className="space-y-1">
                 <Label className="text-xs">Crédito 1x (%)</Label>
-                <div className="relative">
-                  <Input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={novaCredito1x}
-                    onChange={(e) => setNovaCredito1x(e.target.value)}
-                    className="h-8 text-xs font-semibold pr-7"
-                  />
-                  <span className="absolute right-2 top-2 text-xs text-muted-foreground">%</span>
-                </div>
+                <CampoPercentualBR
+                  valuePercentual={parseFloat(novaCredito1x) || 0}
+                  onChangePercentual={(p) => setNovaCredito1x(String(p))}
+                  className="h-8 text-xs font-semibold"
+                />
               </div>
 
               <div className="space-y-1">
                 <Label className="text-xs">Custo Fixo (R$)</Label>
-                <div className="relative">
-                  <Input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={novaTaxaFixa}
-                    onChange={(e) => setNovaTaxaFixa(e.target.value)}
-                    className="h-8 text-xs font-semibold pl-7"
-                  />
-                  <span className="absolute left-2 top-2 text-xs text-muted-foreground">R$</span>
-                </div>
+                <CampoMoedaBRL
+                  valueReais={novaTaxaFixa}
+                  onChangeReais={(r) => setNovaTaxaFixa(String(r))}
+                  className="h-8 text-xs font-semibold"
+                />
               </div>
             </div>
 
@@ -737,15 +683,12 @@ export const MaquinasCartaoManager: React.FC = () => {
                 {parcelasChaves.map((num) => (
                   <div key={num} className="p-1.5 rounded border bg-card text-center space-y-1">
                     <span className="text-[11px] font-bold block">{num}x</span>
-                    <Input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      value={novaParcelado[num] ?? 0}
-                      onChange={(e) => {
-                        const val = parseFloat(e.target.value) || 0;
-                        setNovaParcelado((prev) => ({ ...prev, [num]: val }));
-                      }}
+                    <CampoPercentualBR
+                      valuePercentual={novaParcelado[num] ?? 0}
+                      mostrarSufixo={false}
+                      onChangePercentual={(val) =>
+                        setNovaParcelado((prev) => ({ ...prev, [num]: val }))
+                      }
                       className="h-7 text-xs text-center p-1 font-semibold"
                     />
                   </div>

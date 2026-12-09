@@ -29,11 +29,11 @@ import {
   ResumoContaFinanceiraV4,
 } from '@/types/contasFinanceirasV4';
 import {
-  centavosParaReais,
   formatarCentavosBRL,
   reaisParaCentavos,
   resolverContaExplicitamenteVinculada,
 } from '@/utils/contasFinanceirasEngine';
+import { CampoMoedaBRL } from '@/components/orcamentos/CampoMoedaBRL';
 import {
   LinhaExtratoParseada,
   parsearExtratoCSV,
@@ -94,7 +94,8 @@ export const ModalConciliacaoContaV4: React.FC<ModalConciliacaoContaV4Props> = (
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [dataReferencia, setDataReferencia] = useState(() => new Date().toISOString().slice(0, 16));
-  const [saldoReal, setSaldoReal] = useState('');
+  const [saldoRealCentavos, setSaldoRealCentavos] = useState<number>(0);
+  const [temSaldoRealInformado, setTemSaldoRealInformado] = useState<boolean>(false);
   const [observacoes, setObservacoes] = useState('');
   const [motivoAjuste, setMotivoAjuste] = useState('');
   const [querRegistrarAjuste, setQuerRegistrarAjuste] = useState(false);
@@ -130,8 +131,7 @@ export const ModalConciliacaoContaV4: React.FC<ModalConciliacaoContaV4Props> = (
   if (!resumoConta || !conta) return null;
 
   const saldoCalculadoCent = resumoConta.saldoCalculadoCentavos;
-  const temSaldoRealInformado = saldoReal.trim() !== '';
-  const saldoRealCent = temSaldoRealInformado ? reaisParaCentavos(saldoReal) : saldoCalculadoCent;
+  const saldoRealCent = temSaldoRealInformado ? saldoRealCentavos : saldoCalculadoCent;
   const diferencaCent = saldoRealCent - saldoCalculadoCent;
 
   const handleImportarArquivo = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -146,7 +146,8 @@ export const ModalConciliacaoContaV4: React.FC<ModalConciliacaoContaV4Props> = (
         return;
       }
       if (parsed.saldoExtratoCentavos !== undefined && parsed.saldoExtratoCentavos !== null) {
-        setSaldoReal(centavosParaReais(parsed.saldoExtratoCentavos).toFixed(2));
+        setSaldoRealCentavos(Math.round(parsed.saldoExtratoCentavos));
+        setTemSaldoRealInformado(true);
       }
       await onImportarExtrato(conta.id, parsed.formato, file.name, parsed.linhas);
     } catch (err: any) {
@@ -264,12 +265,17 @@ export const ModalConciliacaoContaV4: React.FC<ModalConciliacaoContaV4Props> = (
 
             <div className="space-y-1">
               <Label className="text-[11px] font-semibold">Saldo Real no Extrato (R$) *</Label>
-              <Input
-                type="number"
-                step="0.01"
+              <CampoMoedaBRL
                 placeholder="Informe o saldo real..."
-                value={saldoReal}
-                onChange={(e) => setSaldoReal(e.target.value)}
+                valueCentavos={saldoRealCentavos}
+                vazioQuandoZero={!temSaldoRealInformado}
+                permitirNegativo={true}
+                onChangeCentavos={(c) => {
+                  setSaldoRealCentavos(c);
+                }}
+                onValidacaoChange={({ vazio, valido }) => {
+                  setTemSaldoRealInformado(valido && !vazio);
+                }}
                 className="h-8 text-xs font-bold"
               />
             </div>

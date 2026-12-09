@@ -35,11 +35,10 @@ import {
   ReferenciaSaldoInicialV4,
 } from '@/types/contasFinanceirasV4';
 import {
-  centavosParaReais,
   detectarContasPossivelmenteDuplicadas,
   formatarCentavosBRL,
-  reaisParaCentavos,
 } from '@/utils/contasFinanceirasEngine';
+import { CampoMoedaBRL } from '@/components/orcamentos/CampoMoedaBRL';
 import { toast } from 'sonner';
 
 interface ModalMarcoZeroAssistenteV4Props {
@@ -70,12 +69,12 @@ export const ModalMarcoZeroAssistenteV4: React.FC<ModalMarcoZeroAssistenteV4Prop
 
   // Estado local de saldos/datas de Marco Zero por conta
   const [edicoesSaldo, setEdicoesSaldo] = useState<
-    Record<string, { saldo: string; dataHora: string; referencia: ReferenciaSaldoInicialV4 }>
+    Record<string, { saldoCentavos: number; dataHora: string; referencia: ReferenciaSaldoInicialV4 }>
   >({});
 
   // Cadastro rápido de recebível futuro inicial de operadora (Passo 3)
   const [recOperadoraId, setRecOperadoraId] = useState('');
-  const [recValorBruto, setRecValorBruto] = useState('');
+  const [recValorBrutoCentavos, setRecValorBrutoCentavos] = useState<number>(0);
   const [recDataPrevista, setRecDataPrevista] = useState(() => new Date().toISOString().slice(0, 10));
   const [recDescricao, setRecDescricao] = useState('Recebível futuro pré-Marco Zero');
 
@@ -106,7 +105,7 @@ export const ModalMarcoZeroAssistenteV4: React.FC<ModalMarcoZeroAssistenteV4Prop
       d.getHours()
     )}:${pad(d.getMinutes())}`;
     return {
-      saldo: centavosParaReais(c.saldoInicialCentavos).toFixed(2),
+      saldoCentavos: Math.round(c.saldoInicialCentavos || 0),
       dataHora: localStr,
       referencia: c.referenciaSaldoInicial || ('abertura_dia' as ReferenciaSaldoInicialV4),
     };
@@ -115,7 +114,7 @@ export const ModalMarcoZeroAssistenteV4: React.FC<ModalMarcoZeroAssistenteV4Prop
   const setCampoEdicao = (
     contaId: string,
     conta: ContaFinanceiraV4,
-    patch: Partial<{ saldo: string; dataHora: string; referencia: ReferenciaSaldoInicialV4 }>
+    patch: Partial<{ saldoCentavos: number; dataHora: string; referencia: ReferenciaSaldoInicialV4 }>
   ) => {
     const atual = getEdicao(conta);
     setEdicoesSaldo((prev) => ({ ...prev, [contaId]: { ...atual, ...patch } }));
@@ -127,7 +126,7 @@ export const ModalMarcoZeroAssistenteV4: React.FC<ModalMarcoZeroAssistenteV4Prop
       for (const c of lista) {
         const ed = getEdicao(c);
         await onAtualizarConta(c.id, {
-          saldoInicialCentavos: reaisParaCentavos(ed.saldo),
+          saldoInicialCentavos: ed.saldoCentavos,
           dataSaldoInicial: new Date(ed.dataHora).toISOString(),
           referenciaSaldoInicial: ed.referencia,
           marcoZeroConfirmado: true,
@@ -140,7 +139,7 @@ export const ModalMarcoZeroAssistenteV4: React.FC<ModalMarcoZeroAssistenteV4Prop
   };
 
   const adicionarRecebivelFuturo = async () => {
-    const cent = reaisParaCentavos(recValorBruto);
+    const cent = recValorBrutoCentavos;
     if (!recOperadoraId || cent <= 0) {
       toast.error('Selecione a operadora e informe o valor do recebível futuro.');
       return;
@@ -164,7 +163,7 @@ export const ModalMarcoZeroAssistenteV4: React.FC<ModalMarcoZeroAssistenteV4Prop
       descricao: recDescricao || 'Recebível futuro pré-Marco Zero',
     });
     if (ok) {
-      setRecValorBruto('');
+      setRecValorBrutoCentavos(0);
     }
   };
 
@@ -317,11 +316,10 @@ export const ModalMarcoZeroAssistenteV4: React.FC<ModalMarcoZeroAssistenteV4Prop
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                         <div>
                           <Label className="text-[10px]">Saldo Real (R$)</Label>
-                          <Input
-                            type="number"
-                            step="0.01"
-                            value={ed.saldo}
-                            onChange={(e) => setCampoEdicao(c.id, c, { saldo: e.target.value })}
+                          <CampoMoedaBRL
+                            valueCentavos={ed.saldoCentavos}
+                            onChangeCentavos={(val) => setCampoEdicao(c.id, c, { saldoCentavos: val })}
+                            permitirNegativo={true}
                             className="h-8 text-xs font-bold"
                           />
                         </div>
@@ -399,11 +397,10 @@ export const ModalMarcoZeroAssistenteV4: React.FC<ModalMarcoZeroAssistenteV4Prop
                       </div>
                       <div>
                         <Label className="text-[10px]">Disponível p/ Saque (R$)</Label>
-                        <Input
-                          type="number"
-                          step="0.01"
-                          value={ed.saldo}
-                          onChange={(e) => setCampoEdicao(op.id, op, { saldo: e.target.value })}
+                        <CampoMoedaBRL
+                          valueCentavos={ed.saldoCentavos}
+                          onChangeCentavos={(val) => setCampoEdicao(op.id, op, { saldoCentavos: val })}
+                          permitirNegativo={true}
                           className="h-8 text-xs font-semibold"
                         />
                       </div>
@@ -455,12 +452,11 @@ export const ModalMarcoZeroAssistenteV4: React.FC<ModalMarcoZeroAssistenteV4Prop
                   </div>
                   <div>
                     <Label className="text-[10px]">Valor Líquido Previsto (R$)</Label>
-                    <Input
-                      type="number"
-                      step="0.01"
-                      placeholder="0.00"
-                      value={recValorBruto}
-                      onChange={(e) => setRecValorBruto(e.target.value)}
+                    <CampoMoedaBRL
+                      placeholder="0,00"
+                      valueCentavos={recValorBrutoCentavos}
+                      onChangeCentavos={setRecValorBrutoCentavos}
+                      vazioQuandoZero={true}
                       className="h-8 text-xs"
                     />
                   </div>

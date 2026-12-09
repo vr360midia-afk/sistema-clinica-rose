@@ -81,6 +81,8 @@ export type ReferenciaDataVencimento = 'primeira_parcela' | 'data_entrada';
 
 export type ModoValorForma = 'automatico' | 'manual';
 
+export type ModoCalculoEntrada = 'percentual' | 'valor_fixo';
+
 export type RegraDistribuicaoAutomatica = 'ultimo_automatico' | 'igualitario_automaticos';
 
 export type TipoPrazoPagamento = 'data_fixa' | 'dias_corridos' | 'mensal';
@@ -131,6 +133,10 @@ export interface FormaPagamentoComposicao {
   finalidade?: FinalidadePagamento | null;
   /** Define se esta forma absorve o saldo restante automaticamente ou preserva um valor manual fixo */
   modoValor?: ModoValorForma;
+  /** Modo de cálculo da forma/entrada quando o total da proposta muda: 'percentual' (mantém %) ou 'valor_fixo' (mantém R$) */
+  modoCalculoEntrada?: ModoCalculoEntrada;
+  /** Percentual configurado sobre o valor final da proposta (0 a 100, aceita fracionados ex: 12.5, 33.33) */
+  percentualSobreProposta?: number | null;
   valorCentavos: number;
   valor: number;
   situacao: SituacaoPagamentoCanonico;
@@ -1825,6 +1831,7 @@ export function redistribuirSaldoAutomatico(
         ...f,
         valorCentavos: novoVal,
         valor: centavosParaReais(novoVal),
+        percentualSobreProposta: calcularPercentualPorValorCentavos(novoVal, valorFinal),
       };
       atualizada.parcelas = gerarParcelasForma(atualizada, f.parcelas, {
         preservarManuais: true,
@@ -1945,6 +1952,7 @@ export function preencherSaldoRestanteNaForma(
       valorCentavos: saldoRestante,
       valor: centavosParaReais(saldoRestante),
       valorRecebidoCentavos: f.situacao === 'recebido' ? saldoRestante : f.valorRecebidoCentavos,
+      percentualSobreProposta: calcularPercentualPorValorCentavos(saldoRestante, proposta.valorFinalCentavos),
     };
     atualizada.parcelas = gerarParcelasForma(atualizada, f.parcelas, {
       preservarManuais: true,
@@ -1984,12 +1992,170 @@ export function distribuirSaldoRestanteAutomaticamente(
 }
 
 /**
+ * Calcula o valor em centavos correspondente a um percentual (0..100, incluindo fracionados como 12,5% ou 33,33%)
+ * sobre o valor final da proposta, usando aritmética inteira em pontos-base (sem ponto flutuante).
+ */
+export function calcularValorCentavosPorPercentual(
+  valorTotalCentavos: number,
+  percentual: number
+): number {
+  if (!Number.isFinite(valorTotalCentavos) || valorTotalCentavos <= 0) return 0;
+  if (!Number.isFinite(percentual) || percentual < 0 || percentual > 100) {
+    throw new Error('Percentual deve estar entre 0% e 100%.');
+  }
+  const total = Math.round(valorTotalCentavos);
+  if (percentual === 100) return total;
+  if (percentual === 0) return 0;
+  const bps = Math.round(percentual * 100); // 12.5% -> 1250 bps, 33.33% -> 3333 bps
+  return Math.min(total, Math.max(0, Math.round((total * bps) / 10000)));
+}
+
+/**
+ * Calcula o percentual correspondente (0..100 com 2 casas) de uma forma sobre o valor final da proposta.
+ */
+export function calcularPercentualPorValorCentavos(
+  valorFormaCentavos: number,
+  valorTotalCentavos: number
+): number {
+  if (!Number.isFinite(valorTotalCentavos) || valorTotalCentavos <= 0) return 0;
+  if (!Number.isFinite(valorFormaCentavos) || valorFormaCentavos <= 0) return 0;
+  return Number(((valorFormaCentavos / valorTotalCentavos) * 100).toFixed(2));
+}
+
+/**
+ * Aplica um percentual (atalho rápido ou personalizado/fracionado, 0..100%) a uma forma de pagamento:
+ * - Calcula valor exato em centavos sobre o valor final da proposta (já com descontos aplicados).
+ * - Marca `modoCalculoEntrada: 'percentual'`, `percentualSobreProposta: percentual`, `modoValor: 'manual'`.
+ * - Atualiza `valorRecebidoCentavos` automaticamente se a forma/entrada estiver marcada como 'recebido'.
+ * - Quando o percentual for 100%: zera o saldo restante e remove formas complementares automáticas que ficariam R$ 0,00
+ *   para jamais gerar parcelas de valor zero!
+ * - Preserva integralmente valores manuais das demais formas e todas as datas editadas manualmente.
+ */
+export function aplicarPercentualNaFormaProposta(
+  proposta: PropostaComercialCanonica,
+  formaId: string,
+  percentual: number
+): PropostaComercialCanonica {
+  if (proposta.aprovada) return proposta;
+  if (!Number.isFinite(percentual) || percentual < 0 || percentual > 100) {
+    return proposta;
+  }
+
+  const percLimpo = Number(percentual.toFixed(2));
+  const totalFinal = Math.max(0, Math.round(proposta.valorFinalCentavos || 0));
+  const novoValorCent = calcularValorCentavosPorPercentual(totalFinal, percLimpo);
+  const dataEntradaRef =
+    (proposta.formas || []).find((f) => f.finalidade === 'entrada' && f.dataPrevista)?.dataPrevista || null;
+
+  let novasFormas = (proposta.formas || []).map((f) => {
+    if (f.id !== formaId) {
+      // Se existem 2+ formas e a outra ainda não tinha modoValor explícito, garante que ela absorva o saldo restante
+      if (f.modoValor === undefined && !isFormaPagamentoProtegida(f)) {
+        return { ...f, modoValor: 'automatico' as ModoValorForma };
+      }
+      return f;
+    }
+
+    const valorRecNovo =
+      f.situacao === 'recebido'
+        ? novoValorCent
+        : f.situacao === 'recebido_parcialmente'
+          ? Math.min(Math.max(0, novoValorCent - 1), Math.round(f.valorRecebidoCentavos || 0))
+          : f.valorRecebidoCentavos;
+
+    const atualizada: FormaPagamentoComposicao = {
+      ...f,
+      modoValor: 'manual',
+      modoCalculoEntrada: 'percentual',
+      percentualSobreProposta: percLimpo,
+      valorCentavos: novoValorCent,
+      valor: centavosParaReais(novoValorCent),
+      valorRecebidoCentavos: valorRecNovo,
+    };
+    atualizada.parcelas = gerarParcelasForma(atualizada, f.parcelas, {
+      preservarManuais: true,
+      dataEntradaReferenciaIso: dataEntradaRef,
+    });
+    return atualizada;
+  });
+
+  // Quando a entrada/forma atinge 100%, zera saldo restante e remove formas complementares não-protegidas
+  // que ficariam zeradas (evitando parcelas de valor R$ 0,00!)
+  if (percLimpo === 100 && novoValorCent === totalFinal) {
+    novasFormas = novasFormas.filter(
+      (f) => f.id === formaId || isFormaPagamentoBloqueadaEdicao(f, false)
+    );
+    return atualizarTituloAutomaticoSeElegivel(
+      recalcularPropostaComercial({
+        ...proposta,
+        formaSaldoId: null,
+        formas: novasFormas,
+      })
+    );
+  }
+
+  return redistribuirSaldoAutomatico(
+    {
+      ...proposta,
+      formas: novasFormas,
+    },
+    { formaAlteradaId: formaId }
+  );
+}
+
+/**
+ * Atualiza formas existentes quando o valor final da proposta muda (ex.: alteração de procedimentos ou descontos):
+ * - Formas em `modoCalculoEntrada === 'percentual'` mantêm o percentual escolhido e recalculam R$.
+ * - Formas em `modoCalculoEntrada === 'valor_fixo'` (ou fixas) mantêm o valor em R$ e atualizam o percentual correspondente.
+ * - Preserva todas as datas editadas manualmente!
+ */
+function recalcularFormasPorNovoTotalProposta(
+  formas: FormaPagamentoComposicao[],
+  novoValorFinalCentavos: number
+): FormaPagamentoComposicao[] {
+  const dataEntradaRef =
+    formas.find((f) => f.finalidade === 'entrada' && f.dataPrevista)?.dataPrevista || null;
+
+  return formas.map((f) => {
+    if (isFormaPagamentoBloqueadaEdicao(f, false)) return f;
+
+    if (
+      f.modoCalculoEntrada === 'percentual' &&
+      typeof f.percentualSobreProposta === 'number' &&
+      Number.isFinite(f.percentualSobreProposta) &&
+      f.percentualSobreProposta >= 0 &&
+      f.percentualSobreProposta <= 100
+    ) {
+      const novoVal = calcularValorCentavosPorPercentual(novoValorFinalCentavos, f.percentualSobreProposta);
+      const atualizada: FormaPagamentoComposicao = {
+        ...f,
+        valorCentavos: novoVal,
+        valor: centavosParaReais(novoVal),
+        valorRecebidoCentavos: f.situacao === 'recebido' ? novoVal : f.valorRecebidoCentavos,
+      };
+      atualizada.parcelas = gerarParcelasForma(atualizada, f.parcelas, {
+        preservarManuais: true,
+        dataEntradaReferenciaIso: dataEntradaRef,
+      });
+      return atualizada;
+    }
+
+    // Modo valor fixo: preserva valorCentavos em R$ e atualiza o percentual correspondente
+    const percAtualizado = calcularPercentualPorValorCentavos(f.valorCentavos, novoValorFinalCentavos);
+    return {
+      ...f,
+      percentualSobreProposta: percAtualizado,
+    };
+  });
+}
+
+/**
  * Sincroniza uma proposta comercial com o valor final oficial do orçamento (FONTE ÚNICA DE VERDADE).
  * - NUNCA modifica propostas já aprovadas.
  * - Atualiza valorBaseCentavos = valorFinalOrcamentoCentavos.
  * - Recalcula valorFinalCentavos = valorBase - desconto + acrescimo.
- * - Redistribui automaticamente o saldo restante na forma de saldo designada (padrão: última forma editável),
- *   sem jamais alterar pagamentos já recebidos ou autorizados.
+ * - Respeita `modoCalculoEntrada` ('percentual' mantém % e recalcula R$; 'valor_fixo' mantém R$ e atualiza %).
+ * - Redistribui automaticamente o saldo restante nas formas automáticas preservando manuais e datas manuais.
  */
 export function sincronizarPropostaComValorOrcamento(
   proposta: PropostaComercialCanonica,
@@ -2006,10 +2172,11 @@ export function sincronizarPropostaComValorOrcamento(
 
   const formasAtuais =
     (proposta.formas || []).length > 0
-      ? proposta.formas
+      ? recalcularFormasPorNovoTotalProposta(proposta.formas, novoFinal)
       : [
           criarFormaPagamento({
             meio: 'pix',
+            modoValor: 'automatico',
             valorCentavos: novoFinal,
             dataPrevista: obterHojeIso(),
           }),
@@ -2034,7 +2201,7 @@ export function sincronizarPropostaComValorOrcamento(
 
 /**
  * Aplica ajuste explícito de desconto ou acréscimo específico da proposta,
- * recalculando automaticamente o valor final e redistribuindo o saldo restante em tempo real.
+ * recalculando automaticamente o valor final, respeitando modo percentual vs fixo e redistribuindo o saldo restante.
  */
 export function aplicarDescontoOuAcrescimoProposta(
   proposta: PropostaComercialCanonica,
@@ -2071,12 +2238,15 @@ export function aplicarDescontoOuAcrescimoProposta(
     base !== proposta.valorBaseCentavos ||
     novoFinal !== proposta.valorFinalCentavos;
 
+  const formasAtualizadas = recalcularFormasPorNovoTotalProposta(proposta.formas || [], novoFinal);
+
   const atualizada: PropostaComercialCanonica = {
     ...(mudouValorNegociado ? invalidarConfirmacaoDescontoElevado(proposta) : proposta),
     valorBaseCentavos: base,
     descontoCentavos: desconto,
     acrescimoCentavos: acrescimo,
     valorFinalCentavos: novoFinal,
+    formas: formasAtualizadas,
   };
 
   return redistribuirSaldoAutomatico(atualizada);

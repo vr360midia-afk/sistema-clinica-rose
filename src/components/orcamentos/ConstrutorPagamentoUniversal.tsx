@@ -37,6 +37,7 @@ import {
   type FrequenciaParcelas,
   type ReferenciaDataVencimento,
   type RegraDistribuicaoAutomatica,
+  type ModoCalculoEntrada,
   type ModeloRapidoId,
   MODELOS_RAPIDOS_PAGAMENTO,
   LABELS_FINALIDADE,
@@ -53,6 +54,8 @@ import {
   aplicarModeloRapido,
   calcularSaldoNaoDistribuidoCentavos,
   calcularResumoDistribuicaoProposta,
+  calcularPercentualPorValorCentavos,
+  aplicarPercentualNaFormaProposta,
   validarPropostaComercial,
   validarCronogramaDatasForma,
   distribuirParcelasCentavos,
@@ -75,6 +78,7 @@ import {
   atualizarTituloAutomaticoSeElegivel,
 } from '@/utils/composicaoFinanceira';
 import { CampoMoedaBRL } from './CampoMoedaBRL';
+import { CampoPercentualBR } from './CampoPercentualBR';
 import { SimulacaoFinanceiraInterna } from './SimulacaoFinanceiraInterna';
 
 interface ConstrutorPagamentoUniversalProps {
@@ -113,7 +117,7 @@ const FREQUENCIAS_DISPONIVEIS: FrequenciaParcelas[] = [
   'manual',
 ];
 
-const ATALHOS_PERCENTUAIS = [10, 20, 30, 50, 70, 100];
+const ATALHOS_PERCENTUAIS = [10, 20, 30, 40, 50, 60, 70, 100];
 
 function obterClassesBadgeSituacao(situacao: SituacaoPagamentoCanonico): string {
   switch (situacao) {
@@ -448,6 +452,19 @@ export const ConstrutorPagamentoUniversal: React.FC<ConstrutorPagamentoUniversal
       }
 
       const valorCentFinal = patch.valorCentavos !== undefined ? Math.max(0, Math.round(patch.valorCentavos)) : f.valorCentavos;
+      const percentualCalculado = calcularPercentualPorValorCentavos(valorCentFinal, proposta.valorFinalCentavos);
+      const modoCalculoEntradaFinal: ModoCalculoEntrada =
+        patch.modoCalculoEntrada !== undefined
+          ? patch.modoCalculoEntrada
+          : patch.valorCentavos !== undefined
+            ? 'valor_fixo'
+            : (f.modoCalculoEntrada ?? 'valor_fixo');
+      const percentualSobrePropostaFinal =
+        patch.percentualSobreProposta !== undefined
+          ? patch.percentualSobreProposta
+          : patch.valorCentavos !== undefined
+            ? percentualCalculado
+            : (f.percentualSobreProposta ?? percentualCalculado);
 
       // Ao mudar status para 'recebido', sincroniza dataRecebimento e valorRecebido integral
       if (patch.situacao === 'recebido' && f.situacao !== 'recebido') {
@@ -472,6 +489,8 @@ export const ConstrutorPagamentoUniversal: React.FC<ConstrutorPagamentoUniversal
         meio: meioFinal,
         finalidade: finalidadeFinal,
         modoValor: alterarValorManualmente ? 'manual' : (patch.modoValor ?? f.modoValor),
+        modoCalculoEntrada: modoCalculoEntradaFinal,
+        percentualSobreProposta: percentualSobrePropostaFinal,
         valorCentavos: valorCentFinal,
         valor: centavosParaReais(valorCentFinal),
         situacao: situacaoFinal,
@@ -582,8 +601,23 @@ export const ConstrutorPagamentoUniversal: React.FC<ConstrutorPagamentoUniversal
   };
 
   const handleAplicarPercentualForma = (formaId: string, percentual: number) => {
-    const novoValorCent = Math.round((proposta.valorFinalCentavos * percentual) / 100);
-    handleAtualizarForma(formaId, { valorCentavos: novoValorCent }, { regenerarParcelas: true, marcarComoManual: true });
+    if (bloqueado) return;
+    onChange(aplicarPercentualNaFormaProposta(proposta, formaId, percentual));
+  };
+
+  const handleAlterarModoCalculoEntrada = (formaId: string, modo: ModoCalculoEntrada) => {
+    if (bloqueado) return;
+    const alvo = proposta.formas.find((f) => f.id === formaId);
+    if (!alvo) return;
+    const percAtual = calcularPercentualPorValorCentavos(alvo.valorCentavos, proposta.valorFinalCentavos);
+    handleAtualizarForma(
+      formaId,
+      {
+        modoCalculoEntrada: modo,
+        percentualSobreProposta: percAtual,
+      },
+      { marcarComoManual: true }
+    );
   };
 
   const handleEditarParcela = (
@@ -936,54 +970,133 @@ export const ConstrutorPagamentoUniversal: React.FC<ConstrutorPagamentoUniversal
                 </div>
               </div>
 
-              {/* Linha de Valor + Atalhos Percentuais + Botão "Preencher saldo restante" */}
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
-                <div className="sm:col-span-4 space-y-1">
-                  <Label className="text-[11px] font-semibold">
-                    {forma.meio === 'parceria'
-                      ? 'Valor compensado (R$)'
-                      : forma.meio === 'financiamento_capim'
-                        ? 'Valor financiado (R$)'
-                        : isEntrada
-                          ? 'Valor da entrada (R$)'
-                          : 'Valor (R$)'}
-                  </Label>
-                  <CampoMoedaBRL
-                    valueCentavos={forma.valorCentavos}
-                    onChangeCentavos={(centavos) =>
-                      handleAtualizarForma(
-                        forma.id,
-                        { valorCentavos: centavos },
-                        { regenerarParcelas: true, marcarComoManual: true }
-                      )
-                    }
-                    disabled={formaTravada}
-                    className="h-8 text-xs font-bold"
-                  />
+              {/* Linha de Valor (R$) + Percentual Bidirecional (%) + Modo de Cálculo + Atalhos Rápidos */}
+              <div className="space-y-2">
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+                  <div className="sm:col-span-5 space-y-1">
+                    <Label className="text-[11px] font-semibold">
+                      {forma.meio === 'parceria'
+                        ? 'Valor compensado (R$)'
+                        : forma.meio === 'financiamento_capim'
+                          ? 'Valor financiado (R$)'
+                          : isEntrada
+                            ? 'Valor da entrada (R$)'
+                            : 'Valor (R$)'}
+                    </Label>
+                    <CampoMoedaBRL
+                      valueCentavos={forma.valorCentavos}
+                      maxCentavos={proposta.valorFinalCentavos}
+                      onChangeCentavos={(centavos) =>
+                        handleAtualizarForma(
+                          forma.id,
+                          {
+                            valorCentavos: centavos,
+                            modoCalculoEntrada: 'valor_fixo',
+                            percentualSobreProposta: calcularPercentualPorValorCentavos(
+                              centavos,
+                              proposta.valorFinalCentavos
+                            ),
+                          },
+                          { regenerarParcelas: true, marcarComoManual: true }
+                        )
+                      }
+                      disabled={formaTravada}
+                      className="h-8 text-xs font-bold"
+                      data-testid={`forma-valor-${idx}`}
+                    />
+                  </div>
+
+                  <div className="sm:col-span-3 space-y-1">
+                    <Label className="text-[11px] font-semibold">
+                      {isEntrada ? '% da entrada' : '% do total'}
+                    </Label>
+                    <CampoPercentualBR
+                      valuePercentual={
+                        forma.modoCalculoEntrada === 'percentual' &&
+                        typeof forma.percentualSobreProposta === 'number'
+                          ? forma.percentualSobreProposta
+                          : calcularPercentualPorValorCentavos(forma.valorCentavos, proposta.valorFinalCentavos)
+                      }
+                      maxPercentual={100}
+                      onChangePercentual={(perc) => handleAplicarPercentualForma(forma.id, perc)}
+                      disabled={formaTravada || proposta.valorFinalCentavos <= 0}
+                      className="h-8 text-xs font-bold"
+                      data-testid={`forma-percentual-${idx}`}
+                    />
+                  </div>
+
+                  {!formaTravada && (
+                    <div className="sm:col-span-4 space-y-1">
+                      <Label className="text-[10.5px] text-muted-foreground block">
+                        Ao mudar total/desconto
+                      </Label>
+                      <div className="grid grid-cols-2 rounded-md border border-border overflow-hidden bg-muted/30 p-0.5 gap-0.5">
+                        <button
+                          type="button"
+                          onClick={() => handleAlterarModoCalculoEntrada(forma.id, 'percentual')}
+                          className={`h-7 text-[10px] font-semibold rounded transition-colors ${
+                            forma.modoCalculoEntrada === 'percentual'
+                              ? 'bg-primary text-primary-foreground shadow-xs'
+                              : 'text-muted-foreground hover:text-foreground'
+                          }`}
+                          title="Entrada por percentual: mantém o % escolhido e recalcula o valor em R$ quando o total da proposta mudar."
+                          data-testid={`forma-modo-percentual-${idx}`}
+                        >
+                          Manter %
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleAlterarModoCalculoEntrada(forma.id, 'valor_fixo')}
+                          className={`h-7 text-[10px] font-semibold rounded transition-colors ${
+                            forma.modoCalculoEntrada !== 'percentual'
+                              ? 'bg-primary text-primary-foreground shadow-xs'
+                              : 'text-muted-foreground hover:text-foreground'
+                          }`}
+                          title="Entrada por valor fixo: mantém o valor em R$ fixo e atualiza o % correspondente quando o total mudar."
+                          data-testid={`forma-modo-fixo-${idx}`}
+                        >
+                          Valor fixo
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
-                <div className="sm:col-span-8 flex flex-wrap items-center gap-1">
-                  {!formaTravada &&
-                    ATALHOS_PERCENTUAIS.map((perc) => (
-                      <button
-                        key={perc}
-                        type="button"
-                        onClick={() => handleAplicarPercentualForma(forma.id, perc)}
-                        className="text-[10px] font-semibold px-2 py-1 rounded-md border border-border bg-muted/40 hover:bg-primary/10 hover:border-primary/50 transition-colors"
-                      >
-                        {perc}%
-                      </button>
-                    ))}
-                  {!formaTravada && (
+                {!formaTravada && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    {ATALHOS_PERCENTUAIS.map((perc) => {
+                      const percAtual =
+                        forma.modoCalculoEntrada === 'percentual' &&
+                        typeof forma.percentualSobreProposta === 'number'
+                          ? forma.percentualSobreProposta
+                          : calcularPercentualPorValorCentavos(forma.valorCentavos, proposta.valorFinalCentavos);
+                      const ativo = Math.abs(percAtual - perc) < 0.01 && forma.valorCentavos > 0;
+                      return (
+                        <button
+                          key={perc}
+                          type="button"
+                          onClick={() => handleAplicarPercentualForma(forma.id, perc)}
+                          className={`text-[10.5px] font-semibold px-2 py-1 rounded-md border transition-colors ${
+                            ativo
+                              ? 'bg-primary text-primary-foreground border-primary shadow-xs'
+                              : 'border-border bg-muted/40 hover:bg-primary/10 hover:border-primary/50 text-foreground'
+                          }`}
+                          data-testid={`atalho-perc-${idx}-${perc}`}
+                        >
+                          {perc}%
+                        </button>
+                      );
+                    })}
                     <button
                       type="button"
                       onClick={() => handlePreencherSaldoNaForma(forma.id)}
-                      className="text-[10px] font-bold px-2 py-1 rounded-md border border-primary/45 bg-primary/10 text-primary hover:bg-primary/20 transition-colors"
+                      className="text-[10.5px] font-bold px-2.5 py-1 rounded-md border border-primary/45 bg-primary/10 text-primary hover:bg-primary/20 transition-colors"
+                      data-testid={`btn-preencher-saldo-${idx}`}
                     >
                       Preencher saldo restante
                     </button>
-                  )}
-                </div>
+                  </div>
+                )}
               </div>
 
               {/* A. PIX ou DINHEIRO (incluindo Entrada Quitada por padrão 100% editável) */}

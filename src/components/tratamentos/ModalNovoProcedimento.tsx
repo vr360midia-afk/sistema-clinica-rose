@@ -17,6 +17,7 @@ import { useOrcamentos } from '@/hooks/useOrcamentos';
 import { useDentistas } from '@/hooks/useDentistas';
 import { EstadoProcedimentoVisual } from './OdontogramaVisual';
 import { Procedimento, CategoriaProcedimento } from '@/types/procedimentos';
+import { CampoMoedaBRL } from '@/components/orcamentos/CampoMoedaBRL';
 import {
   Sparkles,
   AlertCircle,
@@ -788,12 +789,11 @@ export const ModalNovoProcedimento: React.FC<ModalNovoProcedimentoProps> = ({
                       <Label className="text-xs font-semibold">Valor Unitário</Label>
                       <span className="text-[11px] text-muted-foreground">Opcional</span>
                     </div>
-                    <Input
-                      type="number"
-                      step="0.01"
-                      value={valorUnitario}
-                      onChange={(e) => handleValorUnitarioChange(e.target.value)}
-                      placeholder="R$ 0,00"
+                    <CampoMoedaBRL
+                      valueReais={valorUnitario}
+                      vazioQuandoZero={true}
+                      onChangeReais={(val) => handleValorUnitarioChange(val > 0 ? String(val) : '')}
+                      placeholder="0,00"
                       className="h-10 text-xs rounded-lg"
                     />
                     {dentesSelecionados.length > 1 && (
@@ -810,12 +810,11 @@ export const ModalNovoProcedimento: React.FC<ModalNovoProcedimentoProps> = ({
                       </Label>
                       <span className="text-[11px] text-muted-foreground">Opcional</span>
                     </div>
-                    <Input
-                      type="number"
-                      step="0.01"
-                      value={valorTotal}
-                      onChange={(e) => setValorTotal(e.target.value)}
-                      placeholder="R$ 0,00"
+                    <CampoMoedaBRL
+                      valueReais={valorTotal}
+                      vazioQuandoZero={true}
+                      onChangeReais={(val) => setValorTotal(val > 0 ? String(val) : '')}
+                      placeholder="0,00"
                       className="h-10 text-xs font-bold text-foreground rounded-lg"
                     />
                   </div>
@@ -1164,11 +1163,10 @@ export const ModalNovoProcedimento: React.FC<ModalNovoProcedimentoProps> = ({
 
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">Preço Base (R$)</Label>
-                <Input
-                  type="number"
-                  step="0.01"
-                  value={novoProcPreco}
-                  onChange={(e) => setNovoProcPreco(e.target.value)}
+                <CampoMoedaBRL
+                  valueReais={novoProcPreco}
+                  vazioQuandoZero={true}
+                  onChangeReais={(val) => setNovoProcPreco(val > 0 ? String(val) : '')}
                   placeholder="0,00"
                   className="h-9.5 text-xs font-semibold"
                 />

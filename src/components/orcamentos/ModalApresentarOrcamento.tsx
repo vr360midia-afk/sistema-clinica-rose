@@ -10,6 +10,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { CampoMoedaBRL } from '@/components/orcamentos/CampoMoedaBRL';
 import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
 import { Switch } from '@/components/ui/switch';
@@ -1258,16 +1259,14 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                     <div className="space-y-1">
                       <Label className="text-xs text-muted-foreground">Desconto em Reais (R$)</Label>
-                      <Input
-                        type="number"
-                        step="0.01"
-                        min={0}
-                        max={subtotal}
-                        value={desconto || ''}
-                        onChange={(e) => {
-                          const val = Math.max(0, Number(e.target.value) || 0);
-                          setDesconto(val);
-                          setInputValorFinal(String(Math.max(0, subtotal - val)));
+                      <CampoMoedaBRL
+                        maxCentavos={Math.round(subtotal * 100)}
+                        valueReais={desconto}
+                        vazioQuandoZero={true}
+                        onChangeReais={(val) => {
+                          const safeVal = Math.max(0, Math.min(subtotal, val));
+                          setDesconto(safeVal);
+                          setInputValorFinal(String(Math.max(0, Number((subtotal - safeVal).toFixed(2)))));
                         }}
                         placeholder="0,00"
                         className="h-9 font-bold text-foreground"
@@ -1276,10 +1275,10 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
 
                     <div className="space-y-1">
                       <Label className="text-xs text-muted-foreground">Ou Digite o Valor Final Desejado (R$)</Label>
-                      <Input
-                        type="text"
-                        value={inputValorFinal}
-                        onChange={(e) => handleMudarValorFinal(e.target.value)}
+                      <CampoMoedaBRL
+                        maxCentavos={Math.round(subtotal * 100)}
+                        valueReais={inputValorFinal || subtotal}
+                        onChangeReais={(val) => handleMudarValorFinal(String(val))}
                         placeholder={formatMoney(subtotal)}
                         className="h-9 font-bold text-foreground"
                       />

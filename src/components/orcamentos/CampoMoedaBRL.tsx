@@ -1,18 +1,28 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Input } from '@/components/ui/input';
 import {
-  formatarCentavosSemSimbolo,
-  parseMoedaBrlParaCentavos,
-} from '@/utils/composicaoFinanceira';
+  formatarCentavosBrlSemSimbolo,
+  formatarCentavosParaEdicaoLimpa,
+  parseEntradaMonetariaBrl,
+  sanitizarTextoDigitacaoMoeda,
+} from '@/utils/monetarioBr';
 
 export interface CampoMoedaBRLProps
   extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'type'> {
-  /** Valor oficial exato em centavos inteiros (>= 0) */
-  valueCentavos: number;
-  /** Callback emitido com valor exato em centavos inteiros (>= 0) */
-  onChangeCentavos: (centavos: number) => void;
+  /** Valor oficial exato em centavos inteiros */
+  valueCentavos?: number;
+  /** Callback emitido com valor exato em centavos inteiros */
+  onChangeCentavos?: (centavos: number) => void;
+  /** Alternativa conveniente em reais (ex: telas legadas/financeiro V4) — convertido internamente em centavos exatos */
+  valueReais?: number | string | null;
+  /** Callback alternativo em reais (número com 2 casas decimais exatas) */
+  onChangeReais?: (reais: number) => void;
+  /** Callback opcional notificando o texto cru/validação quando útil para formulários com validação explícita */
+  onValidacaoChange?: (estado: { valido: boolean; vazio: boolean; erro?: string }) => void;
   /** Limite máximo permitido em centavos (opcional) */
   maxCentavos?: number;
+  /** Permite valores negativos (ex: saldo bancário inicial no Marco Zero / ajuste de saldo) */
+  permitirNegativo?: boolean;
   /** Exibir prefixo visual "R$" à esquerda dentro do campo */
   mostrarPrefixo?: boolean;
   /** Quando zero e sem foco, mostrar placeholder em vez de "0,00" */
@@ -22,16 +32,26 @@ export interface CampoMoedaBRLProps
 }
 
 /**
- * Campo monetário brasileiro (pt-BR) em centavos inteiros.
- * - Aceita digitação natural ("1500", "1.500", "1.500,50", "1500,5") e colagem ("R$ 1.500,00").
- * - Rejeita sinais negativos, letras e formatações inválidas.
- * - Elimina o bug de captura/perda da primeira tecla ao digitar sobre "0,00" ou ao focar.
- * - Aplica máscara brasileira ("1.500,00") sem bugs de ponto flutuante.
+ * Campo monetário brasileiro (pt-BR) padronizado para TODO o sistema.
+ *
+ * Experiência moderna sem máscaras agressivas:
+ * - Separa o estado textual de edição (`texto`) do valor numérico oficial em centavos inteiros.
+ * - NÃO insere pontos de milhar durante a digitação -> preserva 100% a posição do cursor (permite editar no início, meio ou fim).
+ * - Permite apagar completamente, Ctrl+A + substituir, Backspace, Delete, estados intermediários ("", "1500,", "0,").
+ * - "5000" sempre significa R$ 5.000,00 (NUNCA R$ 50,00).
+ * - Aceita colagem de qualquer formato brasileiro ("R$ 2.500,00", "5.000,00", "1.500,50", "0,50").
+ * - Aplica formatação completa ("1.500,00") somente ao finalizar a edição (onBlur).
+ * - Nunca sobrescreve o texto enquanto o campo estiver focado.
+ * - Teclado decimal nativo em dispositivos móveis (`inputMode="decimal"`).
  */
 export const CampoMoedaBRL: React.FC<CampoMoedaBRLProps> = ({
   valueCentavos,
   onChangeCentavos,
+  valueReais,
+  onChangeReais,
+  onValidacaoChange,
   maxCentavos,
+  permitirNegativo = false,
   mostrarPrefixo = true,
   vazioQuandoZero = false,
   wrapperClassName = '',
@@ -42,205 +62,209 @@ export const CampoMoedaBRL: React.FC<CampoMoedaBRLProps> = ({
   onFocus,
   onBlur,
   onKeyDown,
-  onMouseUp,
+  onPaste,
   ...rest
 }) => {
-  const safeCentavos = Number.isFinite(valueCentavos) ? Math.max(0, Math.round(valueCentavos)) : 0;
+  const safeCentavos = (() => {
+    if (valueCentavos !== undefined && Number.isFinite(valueCentavos)) {
+      const r = Math.round(valueCentavos);
+      return permitirNegativo ? r : Math.max(0, r);
+    }
+    if (valueReais !== undefined && valueReais !== null && valueReais !== '') {
+      const parsed = parseEntradaMonetariaBrl(valueReais, { permitirNegativo });
+      if (parsed.valido) return parsed.centavos;
+    }
+    return 0;
+  })();
 
-  const formatarExterno = (c: number) => {
+  const formatarExibicao = (c: number) => {
     if (c === 0 && vazioQuandoZero) return '';
-    return formatarCentavosSemSimbolo(c);
+    return formatarCentavosBrlSemSimbolo(c);
   };
 
   const [focado, setFocado] = useState(false);
-  const [texto, setTexto] = useState<string>(() => formatarExterno(safeCentavos));
+  const [texto, setTexto] = useState<string>(() => formatarExibicao(safeCentavos));
+  const [erroVisual, setErroVisual] = useState<string | null>(null);
+  const ultimoEmitidoRef = useRef<number>(safeCentavos);
 
-  // Refs para evitar que `el.select()` assíncrono sobrescreva a 1ª tecla digitada pelo usuário
-  const digitouDesdeFocoRef = useRef(false);
-  const selecionarNoMouseUpRef = useRef(false);
-  const rafSelectIdRef = useRef<number | null>(null);
-
+  // Sincroniza valor externo SOMENTE quando o campo NÃO está focado (jamais interrompe a digitação!)
   useEffect(() => {
     if (!focado) {
-      setTexto(formatarExterno(safeCentavos));
-    }
-  }, [safeCentavos, focado, vazioQuandoZero]);
-
-  useEffect(() => {
-    return () => {
-      if (rafSelectIdRef.current !== null) {
-        cancelAnimationFrame(rafSelectIdRef.current);
-      }
-    };
-  }, []);
-
-  const cancelarSelecaoPendente = () => {
-    selecionarNoMouseUpRef.current = false;
-    if (rafSelectIdRef.current !== null) {
-      cancelAnimationFrame(rafSelectIdRef.current);
-      rafSelectIdRef.current = null;
-    }
-  };
-
-  const sanitizarDigitacao = (raw: string): string => {
-    // Remove prefixo R$, espaços e caracteres inválidos (inclusive sinal negativo '-')
-    let s = raw.replace(/R\$/gi, '').replace(/\s+/g, '').replace(/[^\d.,]/g, '');
-
-    // Proteção explícita contra digitação sobre "0,00" ainda presente no DOM:
-    // ex.: "0,005" ou "50,00" quando o campo estava zerado -> preserva integralmente o dígito digitado!
-    const matchAposZero = s.match(/^0,00(\d+)$/);
-    if (matchAposZero) {
-      return Number(matchAposZero[1].slice(0, 10)).toLocaleString('pt-BR');
-    }
-    const matchAntesZero = s.match(/^(\d+)0,00$/);
-    if (matchAntesZero) {
-      return Number(matchAntesZero[1].slice(0, 10)).toLocaleString('pt-BR');
-    }
-
-    // Se digitou vírgula, limita a 1 vírgula e no máximo 2 casas decimais
-    const idxVirgula = s.indexOf(',');
-    if (idxVirgula >= 0) {
-      const parteInt = s.slice(0, idxVirgula).replace(/[^\d]/g, '').slice(0, 10);
-      const parteDec = s.slice(idxVirgula + 1).replace(/[^\d]/g, '').slice(0, 2);
-      const intFormatado = parteInt ? Number(parteInt).toLocaleString('pt-BR') : '0';
-      return `${intFormatado},${parteDec}`;
-    }
-
-    // Sem vírgula: se houver ponto com 1 ou 2 dígitos finais (ex: colou "1500.50"), converte para vírgula
-    const partesPonto = s.split('.');
-    if (partesPonto.length === 2 && partesPonto[1].length >= 1 && partesPonto[1].length <= 2 && raw.includes('.')) {
-      const parteInt = partesPonto[0].replace(/[^\d]/g, '').slice(0, 10);
-      const parteDec = partesPonto[1].replace(/[^\d]/g, '').slice(0, 2);
-      if (raw.length - s.length > 0 || partesPonto[1].length === 2) {
-        const intFormatado = parteInt ? Number(parteInt).toLocaleString('pt-BR') : '0';
-        return `${intFormatado},${parteDec}`;
+      setTexto(formatarExibicao(safeCentavos));
+      ultimoEmitidoRef.current = safeCentavos;
+      if (maxCentavos !== undefined && Number.isFinite(maxCentavos) && safeCentavos > Math.round(maxCentavos)) {
+        setErroVisual(`Excede o máximo de R$ ${formatarCentavosBrlSemSimbolo(maxCentavos)}`);
+      } else {
+        setErroVisual(null);
       }
     }
+  }, [safeCentavos, focado, vazioQuandoZero, maxCentavos]);
 
-    // Apenas dígitos inteiros: formata separador de milhar brasileiro ao vivo
-    const apenasDigitos = s.replace(/[^\d]/g, '').slice(0, 10);
-    if (!apenasDigitos) return '';
-    return Number(apenasDigitos).toLocaleString('pt-BR');
+  const emitirValor = (centavos: number) => {
+    const finalCent = permitirNegativo ? Math.round(centavos) : Math.max(0, Math.round(centavos));
+    ultimoEmitidoRef.current = finalCent;
+    onChangeCentavos?.(finalCent);
+    onChangeReais?.(Number((finalCent / 100).toFixed(2)));
   };
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (disabled || readOnly) return;
-    digitouDesdeFocoRef.current = true;
-    cancelarSelecaoPendente();
 
-    const raw = e.target.value;
+    const inputEl = e.target;
+    const raw = inputEl.value;
+    const caretAnterior = inputEl.selectionStart;
 
-    if (!raw.trim()) {
+    // Permite deixar o campo temporariamente completamente vazio durante a edição
+    if (raw === '') {
       setTexto('');
-      onChangeCentavos(0);
+      setErroVisual(null);
+      onValidacaoChange?.({ valido: true, vazio: true });
+      emitirValor(0);
       return;
     }
 
-    const formatado = sanitizarDigitacao(raw);
-    let centavos = parseMoedaBrlParaCentavos(formatado);
+    // Sanitiza mantendo a posição do cursor (SEM inserir pontos de milhar durante a digitação!)
+    const limpo = sanitizarTextoDigitacaoMoeda(raw, permitirNegativo);
+    const diffLen = raw.length - limpo.length;
+    setTexto(limpo);
 
-    if (maxCentavos !== undefined && Number.isFinite(maxCentavos)) {
-      const limite = Math.max(0, Math.round(maxCentavos));
-      if (centavos > limite) {
-        centavos = limite;
-        setTexto(formatarCentavosSemSimbolo(limite));
-        onChangeCentavos(limite);
-        return;
-      }
+    // Restaura a posição exata do cursor caso algum caractere inválido tenha sido filtrado
+    if (diffLen > 0 && caretAnterior !== null) {
+      const novaPos = Math.max(0, caretAnterior - diffLen);
+      requestAnimationFrame(() => {
+        try {
+          if (document.activeElement === inputEl) {
+            inputEl.setSelectionRange(novaPos, novaPos);
+          }
+        } catch (_) {
+          // ignore
+        }
+      });
     }
 
-    setTexto(formatado);
-    onChangeCentavos(centavos);
+    const parsed = parseEntradaMonetariaBrl(limpo, { permitirNegativo, maxCentavos });
+    if (!parsed.valido) {
+      setErroVisual(parsed.erro || 'Valor inválido.');
+      onValidacaoChange?.({ valido: false, vazio: false, erro: parsed.erro });
+      // Se o erro for apenas exceder maxCentavos, ainda emite o valor para que a validação da proposta
+      // mostre o excedente exato e bloqueie a aprovação (sem truncar silenciosamente durante a digitação!)
+      if (maxCentavos !== undefined && parsed.centavos > Math.round(maxCentavos)) {
+        emitirValor(parsed.centavos);
+      }
+      return;
+    }
+
+    setErroVisual(null);
+    onValidacaoChange?.({ valido: true, vazio: parsed.vazio });
+    emitirValor(parsed.centavos);
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    if (disabled || readOnly) return;
+    const pasted = e.clipboardData?.getData('text') || '';
+    if (!pasted) return;
+
+    // Se colou um valor monetário completo (ex: "R$ 5.000,00" ou "1.500,50"), faz parse limpo
+    const parsed = parseEntradaMonetariaBrl(pasted, { permitirNegativo });
+    if (parsed.valido && !parsed.vazio) {
+      e.preventDefault();
+      const limpoEdicao = formatarCentavosParaEdicaoLimpa(parsed.centavos) || '0';
+      setTexto(limpoEdicao);
+      const valMax = parseEntradaMonetariaBrl(limpoEdicao, { permitirNegativo, maxCentavos });
+      setErroVisual(valMax.valido ? null : valMax.erro || null);
+      onValidacaoChange?.({ valido: valMax.valido, vazio: false, erro: valMax.erro });
+      emitirValor(parsed.centavos);
+    }
+    onPaste?.(e);
   };
 
   const handleFocus = (e: React.FocusEvent<HTMLInputElement>) => {
     setFocado(true);
-    digitouDesdeFocoRef.current = false;
-    cancelarSelecaoPendente();
-
     if (!readOnly && !disabled) {
-      if (safeCentavos === 0 || texto === '0,00' || texto === '0') {
-        setTexto('');
-      } else {
-        // Marca seleção inicial apenas se o usuário ainda não tiver digitado nada
-        selecionarNoMouseUpRef.current = true;
-        const el = e.currentTarget;
-        rafSelectIdRef.current = requestAnimationFrame(() => {
-          rafSelectIdRef.current = null;
-          if (!digitouDesdeFocoRef.current && document.activeElement === el) {
-            try {
-              el.select();
-            } catch (_) {
-              // ignore
-            }
-          }
-        });
-      }
+      // Converte exibição formatada ("5.000,00") para texto de edição limpo ("5000") sem pontos de milhar
+      // Assim: 0 -> "" (vazio p/ digitar direto), 5.000,00 -> "5000", 1.500,50 -> "1500,50"
+      const textoLimpo = formatarCentavosParaEdicaoLimpa(safeCentavos);
+      setTexto(textoLimpo);
     }
     onFocus?.(e);
   };
 
-  const handleMouseUp = (e: React.MouseEvent<HTMLInputElement>) => {
-    if (selecionarNoMouseUpRef.current && !digitouDesdeFocoRef.current && !readOnly && !disabled) {
-      selecionarNoMouseUpRef.current = false;
-      const el = e.currentTarget;
-      // Só seleciona tudo se o usuário clicou sem arrastar uma seleção manual
-      if (el.selectionStart === el.selectionEnd && el.value && el.value !== '0,00') {
-        e.preventDefault();
-        try {
-          el.select();
-        } catch (_) {
-          // ignore
-        }
-      }
-    }
-    onMouseUp?.(e);
-  };
-
   const handleBlur = (e: React.FocusEvent<HTMLInputElement>) => {
     setFocado(false);
-    digitouDesdeFocoRef.current = false;
-    cancelarSelecaoPendente();
+    const trimmed = texto.trim();
+    if (!trimmed) {
+      setTexto(formatarExibicao(0));
+      setErroVisual(null);
+      onValidacaoChange?.({ valido: true, vazio: true });
+      if (ultimoEmitidoRef.current !== 0) {
+        emitirValor(0);
+      }
+      onBlur?.(e);
+      return;
+    }
 
-    const cent = parseMoedaBrlParaCentavos(texto);
-    const finalCent =
-      maxCentavos !== undefined && Number.isFinite(maxCentavos)
-        ? Math.min(Math.max(0, Math.round(maxCentavos)), cent)
-        : cent;
-    setTexto(formatarExterno(finalCent));
-    if (finalCent !== safeCentavos) {
-      onChangeCentavos(finalCent);
+    const parsed = parseEntradaMonetariaBrl(trimmed, { permitirNegativo, maxCentavos });
+    if (parsed.valido) {
+      setErroVisual(null);
+      setTexto(formatarExibicao(parsed.centavos));
+      onValidacaoChange?.({ valido: true, vazio: parsed.vazio });
+      if (parsed.centavos !== ultimoEmitidoRef.current) {
+        emitirValor(parsed.centavos);
+      }
+    } else if (maxCentavos !== undefined && parsed.centavos > Math.round(maxCentavos)) {
+      // Mantém visível o valor formatado com alerta de excedente (não trunca silenciosamente)
+      setErroVisual(parsed.erro || 'Valor excede o máximo permitido.');
+      setTexto(formatarExibicao(parsed.centavos));
+      onValidacaoChange?.({ valido: false, vazio: false, erro: parsed.erro });
+      if (parsed.centavos !== ultimoEmitidoRef.current) {
+        emitirValor(parsed.centavos);
+      }
+    } else {
+      // Valor realmente inválido: não converte silenciosamente para zero; sinaliza erro claro
+      setErroVisual(parsed.erro || 'Valor monetário inválido.');
+      onValidacaoChange?.({ valido: false, vazio: false, erro: parsed.erro });
     }
     onBlur?.(e);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    // Bloqueia sinal negativo, expoente científico e sinal de mais
-    if (e.key === '-' || e.key === '+' || e.key === 'e' || e.key === 'E') {
+    // Bloqueia letras e sinais não permitidos sem interferir em atalhos (Ctrl+A, Ctrl+C, Ctrl+V, Backspace, Delete, setas)
+    if (e.key === '+' || e.key === 'e' || e.key === 'E') {
       e.preventDefault();
       return;
     }
-
-    // Qualquer tecla de digitação cancela imediatamente a seleção assíncrona pendente
-    if (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Delete') {
-      digitouDesdeFocoRef.current = true;
-      cancelarSelecaoPendente();
-
-      // Se por qualquer race condition o valor exibido ainda for "0,00" e o usuário pressionar um dígito,
-      // limpa o placeholder zero imediatamente para não engolir a 1ª tecla
-      if (/^\d$/.test(e.key) && (texto === '0,00' || texto === '0')) {
+    if (e.key === '-' && !permitirNegativo) {
+      e.preventDefault();
+      return;
+    }
+    // Bloqueia segunda vírgula se já existir vírgula fora da seleção atual
+    if (e.key === ',') {
+      const el = e.currentTarget;
+      const selStart = el.selectionStart ?? 0;
+      const selEnd = el.selectionEnd ?? 0;
+      const textoForaSelecao = texto.slice(0, selStart) + texto.slice(selEnd);
+      if (textoForaSelecao.includes(',')) {
         e.preventDefault();
-        const digito = e.key;
-        let centavos = parseMoedaBrlParaCentavos(digito);
-        if (maxCentavos !== undefined && Number.isFinite(maxCentavos)) {
-          centavos = Math.min(Math.max(0, Math.round(maxCentavos)), centavos);
-        }
-        setTexto(digito);
-        onChangeCentavos(centavos);
         return;
       }
     }
-
+    // Bloqueia ponto após a vírgula ou dois pontos consecutivos ("..")
+    if (e.key === '.') {
+      const el = e.currentTarget;
+      const selStart = el.selectionStart ?? 0;
+      const selEnd = el.selectionEnd ?? 0;
+      const idxVirgula = texto.indexOf(',');
+      if (idxVirgula >= 0 && selStart > idxVirgula) {
+        e.preventDefault();
+        return;
+      }
+      const charAntes = selStart > 0 ? texto[selStart - 1] : '';
+      const charDepois = selEnd < texto.length ? texto[selEnd] : '';
+      if (charAntes === '.' || charDepois === '.' || selStart === 0) {
+        e.preventDefault();
+        return;
+      }
+    }
     onKeyDown?.(e);
   };
 
@@ -250,29 +274,41 @@ export const CampoMoedaBRL: React.FC<CampoMoedaBRLProps> = ({
       type="text"
       inputMode="decimal"
       autoComplete="off"
+      spellCheck={false}
       value={texto}
       placeholder={placeholder}
       disabled={disabled}
       readOnly={readOnly}
+      aria-invalid={Boolean(erroVisual)}
       onChange={handleChange}
+      onPaste={handlePaste}
       onFocus={handleFocus}
-      onMouseUp={handleMouseUp}
       onBlur={handleBlur}
       onKeyDown={handleKeyDown}
-      className={`${mostrarPrefixo ? 'pl-8' : ''} text-right tabular-nums ${className}`}
+      className={`${mostrarPrefixo ? 'pl-8' : ''} text-right tabular-nums ${
+        erroVisual ? 'border-rose-500 focus-visible:ring-rose-500' : ''
+      } ${className}`}
     />
   );
 
   if (!mostrarPrefixo) {
-    return inputElement;
+    return (
+      <div className={wrapperClassName}>
+        {inputElement}
+        {erroVisual && <span className="text-[10px] text-rose-600 dark:text-rose-400 font-medium block mt-0.5">{erroVisual}</span>}
+      </div>
+    );
   }
 
   return (
     <div className={`relative ${wrapperClassName}`}>
-      <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-muted-foreground select-none">
-        R$
-      </span>
-      {inputElement}
+      <div className="relative">
+        <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-muted-foreground select-none">
+          R$
+        </span>
+        {inputElement}
+      </div>
+      {erroVisual && <span className="text-[10px] text-rose-600 dark:text-rose-400 font-medium block mt-0.5">{erroVisual}</span>}
     </div>
   );
 };

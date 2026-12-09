@@ -26,7 +26,8 @@ import {
   ReferenciaSaldoInicialV4,
   TipoContaFinanceiraV4,
 } from '@/types/contasFinanceirasV4';
-import { centavosParaReais, reaisParaCentavos } from '@/utils/contasFinanceirasEngine';
+import { centavosParaReais } from '@/utils/contasFinanceirasEngine';
+import { CampoMoedaBRL } from '@/components/orcamentos/CampoMoedaBRL';
 
 const CORES_V4 = [
   '#FF7A00',
@@ -86,7 +87,7 @@ export const ModalCadastroContaV4: React.FC<ModalCadastroContaV4Props> = ({
   const [tipoPersonalizado, setTipoPersonalizado] = useState('');
   const [cor, setCor] = useState('#2563EB');
   const [icone, setIcone] = useState('building-2');
-  const [saldoInicial, setSaldoInicial] = useState('0.00');
+  const [saldoInicialCentavos, setSaldoInicialCentavos] = useState<number>(0);
   const [dataSaldoInicial, setDataSaldoInicial] = useState(toDatetimeLocal());
   const [referenciaSaldoInicial, setReferenciaSaldoInicial] =
     useState<ReferenciaSaldoInicialV4>('abertura_dia');
@@ -97,7 +98,7 @@ export const ModalCadastroContaV4: React.FC<ModalCadastroContaV4Props> = ({
   const [numeroConta, setNumeroConta] = useState('');
 
   // Campos de cartão de crédito empresarial
-  const [limiteTotal, setLimiteTotal] = useState('0.00');
+  const [limiteTotalCentavos, setLimiteTotalCentavos] = useState<number>(0);
   const [diaFechamento, setDiaFechamento] = useState('5');
   const [diaVencimento, setDiaVencimento] = useState('12');
   const [contaPagamentoPadraoId, setContaPagamentoPadraoId] = useState<string>('nenhuma');
@@ -114,7 +115,7 @@ export const ModalCadastroContaV4: React.FC<ModalCadastroContaV4Props> = ({
       setTipoPersonalizado(contaEdicao.tipoPersonalizado || '');
       setCor(contaEdicao.cor || '#2563EB');
       setIcone(contaEdicao.icone || 'building-2');
-      setSaldoInicial(centavosParaReais(contaEdicao.saldoInicialCentavos).toFixed(2));
+      setSaldoInicialCentavos(Math.round(contaEdicao.saldoInicialCentavos || 0));
       setDataSaldoInicial(toDatetimeLocal(contaEdicao.dataSaldoInicial));
       setReferenciaSaldoInicial(contaEdicao.referenciaSaldoInicial || 'abertura_dia');
       setContaDestinoPadraoId(contaEdicao.contaDestinoPadraoId || 'nenhuma');
@@ -122,10 +123,8 @@ export const ModalCadastroContaV4: React.FC<ModalCadastroContaV4Props> = ({
       setChavePix(contaEdicao.chavePix || '');
       setAgencia(contaEdicao.agencia || '');
       setNumeroConta(contaEdicao.numeroConta || '');
-      setLimiteTotal(
-        cartaoConfigEdicao
-          ? centavosParaReais(cartaoConfigEdicao.limiteTotalCentavos).toFixed(2)
-          : '0.00'
+      setLimiteTotalCentavos(
+        cartaoConfigEdicao ? Math.round(cartaoConfigEdicao.limiteTotalCentavos || 0) : 0
       );
       setDiaFechamento(String(cartaoConfigEdicao?.diaFechamento || 5));
       setDiaVencimento(String(cartaoConfigEdicao?.diaVencimento || 12));
@@ -139,7 +138,7 @@ export const ModalCadastroContaV4: React.FC<ModalCadastroContaV4Props> = ({
       setTipoPersonalizado('');
       setCor('#2563EB');
       setIcone('building-2');
-      setSaldoInicial('0.00');
+      setSaldoInicialCentavos(0);
       setDataSaldoInicial(toDatetimeLocal());
       setReferenciaSaldoInicial('abertura_dia');
       setContaDestinoPadraoId('nenhuma');
@@ -147,7 +146,7 @@ export const ModalCadastroContaV4: React.FC<ModalCadastroContaV4Props> = ({
       setChavePix('');
       setAgencia('');
       setNumeroConta('');
-      setLimiteTotal('0.00');
+      setLimiteTotalCentavos(0);
       setDiaFechamento('5');
       setDiaVencimento('12');
       setContaPagamentoPadraoId('nenhuma');
@@ -177,7 +176,7 @@ export const ModalCadastroContaV4: React.FC<ModalCadastroContaV4Props> = ({
         cor,
         icone,
         saldoInicialCentavos:
-          tipo === 'cartao_credito_empresarial' ? 0 : reaisParaCentavos(saldoInicial),
+          tipo === 'cartao_credito_empresarial' ? 0 : saldoInicialCentavos,
         dataSaldoInicial: isoRef,
         referenciaSaldoInicial,
         contaDestinoPadraoId:
@@ -193,7 +192,7 @@ export const ModalCadastroContaV4: React.FC<ModalCadastroContaV4Props> = ({
 
       if (tipo === 'cartao_credito_empresarial') {
         payload.cartaoConfig = {
-          limiteTotalCentavos: reaisParaCentavos(limiteTotal),
+          limiteTotalCentavos,
           diaFechamento: Math.max(1, Math.min(31, parseInt(diaFechamento) || 5)),
           diaVencimento: Math.max(1, Math.min(31, parseInt(diaVencimento) || 12)),
           contaPagamentoPadraoId:
@@ -329,11 +328,10 @@ export const ModalCadastroContaV4: React.FC<ModalCadastroContaV4Props> = ({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <div className="space-y-1">
                   <Label className="text-[11px] font-semibold">Saldo Inicial (R$)</Label>
-                  <Input
-                    type="number"
-                    step="0.01"
-                    value={saldoInicial}
-                    onChange={(e) => setSaldoInicial(e.target.value)}
+                  <CampoMoedaBRL
+                    valueCentavos={saldoInicialCentavos}
+                    onChangeCentavos={setSaldoInicialCentavos}
+                    permitirNegativo={true}
                     className="h-8 text-xs font-semibold"
                   />
                 </div>
@@ -408,12 +406,9 @@ export const ModalCadastroContaV4: React.FC<ModalCadastroContaV4Props> = ({
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                 <div className="space-y-1">
                   <Label className="text-[11px] font-semibold">Limite Total (R$) *</Label>
-                  <Input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={limiteTotal}
-                    onChange={(e) => setLimiteTotal(e.target.value)}
+                  <CampoMoedaBRL
+                    valueCentavos={limiteTotalCentavos}
+                    onChangeCentavos={setLimiteTotalCentavos}
                     className="h-8 text-xs font-semibold"
                   />
                 </div>

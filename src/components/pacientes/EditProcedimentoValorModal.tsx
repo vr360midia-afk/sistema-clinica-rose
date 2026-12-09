@@ -5,6 +5,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useDentalSystem } from '@/context/DentalSystemContext';
 import { toast } from 'sonner';
+import { CampoMoedaBRL } from '@/components/orcamentos/CampoMoedaBRL';
 
 interface EditProcedimentoValorModalProps {
   isOpen: boolean;
@@ -65,12 +66,10 @@ export const EditProcedimentoValorModal = ({ isOpen, onClose, item }: EditProced
         <div className="py-4 space-y-4">
           <div>
             <Label htmlFor="valor">Novo Valor (R$)</Label>
-            <Input
+            <CampoMoedaBRL
               id="valor"
-              type="number"
-              step="0.01"
-              value={valor}
-              onChange={(e) => setValor(e.target.value)}
+              valueReais={valor}
+              onChangeReais={(r) => setValor(String(r))}
             />
           </div>
         </div>

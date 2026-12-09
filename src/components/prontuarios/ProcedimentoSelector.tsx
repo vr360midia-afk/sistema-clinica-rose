@@ -8,6 +8,7 @@ import { useProcedimentos } from '@/hooks/useProcedimentos';
 import { Clock, DollarSign, Plus, Search, Stethoscope, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatMoney } from '@/utils/exportCsv';
+import { CampoMoedaBRL } from '@/components/orcamentos/CampoMoedaBRL';
 
 interface ProcedimentoSelectorProps {
   selectedProcedimentos: string[]; // nomes dos procedimentos
@@ -205,15 +206,13 @@ const ProcedimentoSelector = ({ selectedProcedimentos, onSelectionChange, valorT
             <div key={nome} className="flex items-center justify-between gap-2 rounded-md border px-3 py-2">
               <span className="text-sm flex-1">{nome}</span>
               <div className="flex items-center gap-1.5">
-                <span className="text-xs text-muted-foreground">R$</span>
-                <Input
-                  type="number"
-                  min="0"
-                  step="0.01"
+                <CampoMoedaBRL
                   placeholder="0,00"
-                  className="h-8 w-28"
-                  value={precosLivres[nome] ?? ''}
-                  onChange={(e) => onPrecoLivreChange?.(nome, parseFloat(e.target.value) || 0)}
+                  wrapperClassName="w-32"
+                  className="h-8 text-xs"
+                  valueReais={precosLivres[nome] ?? 0}
+                  vazioQuandoZero={true}
+                  onChangeReais={(val) => onPrecoLivreChange?.(nome, val)}
                 />
               </div>
               <Button type="button" variant="ghost" size="icon" className="h-7 w-7" onClick={() => remover(nome)}>

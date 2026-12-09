@@ -42,6 +42,8 @@ import {
 } from 'lucide-react';
 import { useDentalSystem } from '@/context/DentalSystemContext';
 import { useContasFinanceirasV4 } from '@/hooks/useContasFinanceirasV4';
+import { CampoMoedaBRL } from '@/components/orcamentos/CampoMoedaBRL';
+import { CampoPercentualBR } from '@/components/orcamentos/CampoPercentualBR';
 import {
   CategoriaGrupoContaV4,
   ContaFinanceiraV4,
@@ -1025,7 +1027,7 @@ export const PainelContasFinanceirasV4: React.FC = () => {
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 items-end">
                 <div>
                   <Label className="text-[10px]">Valor Bruto (R$) *</Label>
-                  <Input type="number" step="0.01" value={novoRecValor} onChange={(e) => setNovoRecValor(e.target.value)} className="h-8 text-xs font-bold" />
+                  <CampoMoedaBRL valueReais={novoRecValor} onChangeReais={(r) => setNovoRecValor(r > 0 ? String(r) : '')} vazioQuandoZero={true} className="h-8 text-xs font-bold" />
                 </div>
                 <div>
                   <Label className="text-[10px]">Parcelas (1 a 24)</Label>
@@ -1033,11 +1035,11 @@ export const PainelContasFinanceirasV4: React.FC = () => {
                 </div>
                 <div>
                   <Label className="text-[10px]">Taxa Operadora (%)</Label>
-                  <Input type="number" step="0.01" value={novoRecTaxaOp} onChange={(e) => setNovoRecTaxaOp(e.target.value)} className="h-8 text-xs" />
+                  <CampoPercentualBR valuePercentual={parseFloat(novoRecTaxaOp) || 0} onChangePercentual={(p) => setNovoRecTaxaOp(String(p))} className="h-8 text-xs" />
                 </div>
                 <div>
                   <Label className="text-[10px]">Taxa Antecipação (%)</Label>
-                  <Input type="number" step="0.01" value={novoRecTaxaAnt} onChange={(e) => setNovoRecTaxaAnt(e.target.value)} className="h-8 text-xs" />
+                  <CampoPercentualBR valuePercentual={parseFloat(novoRecTaxaAnt) || 0} onChangePercentual={(p) => setNovoRecTaxaAnt(String(p))} className="h-8 text-xs" />
                 </div>
                 <Button
                   type="button"
@@ -1195,7 +1197,7 @@ export const PainelContasFinanceirasV4: React.FC = () => {
               </div>
               <div>
                 <Label className="text-[10px]">Valor Total (R$) *</Label>
-                <Input type="number" step="0.01" value={compraValor} onChange={(e) => setCompraValor(e.target.value)} className="h-8 text-xs font-bold" />
+                <CampoMoedaBRL valueReais={compraValor} onChangeReais={(r) => setCompraValor(r > 0 ? String(r) : '')} vazioQuandoZero={true} className="h-8 text-xs font-bold" />
               </div>
               <div>
                 <Label className="text-[10px]">Parcelas</Label>
@@ -1573,7 +1575,7 @@ export const PainelContasFinanceirasV4: React.FC = () => {
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <Label className="text-xs font-semibold">Valor Efetivamente Recebido (R$) *</Label>
-                <Input type="number" step="0.01" value={liqValorRecebido} onChange={(e) => setLiqValorRecebido(e.target.value)} className="h-9 text-xs font-bold mt-1" />
+                <CampoMoedaBRL valueReais={liqValorRecebido} onChangeReais={(r) => setLiqValorRecebido(r > 0 ? String(r) : '')} vazioQuandoZero={true} wrapperClassName="mt-1" className="h-9 text-xs font-bold" />
               </div>
               <div>
                 <Label className="text-xs font-semibold">Data Efetiva *</Label>
@@ -1620,7 +1622,7 @@ export const PainelContasFinanceirasV4: React.FC = () => {
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <Label className="text-xs font-semibold">Valor Pago (R$) *</Label>
-                <Input type="number" step="0.01" value={fatValorPago} onChange={(e) => setFatValorPago(e.target.value)} className="h-9 text-xs font-bold mt-1" />
+                <CampoMoedaBRL valueReais={fatValorPago} onChangeReais={(r) => setFatValorPago(r > 0 ? String(r) : '')} vazioQuandoZero={true} wrapperClassName="mt-1" className="h-9 text-xs font-bold" />
               </div>
               <div>
                 <Label className="text-xs font-semibold">Data do Pagamento *</Label>

@@ -40,6 +40,8 @@ import {
   validarSelecaoContaPagamento,
   validarSelecaoPagamentoMisto,
 } from '@/utils/validacaoContaPagamento';
+import { CampoMoedaBRL } from '@/components/orcamentos/CampoMoedaBRL';
+import { CampoPercentualBR } from '@/components/orcamentos/CampoPercentualBR';
 
 interface ModalReceberPagamentoProps {
   isOpen: boolean;
@@ -1015,13 +1017,11 @@ export const ModalReceberPagamento = ({
               <Label className="text-[11px] font-semibold text-foreground">
                 {isDespesa ? 'Valor Pago (R$) *' : 'Valor Recebido (R$) *'}
               </Label>
-              <Input
-                type="number"
-                step="0.01"
-                min="0.01"
+              <CampoMoedaBRL
                 placeholder="0,00"
-                value={valor}
-                onChange={(e) => setValor(e.target.value)}
+                valueReais={valor}
+                vazioQuandoZero={true}
+                onChangeReais={(r) => setValor(r > 0 ? String(r) : '')}
                 className={`h-8 text-xs font-bold ${
                   isDespesa
                     ? 'text-rose-600 dark:text-rose-400'
@@ -1181,13 +1181,11 @@ export const ModalReceberPagamento = ({
                   </div>
                   <div className="space-y-0.5">
                     <Label className="text-[10px] text-muted-foreground">Valor no PIX (R$)</Label>
-                    <Input
-                      type="number"
-                      step="0.01"
-                      min="0"
+                    <CampoMoedaBRL
                       placeholder="0,00"
-                      value={mistoPixValor}
-                      onChange={(e) => setMistoPixValor(e.target.value)}
+                      valueReais={mistoPixValor}
+                      vazioQuandoZero={true}
+                      onChangeReais={(r) => setMistoPixValor(r > 0 ? String(r) : '')}
                       className="h-7 text-xs font-bold text-emerald-600 dark:text-emerald-400"
                     />
                   </div>
@@ -1233,13 +1231,11 @@ export const ModalReceberPagamento = ({
                   </div>
                   <div className="space-y-0.5">
                     <Label className="text-[10px] text-muted-foreground">Valor no Cartão (R$)</Label>
-                    <Input
-                      type="number"
-                      step="0.01"
-                      min="0"
+                    <CampoMoedaBRL
                       placeholder="0,00"
-                      value={mistoCartaoValor}
-                      onChange={(e) => setMistoCartaoValor(e.target.value)}
+                      valueReais={mistoCartaoValor}
+                      vazioQuandoZero={true}
+                      onChangeReais={(r) => setMistoCartaoValor(r > 0 ? String(r) : '')}
                       className="h-7 text-xs font-bold text-teal-600 dark:text-teal-400"
                     />
                   </div>
@@ -1334,17 +1330,14 @@ export const ModalReceberPagamento = ({
 
                     <div>
                       <Label className="text-[9px] text-muted-foreground">Taxa (R$)</Label>
-                      <Input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        placeholder="R$ 0,00"
-                        value={mistoTaxaCartaoValorManual}
-                        onChange={(e) => {
-                          const v = e.target.value;
-                          setMistoTaxaCartaoValorManual(v);
-                          const num = parseFloat(v);
-                          if (!isNaN(num) && mistoValCartaoNum > 0) {
+                      <CampoMoedaBRL
+                        placeholder="0,00"
+                        valueReais={mistoTaxaCartaoValorManual}
+                        vazioQuandoZero={true}
+                        mostrarPrefixo={false}
+                        onChangeReais={(num) => {
+                          setMistoTaxaCartaoValorManual(num > 0 ? String(num) : '');
+                          if (mistoValCartaoNum > 0) {
                             setMistoTaxaCartaoPercentual(String(Number(((num / mistoValCartaoNum) * 100).toFixed(2))));
                           }
                         }}
@@ -1354,17 +1347,13 @@ export const ModalReceberPagamento = ({
 
                     <div>
                       <Label className="text-[9px] text-muted-foreground">Taxa (%)</Label>
-                      <Input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        placeholder="0.0%"
-                        value={mistoTaxaCartaoPercentual}
-                        onChange={(e) => {
-                          const p = e.target.value;
-                          setMistoTaxaCartaoPercentual(p);
-                          const numP = parseFloat(p);
-                          if (!isNaN(numP) && mistoValCartaoNum > 0) {
+                      <CampoPercentualBR
+                        placeholder="0"
+                        valuePercentual={parseFloat(mistoTaxaCartaoPercentual) || 0}
+                        mostrarSufixo={false}
+                        onChangePercentual={(numP) => {
+                          setMistoTaxaCartaoPercentual(numP > 0 ? String(numP) : '');
+                          if (mistoValCartaoNum > 0) {
                             setMistoTaxaCartaoValorManual(String(Number(((mistoValCartaoNum * numP) / 100).toFixed(2))));
                           }
                         }}
@@ -1485,17 +1474,13 @@ export const ModalReceberPagamento = ({
 
                 <div>
                   <Label className="text-[10px] text-muted-foreground">Valor da Taxa (R$)</Label>
-                  <Input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    placeholder="Ex: 15.00"
-                    value={taxaCartaoValorManual}
-                    onChange={(e) => {
-                      const v = e.target.value;
-                      setTaxaCartaoValorManual(v);
-                      const num = parseFloat(v);
-                      if (!isNaN(num) && valNum > 0) {
+                  <CampoMoedaBRL
+                    placeholder="0,00"
+                    valueReais={taxaCartaoValorManual}
+                    vazioQuandoZero={true}
+                    onChangeReais={(num) => {
+                      setTaxaCartaoValorManual(num > 0 ? String(num) : '');
+                      if (valNum > 0) {
                         setTaxaCartaoPercentual(String(Number(((num / valNum) * 100).toFixed(2))));
                       }
                     }}
@@ -1505,17 +1490,12 @@ export const ModalReceberPagamento = ({
 
                 <div>
                   <Label className="text-[10px] text-muted-foreground">Taxa da Máquina (%)</Label>
-                  <Input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    placeholder="Ex: 3.5"
-                    value={taxaCartaoPercentual}
-                    onChange={(e) => {
-                      const p = e.target.value;
-                      setTaxaCartaoPercentual(p);
-                      const numP = parseFloat(p);
-                      if (!isNaN(numP) && valNum > 0) {
+                  <CampoPercentualBR
+                    placeholder="Ex: 3,5"
+                    valuePercentual={parseFloat(taxaCartaoPercentual) || 0}
+                    onChangePercentual={(numP) => {
+                      setTaxaCartaoPercentual(numP > 0 ? String(numP) : '');
+                      if (valNum > 0) {
                         setTaxaCartaoValorManual(String(Number(((valNum * numP) / 100).toFixed(2))));
                       }
                     }}

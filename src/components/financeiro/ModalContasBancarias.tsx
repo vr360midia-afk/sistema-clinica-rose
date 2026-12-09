@@ -43,6 +43,7 @@ import { useContasBancarias } from '@/hooks/useContasBancarias';
 import { ContaBancaria, TipoContaBancaria } from '@/types/contaBancaria';
 import { formatMoney } from '@/utils/exportCsv';
 import { useDentalSystem } from '@/context/DentalSystemContext';
+import { CampoMoedaBRL } from '@/components/orcamentos/CampoMoedaBRL';
 
 interface ModalContasBancariasProps {
   isOpen: boolean;
@@ -510,14 +511,14 @@ export const ModalContasBancarias: React.FC<ModalContasBancariasProps> = ({
                   <Label htmlFor="saldoInicialInput" className="text-xs font-semibold">
                     Saldo Inicial (R$)
                   </Label>
-                  <Input
+                  <CampoMoedaBRL
                     id="saldoInicialInput"
-                    type="number"
-                    step="0.01"
-                    placeholder="0.00"
-                    value={saldoInicial}
-                    onChange={(e) => setSaldoInicial(e.target.value)}
-                    className="h-9 text-xs mt-1"
+                    placeholder="0,00"
+                    valueReais={saldoInicial}
+                    permitirNegativo={true}
+                    onChangeReais={(r) => setSaldoInicial(String(r))}
+                    wrapperClassName="mt-1"
+                    className="h-9 text-xs"
                   />
                 </div>
 

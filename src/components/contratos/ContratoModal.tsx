@@ -59,6 +59,8 @@ import {
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { Switch } from '@/components/ui/switch';
+import { CampoMoedaBRL } from '@/components/orcamentos/CampoMoedaBRL';
+import { CampoPercentualBR } from '@/components/orcamentos/CampoPercentualBR';
 import {
   parseCondicoesPagamento,
   serializarCondicoesPagamento,
@@ -3341,12 +3343,9 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
                       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
                         <div className="space-y-1">
                           <Label className="text-xs text-muted-foreground">Valor Total (R$)</Label>
-                          <Input
-                            type="number"
-                            step="0.01"
-                            value={snapshotAtual.financeiro.total ?? (snapshotAtual.financeiro as any)?.valorTotal ?? ''}
-                            onChange={(e) => {
-                              const val = parseFloat(e.target.value) || 0;
+                          <CampoMoedaBRL
+                            valueReais={snapshotAtual.financeiro.total ?? (snapshotAtual.financeiro as any)?.valorTotal ?? 0}
+                            onChangeReais={(val) => {
                               handleUpdateSnapshotField('financeiro.total', val);
                               handleUpdateSnapshotField('financeiro.valorTotal', val);
                             }}
@@ -3356,11 +3355,9 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
 
                         <div className="space-y-1">
                           <Label className="text-xs text-muted-foreground">Entrada (R$)</Label>
-                          <Input
-                            type="number"
-                            step="0.01"
-                            value={snapshotAtual.financeiro.entrada || ''}
-                            onChange={(e) => handleUpdateSnapshotField('financeiro.entrada', parseFloat(e.target.value) || 0)}
+                          <CampoMoedaBRL
+                            valueReais={snapshotAtual.financeiro.entrada || 0}
+                            onChangeReais={(val) => handleUpdateSnapshotField('financeiro.entrada', val)}
                             className="h-8 text-xs border-border bg-background text-foreground"
                           />
                         </div>
@@ -3378,11 +3375,9 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
 
                         <div className="space-y-1">
                           <Label className="text-xs text-muted-foreground">Valor da Parcela (R$)</Label>
-                          <Input
-                            type="number"
-                            step="0.01"
-                            value={snapshotAtual.financeiro.valorParcela || ''}
-                            onChange={(e) => handleUpdateSnapshotField('financeiro.valorParcela', parseFloat(e.target.value) || 0)}
+                          <CampoMoedaBRL
+                            valueReais={snapshotAtual.financeiro.valorParcela || 0}
+                            onChangeReais={(val) => handleUpdateSnapshotField('financeiro.valorParcela', val)}
                             className="h-8 text-xs border-border bg-background text-foreground"
                           />
                         </div>
@@ -3711,12 +3706,10 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
                                   <div className="flex items-center flex-wrap gap-2 pl-6">
                                     <div className="flex items-center gap-1">
                                       <span className="text-[10px] text-muted-foreground">Valor:</span>
-                                      <Input
-                                        type="number"
-                                        step="0.01"
-                                        value={parc.valor || ''}
-                                        onChange={(e) => {
-                                          const val = parseFloat(e.target.value) || 0;
+                                      <CampoMoedaBRL
+                                        valueReais={parc.valor || 0}
+                                        mostrarPrefixo={false}
+                                        onChangeReais={(val) => {
                                           const novas = [...snapshotAtual.financeiro.parcelas];
                                           novas[pIdx] = { ...novas[pIdx], valor: val };
                                           handleUpdateSnapshotField('financeiro.parcelas', novas);
@@ -4809,14 +4802,10 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
                   <div className="grid grid-cols-2 gap-2">
                     <div className="space-y-1">
                       <Label className="text-[11px]">Entrada (R$):</Label>
-                      <Input
-                        type="number"
-                        min={0}
-                        max={orcamentoAtual.total}
-                        step="0.01"
-                        value={condicaoFlexibilizarContrato.valorEntrada || ''}
-                        onChange={(e) => {
-                          const ent = Number(e.target.value) || 0;
+                      <CampoMoedaBRL
+                        valueReais={condicaoFlexibilizarContrato.valorEntrada || 0}
+                        maxCentavos={Math.round((orcamentoAtual.total || 0) * 100)}
+                        onChangeReais={(ent) => {
                           const s = Math.max(0, orcamentoAtual.total - ent);
                           const parc = condicaoFlexibilizarContrato.saldoParcelas || 1;
                           const upd = {
@@ -4989,14 +4978,10 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
                     </div>
                     <div className="space-y-1">
                       <Label className="text-[11px] font-semibold">Taxa de Juros (% a.m.):</Label>
-                      <Input
-                        type="number"
-                        step="0.01"
-                        min={0}
-                        placeholder="Ex: 1.99"
-                        value={condicaoFlexibilizarContrato.taxaJuros ?? ''}
-                        onChange={(e) => {
-                          const tx = Number(e.target.value) || 0;
+                      <CampoPercentualBR
+                        placeholder="Ex: 1,99"
+                        valuePercentual={condicaoFlexibilizarContrato.taxaJuros ?? 0}
+                        onChangePercentual={(tx) => {
                           const upd = { ...condicaoFlexibilizarContrato, taxaJuros: tx };
                           upd.descricao = calcularDescricaoCondicao(upd, orcamentoAtual.total);
                           setCondicaoFlexibilizarContrato(upd);
@@ -5009,13 +4994,9 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
                   <div className="grid grid-cols-2 gap-2">
                     <div className="space-y-1">
                       <Label className="text-[11px] font-semibold">Valor de Entrada (R$ opcional):</Label>
-                      <Input
-                        type="number"
-                        step="0.01"
-                        min={0}
-                        value={condicaoFlexibilizarContrato.valorEntrada ?? ''}
-                        onChange={(e) => {
-                          const ent = Number(e.target.value) || 0;
+                      <CampoMoedaBRL
+                        valueReais={condicaoFlexibilizarContrato.valorEntrada ?? 0}
+                        onChangeReais={(ent) => {
                           const p = condicaoFlexibilizarContrato.parcelas || 12;
                           const financiado = Math.max(0, (condicaoFlexibilizarContrato.valorTotal || orcamentoAtual.total) - ent);
                           const upd = {
@@ -5032,13 +5013,9 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
                     </div>
                     <div className="space-y-1">
                       <Label className="text-[11px] font-semibold">Valor de Cada Parcela (R$):</Label>
-                      <Input
-                        type="number"
-                        step="0.01"
-                        min={0}
-                        value={condicaoFlexibilizarContrato.valorParcela ?? ''}
-                        onChange={(e) => {
-                          const vp = Number(e.target.value) || 0;
+                      <CampoMoedaBRL
+                        valueReais={condicaoFlexibilizarContrato.valorParcela ?? 0}
+                        onChangeReais={(vp) => {
                           const upd = { ...condicaoFlexibilizarContrato, valorParcela: vp };
                           upd.descricao = calcularDescricaoCondicao(upd, orcamentoAtual.total);
                           setCondicaoFlexibilizarContrato(upd);
@@ -5115,13 +5092,9 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
                             </div>
                             <div className="col-span-5 space-y-0.5">
                               <Label className="text-[10px] text-muted-foreground">Valor (R$)</Label>
-                              <Input
-                                type="number"
-                                step="0.01"
-                                min={0}
-                                value={f.valor || ''}
-                                onChange={(e) => {
-                                  const v = Number(e.target.value) || 0;
+                              <CampoMoedaBRL
+                                valueReais={f.valor || 0}
+                                onChangeReais={(v) => {
                                   const copy = formasAtuais.map((it, i) => (i === idx ? { ...it, valor: v } : it));
                                   atualizarFormas(copy);
                                 }}

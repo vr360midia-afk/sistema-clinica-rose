@@ -37,6 +37,8 @@ import {
   validarFormasSplitPagamento,
   validarSelecaoContaPagamento,
 } from '@/utils/validacaoContaPagamento';
+import { CampoMoedaBRL } from '@/components/orcamentos/CampoMoedaBRL';
+import { CampoPercentualBR } from '@/components/orcamentos/CampoPercentualBR';
 
 interface TransactionFormProps {
   isOpen: boolean;
@@ -1142,13 +1144,12 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
 
             <div>
               <Label htmlFor="valor">Valor *</Label>
-              <Input
+              <CampoMoedaBRL
                 id="valor"
-                type="number"
-                step="0.01"
-                placeholder="0.00"
-                value={formData.valor}
-                onChange={(e) => setFormData(prev => ({ ...prev, valor: e.target.value }))}
+                placeholder="0,00"
+                valueReais={formData.valor}
+                vazioQuandoZero={true}
+                onChangeReais={(r) => setFormData(prev => ({ ...prev, valor: r > 0 ? String(r) : '' }))}
               />
             </div>
           </div>
@@ -1156,14 +1157,12 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
           {parceiro && (
             <div className="space-y-2 rounded-lg border p-3">
               <Label htmlFor="valorParceiro">Valor pago ao parceiro (R$) *</Label>
-              <Input
+              <CampoMoedaBRL
                 id="valorParceiro"
-                type="number"
-                step="0.01"
-                min="0"
                 placeholder="0,00"
-                value={formData.valorParceiro}
-                onChange={(e) => setFormData((prev) => ({ ...prev, valorParceiro: e.target.value }))}
+                valueReais={formData.valorParceiro}
+                vazioQuandoZero={true}
+                onChangeReais={(r) => setFormData((prev) => ({ ...prev, valorParceiro: r > 0 ? String(r) : '' }))}
               />
               <div className="text-xs text-muted-foreground space-y-0.5">
                 <p>Repasse ao parceiro: {money(valorParceiro)} (lançado como despesa/parceria)</p>
@@ -1329,13 +1328,12 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
                             </button>
                           )}
                         </div>
-                        <Input
-                          type="number"
-                          step="0.01"
-                          placeholder="0.00"
-                          value={forma.valor}
-                          onChange={(e) => {
-                            const val = e.target.value;
+                        <CampoMoedaBRL
+                          placeholder="0,00"
+                          valueReais={forma.valor}
+                          vazioQuandoZero={true}
+                          onChangeReais={(r) => {
+                            const val = r > 0 ? String(r) : '';
                             setFormasSplit((prev) => prev.map((f, i) => (i === idx ? { ...f, valor: val } : f)));
                           }}
                           className="h-8 text-xs font-semibold"
@@ -1506,20 +1504,17 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
 
                             <div className="space-y-1">
                               <Label className="text-[10px] text-muted-foreground font-semibold">Valor da Taxa (R$)</Label>
-                              <Input
-                                type="number"
-                                step="0.01"
-                                placeholder="R$ 0,00"
-                                value={forma.taxaCartaoValor ?? ''}
-                                onChange={(e) => {
-                                  const valStr = e.target.value;
-                                  const v = parseFloat(valStr) || 0;
+                              <CampoMoedaBRL
+                                placeholder="0,00"
+                                valueReais={forma.taxaCartaoValor ?? ''}
+                                vazioQuandoZero={true}
+                                onChangeReais={(v) => {
                                   const fVal = parseFloat(forma.valor) || 0;
                                   const p = fVal > 0 ? Number(((v / fVal) * 100).toFixed(2)) : 0;
                                   setFormasSplit((prev) =>
                                     prev.map((f, i) =>
                                       i === idx
-                                        ? { ...f, taxaCartaoValor: valStr, taxaCartaoPercentual: p > 0 ? String(p) : '' }
+                                        ? { ...f, taxaCartaoValor: v > 0 ? String(v) : '', taxaCartaoPercentual: p > 0 ? String(p) : '' }
                                         : f
                                     )
                                   );
@@ -1530,20 +1525,16 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
 
                             <div className="space-y-1">
                               <Label className="text-[10px] text-muted-foreground font-semibold">Taxa da Máquina (%)</Label>
-                              <Input
-                                type="number"
-                                step="0.01"
-                                placeholder="Ex: 3.5"
-                                value={forma.taxaCartaoPercentual}
-                                onChange={(e) => {
-                                  const percStr = e.target.value;
-                                  const p = parseFloat(percStr) || 0;
+                              <CampoPercentualBR
+                                placeholder="Ex: 3,5"
+                                valuePercentual={parseFloat(forma.taxaCartaoPercentual) || 0}
+                                onChangePercentual={(p) => {
                                   const fVal = parseFloat(forma.valor) || 0;
                                   const v = fVal > 0 ? Number(((fVal * p) / 100).toFixed(2)) : 0;
                                   setFormasSplit((prev) =>
                                     prev.map((f, i) =>
                                       i === idx
-                                        ? { ...f, taxaCartaoPercentual: percStr, taxaCartaoValor: v > 0 ? String(v) : '' }
+                                        ? { ...f, taxaCartaoPercentual: p > 0 ? String(p) : '', taxaCartaoValor: v > 0 ? String(v) : '' }
                                         : f
                                     )
                                   );
@@ -1882,17 +1873,13 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
                 {isCartao && (
                   <div>
                     <Label htmlFor="taxaValor" className="text-xs font-semibold">Valor da Taxa (R$)</Label>
-                    <Input
+                    <CampoMoedaBRL
                       id="taxaValor"
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      placeholder="R$ 0,00"
-                      value={taxaCartaoValorManual !== '' ? taxaCartaoValorManual : (taxaValor > 0 ? String(taxaValor) : '')}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setTaxaCartaoValorManual(val);
-                        const v = parseFloat(val) || 0;
+                      placeholder="0,00"
+                      valueReais={taxaCartaoValorManual !== '' ? taxaCartaoValorManual : (taxaValor > 0 ? String(taxaValor) : '')}
+                      vazioQuandoZero={true}
+                      onChangeReais={(v) => {
+                        setTaxaCartaoValorManual(v > 0 ? String(v) : '');
                         if (valorBruto > 0) {
                           const p = Number(((v / valorBruto) * 100).toFixed(2));
                           setFormData(prev => ({ ...prev, taxaCartaoPercentual: p > 0 ? String(p) : '' }));
@@ -1906,17 +1893,12 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
                 {isCartao && (
                   <div>
                     <Label htmlFor="taxa" className="text-xs font-semibold">Taxa da Máquina (%)</Label>
-                    <Input
+                    <CampoPercentualBR
                       id="taxa"
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      placeholder="Ex: 3.99"
-                      value={formData.taxaCartaoPercentual}
-                      onChange={(e) => {
-                        const percStr = e.target.value;
-                        setFormData(prev => ({ ...prev, taxaCartaoPercentual: percStr }));
-                        const p = parseFloat(percStr) || 0;
+                      placeholder="Ex: 3,99"
+                      valuePercentual={parseFloat(formData.taxaCartaoPercentual) || 0}
+                      onChangePercentual={(p) => {
+                        setFormData(prev => ({ ...prev, taxaCartaoPercentual: p > 0 ? String(p) : '' }));
                         if (valorBruto > 0) {
                           const v = Number(((valorBruto * p) / 100).toFixed(2));
                           setTaxaCartaoValorManual(v > 0 ? String(v) : '');

@@ -12,6 +12,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Badge } from '@/components/ui/badge';
 import { X, Plus } from 'lucide-react';
 import { Procedimento, CategoriaProcedimento, ComplexidadeProcedimento } from '@/types/procedimentos';
+import { CampoMoedaBRL } from '@/components/orcamentos/CampoMoedaBRL';
 
 interface ProcedimentoFormProps {
   procedimento: Procedimento | null;
@@ -205,39 +206,33 @@ const ProcedimentoForm = ({ procedimento, onSave, onCancel }: ProcedimentoFormPr
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div>
                       <Label htmlFor="preco-basico">Preço Particular (R$) *</Label>
-                      <Input
+                      <CampoMoedaBRL
                         id="preco-basico"
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        value={formData.preco === 0 ? '' : formData.preco}
+                        valueReais={formData.preco}
+                        vazioQuandoZero={true}
                         placeholder="0,00"
-                        onChange={(e) => { const v = e.target.value.replace(/^0+(?=\d)/, ''); setFormData(prev => ({ ...prev, preco: v === '' ? 0 : parseFloat(v) || 0 })); }}
+                        onChangeReais={(val) => setFormData(prev => ({ ...prev, preco: val }))}
                         required
                       />
                     </div>
                     <div>
                       <Label htmlFor="precoConvenio-basico">Preço Convênio (R$)</Label>
-                      <Input
+                      <CampoMoedaBRL
                         id="precoConvenio-basico"
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        value={formData.precoConvenio === 0 ? '' : formData.precoConvenio}
+                        valueReais={formData.precoConvenio}
+                        vazioQuandoZero={true}
                         placeholder="0,00"
-                        onChange={(e) => { const v = e.target.value.replace(/^0+(?=\d)/, ''); setFormData(prev => ({ ...prev, precoConvenio: v === '' ? 0 : parseFloat(v) || 0 })); }}
+                        onChangeReais={(val) => setFormData(prev => ({ ...prev, precoConvenio: val }))}
                       />
                     </div>
                     <div>
                       <Label htmlFor="custoMaterial-basico">Custo Material (R$)</Label>
-                      <Input
+                      <CampoMoedaBRL
                         id="custoMaterial-basico"
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        value={formData.custoMaterial === 0 ? '' : formData.custoMaterial}
+                        valueReais={formData.custoMaterial}
+                        vazioQuandoZero={true}
                         placeholder="0,00"
-                        onChange={(e) => { const v = e.target.value.replace(/^0+(?=\d)/, ''); setFormData(prev => ({ ...prev, custoMaterial: v === '' ? 0 : parseFloat(v) || 0 })); }}
+                        onChangeReais={(val) => setFormData(prev => ({ ...prev, custoMaterial: val }))}
                       />
                     </div>
                   </div>

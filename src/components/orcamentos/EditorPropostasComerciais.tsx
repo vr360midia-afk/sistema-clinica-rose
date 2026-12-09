@@ -36,9 +36,12 @@ import {
   aplicarDescontoOuAcrescimoProposta,
   ajustarValorFinalProposta,
   sincronizarPropostaComValorOrcamento,
+  calcularPercentualPorValorCentavos,
+  calcularValorCentavosPorPercentual,
 } from '@/utils/composicaoFinanceira';
 import { useAuth } from '@/context/AuthContext';
 import { CampoMoedaBRL } from './CampoMoedaBRL';
+import { CampoPercentualBR } from './CampoPercentualBR';
 import { ConstrutorPagamentoUniversal } from './ConstrutorPagamentoUniversal';
 
 interface EditorPropostasComerciaisProps {
@@ -421,9 +424,9 @@ export const EditorPropostasComerciais: React.FC<EditorPropostasComerciaisProps>
                         </div>
                       </div>
 
-                      <div className="sm:col-span-3 space-y-1">
+                      <div className="sm:col-span-4 space-y-1">
                         <div className="flex items-center justify-between">
-                          <Label className="text-[10.5px]">Desconto da proposta</Label>
+                          <Label className="text-[10.5px]">Desconto da proposta (R$ / %)</Label>
                           {!bloqueada && prop.descontoCentavos > 0 && (
                             <button
                               type="button"
@@ -438,17 +441,38 @@ export const EditorPropostasComerciais: React.FC<EditorPropostasComerciaisProps>
                             </button>
                           )}
                         </div>
-                        <CampoMoedaBRL
-                          valueCentavos={prop.descontoCentavos}
-                          maxCentavos={valorBaseCentavos}
-                          disabled={bloqueada}
-                          onChangeCentavos={(descCent) =>
-                            handleAtualizarProposta(
-                              aplicarDescontoOuAcrescimoProposta(prop, { descontoCentavos: descCent }, valorBaseCentavos)
-                            )
-                          }
-                          className="h-8 text-xs"
-                        />
+                        <div className="grid grid-cols-12 gap-1.5">
+                          <CampoMoedaBRL
+                            valueCentavos={prop.descontoCentavos}
+                            maxCentavos={valorBaseCentavos}
+                            disabled={bloqueada}
+                            onChangeCentavos={(descCent) =>
+                              handleAtualizarProposta(
+                                aplicarDescontoOuAcrescimoProposta(prop, { descontoCentavos: descCent }, valorBaseCentavos)
+                              )
+                            }
+                            wrapperClassName="col-span-7"
+                            className="h-8 text-xs"
+                            data-testid="proposta-desconto-reais"
+                          />
+                          <CampoPercentualBR
+                            valuePercentual={calcularPercentualPorValorCentavos(
+                              prop.descontoCentavos,
+                              isAprovada ? prop.valorBaseCentavos : valorBaseCentavos
+                            )}
+                            maxPercentual={100}
+                            disabled={bloqueada || valorBaseCentavos <= 0}
+                            onChangePercentual={(perc) => {
+                              const descCent = calcularValorCentavosPorPercentual(valorBaseCentavos, perc);
+                              handleAtualizarProposta(
+                                aplicarDescontoOuAcrescimoProposta(prop, { descontoCentavos: descCent }, valorBaseCentavos)
+                              );
+                            }}
+                            wrapperClassName="col-span-5"
+                            className="h-8 text-xs"
+                            data-testid="proposta-desconto-percentual"
+                          />
+                        </div>
                       </div>
 
                       <div className="sm:col-span-2 space-y-1">
@@ -480,7 +504,7 @@ export const EditorPropostasComerciais: React.FC<EditorPropostasComerciaisProps>
                         />
                       </div>
 
-                      <div className="sm:col-span-4 space-y-1">
+                      <div className="sm:col-span-3 space-y-1">
                         <Label className="text-[10.5px] font-bold text-primary">
                           Valor final negociado (automático)
                         </Label>

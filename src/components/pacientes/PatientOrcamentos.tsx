@@ -61,11 +61,14 @@ import {
 import CardSimulacaoTaxasCartao, { BadgeLiquidoInternoCartao } from '@/components/orcamentos/CardSimulacaoTaxasCartao';
 import { EditorPropostasComerciais } from '@/components/orcamentos/EditorPropostasComerciais';
 import { CampoMoedaBRL } from '@/components/orcamentos/CampoMoedaBRL';
+import { CampoPercentualBR } from '@/components/orcamentos/CampoPercentualBR';
 import {
   type PropostaComercialCanonica,
   type NegociacaoCanonicaV3,
   reaisParaCentavos,
   centavosParaReais,
+  calcularPercentualPorValorCentavos,
+  calcularValorCentavosPorPercentual,
   extrairNegociacaoV3Direta,
   converterCondicaoLegadaParaPropostaV3,
   converterPropostaV3ParaCondicaoCompativel,
@@ -3660,7 +3663,7 @@ const PatientOrcamentos = ({ patient }: Props) => {
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
                     <Label className="text-xs flex items-center gap-1.5">
-                      <span>Desconto (R$)</span>
+                      <span>Desconto (R$ / %)</span>
                       {desconto > 0 && subtotal > 0 && (
                         <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold bg-emerald-50 dark:bg-emerald-950/60 px-1.5 py-0.2 rounded border border-emerald-200 dark:border-emerald-800">
                           - {((desconto / subtotal) * 100).toFixed(1)}%
@@ -3682,12 +3685,28 @@ const PatientOrcamentos = ({ patient }: Props) => {
                     )}
                   </div>
                   {modoCalculoValor === 'desconto' ? (
-                    <CampoMoedaBRL
-                      valueCentavos={descontoCentavos}
-                      maxCentavos={subtotalCentavos}
-                      onChangeCentavos={handleDescontoCentavosChange}
-                      className="h-10 text-sm font-medium focus-visible:ring-primary"
-                    />
+                    <div className="grid grid-cols-12 gap-2">
+                      <CampoMoedaBRL
+                        valueCentavos={descontoCentavos}
+                        maxCentavos={subtotalCentavos}
+                        onChangeCentavos={handleDescontoCentavosChange}
+                        wrapperClassName="col-span-7"
+                        className="h-10 text-sm font-medium focus-visible:ring-primary"
+                        data-testid="orcamento-desconto-reais"
+                      />
+                      <CampoPercentualBR
+                        valuePercentual={calcularPercentualPorValorCentavos(descontoCentavos, subtotalCentavos)}
+                        maxPercentual={100}
+                        disabled={subtotalCentavos <= 0}
+                        onChangePercentual={(perc) => {
+                          const descCent = calcularValorCentavosPorPercentual(subtotalCentavos, perc);
+                          handleDescontoCentavosChange(descCent);
+                        }}
+                        wrapperClassName="col-span-5"
+                        className="h-10 text-sm font-medium focus-visible:ring-primary"
+                        data-testid="orcamento-desconto-percentual"
+                      />
+                    </div>
                   ) : (
                     <div className="relative">
                       <Input
@@ -4046,13 +4065,18 @@ const PatientOrcamentos = ({ patient }: Props) => {
                     </div>
                     <div className="space-y-1.5">
                       <Label>{tipoRepasse === 'percentual' ? 'Percentual (%)' : 'Valor (R$)'}</Label>
-                      <Input
-                        type="number"
-                        min={0}
-                        step="0.01"
-                        value={valorRepasse || ''}
-                        onChange={(e) => setValorRepasse(Number(e.target.value) || 0)}
-                      />
+                      {tipoRepasse === 'percentual' ? (
+                        <CampoPercentualBR
+                          valuePercentual={valorRepasse || 0}
+                          onChangePercentual={setValorRepasse}
+                        />
+                      ) : (
+                        <CampoMoedaBRL
+                          valueReais={valorRepasse || 0}
+                          vazioQuandoZero={true}
+                          onChangeReais={setValorRepasse}
+                        />
+                      )}
                     </div>
                   </div>
 
@@ -4550,13 +4574,9 @@ const PatientOrcamentos = ({ patient }: Props) => {
                           )}
                         </div>
                         <div className="flex items-center gap-2">
-                          <Input
-                            type="number"
-                            step="0.01"
-                            min={0}
-                            value={condicaoAprovacaoEmEdicao.valorTotal ?? aprovandoOrcamento.total}
-                            onChange={(e) => {
-                              const vNovo = Number(e.target.value) || 0;
+                          <CampoMoedaBRL
+                            valueReais={condicaoAprovacaoEmEdicao.valorTotal ?? aprovandoOrcamento.total}
+                            onChangeReais={(vNovo) => {
                               const recalculada = recalcularValoresCondicaoComNovoTotal(
                                 condicaoAprovacaoEmEdicao,
                                 vNovo,
@@ -4564,7 +4584,8 @@ const PatientOrcamentos = ({ patient }: Props) => {
                               );
                               setCondicaoAprovacaoEmEdicao(recalculada);
                             }}
-                            className="h-8 text-xs font-bold w-40"
+                            wrapperClassName="w-40"
+                            className="h-8 text-xs font-bold"
                           />
                           {temDesconto ? (
                             <span className="text-[11px] font-bold text-emerald-600 bg-emerald-500/10 px-2 py-1 rounded border border-emerald-500/30">
@@ -4585,13 +4606,9 @@ const PatientOrcamentos = ({ patient }: Props) => {
                     <div className="grid grid-cols-2 gap-2 p-2.5 rounded bg-background border border-border text-xs">
                       <div className="space-y-1">
                         <Label className="text-[11px]">% Desconto:</Label>
-                        <Input
-                          type="number"
-                          min={0}
-                          max={100}
-                          value={condicaoAprovacaoEmEdicao.descontoPercentual ?? ''}
-                          onChange={(e) => {
-                            const p = Number(e.target.value) || 0;
+                        <CampoPercentualBR
+                          valuePercentual={condicaoAprovacaoEmEdicao.descontoPercentual ?? 0}
+                          onChangePercentual={(p) => {
                             const descVal = Number(((aprovandoOrcamento.total * p) / 100).toFixed(2));
                             const novoTotal = Math.max(0, aprovandoOrcamento.total - descVal);
                             const recalculada = recalcularValoresCondicaoComNovoTotal(
@@ -4675,8 +4692,8 @@ const PatientOrcamentos = ({ patient }: Props) => {
                           <Label className="text-[11px] font-semibold text-muted-foreground">
                             Atalhos de Entrada (% do Total):
                           </Label>
-                          <div className="flex items-center gap-1">
-                            {[10, 20, 30, 40, 50, 70].map((perc) => (
+                          <div className="flex items-center gap-1 flex-wrap">
+                            {[10, 20, 30, 40, 50, 60, 70, 100].map((perc) => (
                               <button
                                 key={perc}
                                 type="button"
@@ -4702,14 +4719,10 @@ const PatientOrcamentos = ({ patient }: Props) => {
                         <div className="grid grid-cols-2 gap-2">
                           <div className="space-y-1">
                             <Label className="text-[11px]">Valor Entrada (R$):</Label>
-                            <Input
-                              type="number"
-                              min={0}
-                              max={vTot}
-                              step="0.01"
-                              value={condicaoAprovacaoEmEdicao.valorEntrada ?? ''}
-                              onChange={(e) => {
-                                const ent = Number(e.target.value) || 0;
+                            <CampoMoedaBRL
+                              maxCentavos={Math.round(vTot * 100)}
+                              valueReais={condicaoAprovacaoEmEdicao.valorEntrada ?? 0}
+                              onChangeReais={(ent) => {
                                 const s = Math.max(0, vTot - ent);
                                 const parc = condicaoAprovacaoEmEdicao.saldoParcelas || 1;
                                 const upd: Partial<CondicaoPagamento> = {
@@ -5006,15 +5019,13 @@ const PatientOrcamentos = ({ patient }: Props) => {
                         <div className="grid grid-cols-2 gap-2">
                           <div className="space-y-1">
                             <Label className="text-[11px] font-semibold">Entrada no PIX (R$):</Label>
-                            <Input
-                              type="number"
-                              step="0.01"
-                              min={0}
-                              max={vTot}
+                            <CampoMoedaBRL
+                              maxCentavos={Math.round(vTot * 100)}
                               placeholder="0,00"
-                              value={condicaoAprovacaoEmEdicao.valorEntrada || ''}
-                              onChange={(e) => {
-                                const val = Math.min(vTot, Math.max(0, Number(e.target.value) || 0));
+                              valueReais={condicaoAprovacaoEmEdicao.valorEntrada || 0}
+                              vazioQuandoZero={true}
+                              onChangeReais={(valRaw) => {
+                                const val = Math.min(vTot, Math.max(0, valRaw));
                                 const s = Math.max(0, vTot - val);
                                 const upd = {
                                   ...condicaoAprovacaoEmEdicao,
@@ -5123,14 +5134,10 @@ const PatientOrcamentos = ({ patient }: Props) => {
                           </div>
                           <div className="space-y-1">
                             <Label className="text-[11px] font-semibold">Taxa de Juros (% a.m.):</Label>
-                            <Input
-                              type="number"
-                              step="0.01"
-                              min={0}
-                              placeholder="Ex: 1.99"
-                              value={condicaoAprovacaoEmEdicao.taxaJuros ?? ''}
-                              onChange={(e) => {
-                                const tx = Number(e.target.value) || 0;
+                            <CampoPercentualBR
+                              placeholder="Ex: 1,99"
+                              valuePercentual={condicaoAprovacaoEmEdicao.taxaJuros ?? 0}
+                              onChangePercentual={(tx) => {
                                 const upd = { ...condicaoAprovacaoEmEdicao, taxaJuros: tx };
                                 upd.descricao = calcularDescricaoCondicao(upd, aprovandoOrcamento.total);
                                 setCondicaoAprovacaoEmEdicao(upd);
@@ -5143,13 +5150,10 @@ const PatientOrcamentos = ({ patient }: Props) => {
                         <div className="grid grid-cols-2 gap-2">
                           <div className="space-y-1">
                             <Label className="text-[11px] font-semibold">Entrada (R$ opcional):</Label>
-                            <Input
-                              type="number"
-                              step="0.01"
-                              min={0}
-                              value={condicaoAprovacaoEmEdicao.valorEntrada ?? ''}
-                              onChange={(e) => {
-                                const valEnt = Number(e.target.value) || 0;
+                            <CampoMoedaBRL
+                              valueReais={condicaoAprovacaoEmEdicao.valorEntrada ?? 0}
+                              vazioQuandoZero={true}
+                              onChangeReais={(valEnt) => {
                                 const saldoFin = Math.max(0, vTot - valEnt);
                                 const upd = {
                                   ...condicaoAprovacaoEmEdicao,
@@ -5165,13 +5169,9 @@ const PatientOrcamentos = ({ patient }: Props) => {
                           </div>
                           <div className="space-y-1">
                             <Label className="text-[11px] font-semibold">Valor da Parcela (R$):</Label>
-                            <Input
-                              type="number"
-                              step="0.01"
-                              min={0}
-                              value={condicaoAprovacaoEmEdicao.valorParcela ?? valParc}
-                              onChange={(e) => {
-                                const vp = Number(e.target.value) || 0;
+                            <CampoMoedaBRL
+                              valueReais={condicaoAprovacaoEmEdicao.valorParcela ?? valParc}
+                              onChangeReais={(vp) => {
                                 const upd = { ...condicaoAprovacaoEmEdicao, valorParcela: vp };
                                 upd.descricao = calcularDescricaoCondicao(upd, aprovandoOrcamento.total);
                                 setCondicaoAprovacaoEmEdicao(upd);
@@ -5678,16 +5678,13 @@ const PatientOrcamentos = ({ patient }: Props) => {
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <Input
-                    type="number"
-                    step="0.01"
-                    min={0}
-                    value={condicaoEmEdicao.valorTotal ?? total}
-                    onChange={(e) => {
-                      const vNovo = Math.max(0, Number(e.target.value) || 0);
-                      const updated = recalcularValoresCondicaoComNovoTotal(condicaoEmEdicao, vNovo, total);
+                  <CampoMoedaBRL
+                    valueReais={condicaoEmEdicao.valorTotal ?? total}
+                    onChangeReais={(vNovo) => {
+                      const updated = recalcularValoresCondicaoComNovoTotal(condicaoEmEdicao, Math.max(0, vNovo), total);
                       setCondicaoEmEdicao(updated);
                     }}
+                    wrapperClassName="flex-1"
                     className="h-9 font-extrabold text-sm text-foreground bg-background"
                     placeholder="0,00"
                   />
@@ -5751,13 +5748,9 @@ const PatientOrcamentos = ({ patient }: Props) => {
                   <div className="grid grid-cols-2 gap-2">
                     <div>
                       <Label className="text-[11px] text-muted-foreground">% Desconto:</Label>
-                      <Input
-                        type="number"
-                        min={0}
-                        max={100}
-                        value={condicaoEmEdicao.descontoPercentual ?? ''}
-                        onChange={(e) => {
-                          const p = Number(e.target.value) || 0;
+                      <CampoPercentualBR
+                        valuePercentual={condicaoEmEdicao.descontoPercentual ?? 0}
+                        onChangePercentual={(p) => {
                           const descVal = Number(((total * p) / 100).toFixed(2));
                           const updated: Partial<CondicaoPagamento> = {
                             ...condicaoEmEdicao,
@@ -5848,8 +5841,8 @@ const PatientOrcamentos = ({ patient }: Props) => {
                       <Label className="text-[11px] font-semibold text-muted-foreground">
                         Atalhos de Entrada (% do Total com Desconto):
                       </Label>
-                      <div className="flex items-center gap-1">
-                        {[10, 20, 30, 40, 50, 70].map((perc) => (
+                      <div className="flex items-center gap-1 flex-wrap">
+                        {[10, 20, 30, 40, 50, 60, 70, 100].map((perc) => (
                           <button
                             key={perc}
                             type="button"
@@ -5875,14 +5868,10 @@ const PatientOrcamentos = ({ patient }: Props) => {
                     <div className="grid grid-cols-2 gap-2">
                       <div className="space-y-1">
                         <Label className="text-xs font-semibold">Valor da Entrada (R$):</Label>
-                        <Input
-                          type="number"
-                          min={0}
-                          max={vTotal}
-                          step="0.01"
-                          value={condicaoEmEdicao.valorEntrada ?? ''}
-                          onChange={(e) => {
-                            const ent = Number(e.target.value) || 0;
+                        <CampoMoedaBRL
+                          maxCentavos={Math.round(vTotal * 100)}
+                          valueReais={condicaoEmEdicao.valorEntrada ?? 0}
+                          onChangeReais={(ent) => {
                             const saldo = Math.max(0, vTotal - ent);
                             const updated: Partial<CondicaoPagamento> = {
                               ...condicaoEmEdicao,
@@ -6197,15 +6186,13 @@ const PatientOrcamentos = ({ patient }: Props) => {
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-2 rounded-lg bg-background border border-border/60">
                             <div className="space-y-1">
                               <Label className="text-[11px] font-semibold">Entrada no PIX (R$):</Label>
-                              <Input
-                                type="number"
-                                step="0.01"
-                                min={0}
-                                max={vTotal}
+                              <CampoMoedaBRL
+                                maxCentavos={Math.round(vTotal * 100)}
                                 placeholder="0,00"
-                                value={condicaoEmEdicao.valorEntrada || ''}
-                                onChange={(e) => {
-                                  const val = Math.min(vTotal, Math.max(0, Number(e.target.value) || 0));
+                                valueReais={condicaoEmEdicao.valorEntrada || 0}
+                                vazioQuandoZero={true}
+                                onChangeReais={(valRaw) => {
+                                  const val = Math.min(vTotal, Math.max(0, valRaw));
                                   const s = Math.max(0, vTotal - val);
                                   const updated: Partial<CondicaoPagamento> = {
                                     ...condicaoEmEdicao,
@@ -6357,14 +6344,10 @@ const PatientOrcamentos = ({ patient }: Props) => {
 
                             <div className="space-y-1">
                               <Label className="text-[11px] font-semibold">Taxa de Juros (% a.m.):</Label>
-                              <Input
-                                type="number"
-                                step="0.01"
-                                min={0}
-                                placeholder="Ex: 1.99"
-                                value={condicaoEmEdicao.taxaJuros ?? ''}
-                                onChange={(e) => {
-                                  const tx = Number(e.target.value) || 0;
+                              <CampoPercentualBR
+                                placeholder="Ex: 1,99"
+                                valuePercentual={condicaoEmEdicao.taxaJuros ?? 0}
+                                onChangePercentual={(tx) => {
                                   const updated: Partial<CondicaoPagamento> = {
                                     ...condicaoEmEdicao,
                                     taxaJuros: tx,
@@ -6378,15 +6361,13 @@ const PatientOrcamentos = ({ patient }: Props) => {
 
                             <div className="space-y-1">
                               <Label className="text-[11px] font-semibold">Entrada (R$ opcional):</Label>
-                              <Input
-                                type="number"
-                                step="0.01"
-                                min={0}
-                                max={vTotal}
+                              <CampoMoedaBRL
+                                maxCentavos={Math.round(vTotal * 100)}
                                 placeholder="0,00"
-                                value={condicaoEmEdicao.valorEntrada || ''}
-                                onChange={(e) => {
-                                  const valEnt = Math.min(vTotal, Math.max(0, Number(e.target.value) || 0));
+                                valueReais={condicaoEmEdicao.valorEntrada || 0}
+                                vazioQuandoZero={true}
+                                onChangeReais={(valRaw) => {
+                                  const valEnt = Math.min(vTotal, Math.max(0, valRaw));
                                   const saldoFin = Math.max(0, vTotal - valEnt);
                                   const updated: Partial<CondicaoPagamento> = {
                                     ...condicaoEmEdicao,
@@ -6405,13 +6386,9 @@ const PatientOrcamentos = ({ patient }: Props) => {
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-2 rounded-lg bg-background border border-border/60">
                             <div className="space-y-1">
                               <Label className="text-[11px] font-semibold">Valor de Cada Parcela (R$):</Label>
-                              <Input
-                                type="number"
-                                step="0.01"
-                                min={0}
-                                value={condicaoEmEdicao.valorParcela ?? valParc}
-                                onChange={(e) => {
-                                  const vp = Number(e.target.value) || 0;
+                              <CampoMoedaBRL
+                                valueReais={condicaoEmEdicao.valorParcela ?? valParc}
+                                onChangeReais={(vp) => {
                                   const updated: Partial<CondicaoPagamento> = {
                                     ...condicaoEmEdicao,
                                     valorParcela: vp,
@@ -6612,12 +6589,10 @@ const PatientOrcamentos = ({ patient }: Props) => {
                                           </button>
                                         )}
                                       </div>
-                                      <Input
-                                        type="number"
-                                        step="0.01"
-                                        min={0}
-                                        value={forma.valor || ''}
-                                        onChange={(e) => handleAtualizarFormaComposta(idx, { valor: Number(e.target.value) || 0 })}
+                                      <CampoMoedaBRL
+                                        valueReais={forma.valor || 0}
+                                        vazioQuandoZero={true}
+                                        onChangeReais={(val) => handleAtualizarFormaComposta(idx, { valor: val })}
                                         className="h-8 text-xs font-bold text-foreground"
                                         placeholder="0,00"
                                       />

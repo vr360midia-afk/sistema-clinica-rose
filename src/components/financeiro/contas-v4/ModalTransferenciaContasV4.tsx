@@ -19,7 +19,8 @@ import {
 } from '@/components/ui/select';
 import { ArrowRightLeft, ShieldCheck } from 'lucide-react';
 import { ContaFinanceiraV4 } from '@/types/contasFinanceirasV4';
-import { formatarCentavosBRL, reaisParaCentavos } from '@/utils/contasFinanceirasEngine';
+import { formatarCentavosBRL } from '@/utils/contasFinanceirasEngine';
+import { CampoMoedaBRL } from '@/components/orcamentos/CampoMoedaBRL';
 import { toast } from 'sonner';
 
 interface ModalTransferenciaContasV4Props {
@@ -45,7 +46,7 @@ export const ModalTransferenciaContasV4: React.FC<ModalTransferenciaContasV4Prop
 }) => {
   const [origemId, setOrigemId] = useState('');
   const [destinoId, setDestinoId] = useState('');
-  const [valor, setValor] = useState('');
+  const [valorCent, setValorCent] = useState<number>(0);
   const [dataTransferencia, setDataTransferencia] = useState(() => new Date().toISOString().slice(0, 16));
   const [descricao, setDescricao] = useState('');
   const [salvando, setSalvando] = useState(false);
@@ -58,13 +59,12 @@ export const ModalTransferenciaContasV4: React.FC<ModalTransferenciaContasV4Prop
     if (isOpen) {
       setOrigemId(contaOrigemInicialId || '');
       setDestinoId('');
-      setValor('');
+      setValorCent(0);
       setDataTransferencia(new Date().toISOString().slice(0, 16));
       setDescricao('');
     }
   }, [isOpen, contaOrigemInicialId]);
 
-  const valorCent = reaisParaCentavos(valor);
   const contaOrigem = contasElegiveis.find((c) => c.id === origemId);
   const contaDestino = contasElegiveis.find((c) => c.id === destinoId);
 
@@ -159,14 +159,11 @@ export const ModalTransferenciaContasV4: React.FC<ModalTransferenciaContasV4Prop
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1">
               <Label className="text-xs font-semibold">Valor da Transferência (R$) *</Label>
-              <Input
-                type="number"
-                step="0.01"
-                min="0.01"
-                placeholder="0.00"
-                value={valor}
-                onChange={(e) => setValor(e.target.value)}
-                required
+              <CampoMoedaBRL
+                placeholder="0,00"
+                valueCentavos={valorCent}
+                onChangeCentavos={setValorCent}
+                vazioQuandoZero={true}
                 className="h-9 text-xs font-bold"
               />
             </div>
