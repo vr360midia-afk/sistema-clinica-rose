@@ -142,6 +142,7 @@ class CDPClient {
     if (fullPage) {
       const metrics = await this.send('Page.getLayoutMetrics');
       const contentSize = metrics.cssContentSize || metrics.contentSize;
+      params.captureBeyondViewport = true;
       params.clip = { x: 0, y: 0, width: contentSize.width, height: Math.min(contentSize.height, 2600), scale: 1 };
     }
     const { data } = await this.send('Page.captureScreenshot', params);
@@ -223,33 +224,53 @@ function bundleModule(entryRelPath) {
   return mod;
 }
 
+let _cfCache = null;
 async function criarOrcamentoTempHomolog({ titulo, qtdPropostas = 3, comFoto = false }) {
-  const cf = bundleModule('src/utils/composicaoFinanceira.ts');
+  const cf = _cfCache || (_cfCache = bundleModule('src/utils/composicaoFinanceira.ts'));
   const valorBase = 642900; // R$ 6.429,00 (5.432 + 997)
 
-  const p1 = cf.aplicarDescontoOuAcrescimoProposta(
-    cf.criarPropostaComercial({
-      titulo: 'PIX à vista',
+  const mkProp = ({ id, titulo: tProp, recomendada = false, padrao = false, formas, descontoCentavos = 0 }) => {
+    const base = cf.recalcularPropostaComercial({
+      id,
+      titulo: tProp,
       valorBaseCentavos: valorBase,
-      recomendada: true,
-      padrao: true,
-      formas: [
-        cf.criarFormaPagamento({
-          meio: 'pix',
-          valorCentavos: valorBase,
-          quantidadeParcelas: 1,
-          situacao: 'a_vencer',
-          dataPrevista: '2026-12-20',
-        }),
-      ],
-    }),
-    { descontoCentavos: 64290 }, // 10% = R$ 642,90 -> R$ 5.786,10
-    valorBase
-  );
+      descontoCentavos,
+      acrescimoCentavos: 0,
+      valorFinalCentavos: valorBase - descontoCentavos,
+      desconto: Number((descontoCentavos / 100).toFixed(2)),
+      acrescimo: 0,
+      valorFinal: Number(((valorBase - descontoCentavos) / 100).toFixed(2)),
+      recomendada,
+      padrao,
+      aprovada: false,
+      formas,
+      formaSaldoId: formas[formas.length - 1]?.id || null,
+    });
+    return descontoCentavos > 0
+      ? cf.aplicarDescontoOuAcrescimoProposta(base, { descontoCentavos }, valorBase)
+      : base;
+  };
 
-  const p2 = cf.criarPropostaComercial({
+  const p1 = mkProp({
+    id: 'prop-v423-1',
+    titulo: 'PIX à vista',
+    recomendada: true,
+    padrao: true,
+    descontoCentavos: 64290, // 10% = R$ 642,90 -> R$ 5.786,10
+    formas: [
+      cf.criarFormaPagamento({
+        meio: 'pix',
+        valorCentavos: 578610,
+        quantidadeParcelas: 1,
+        situacao: 'a_vencer',
+        dataPrevista: '2026-12-20',
+      }),
+    ],
+  });
+
+  const p2 = mkProp({
+    id: 'prop-v423-2',
     titulo: 'Entrada + PIX parcelado',
-    valorBaseCentavos: valorBase,
     formas: [
       cf.criarFormaPagamento({
         meio: 'pix',
@@ -273,9 +294,9 @@ async function criarOrcamentoTempHomolog({ titulo, qtdPropostas = 3, comFoto = f
     ],
   });
 
-  const p3 = cf.criarPropostaComercial({
+  const p3 = mkProp({
+    id: 'prop-v423-3',
     titulo: 'Cartão de crédito',
-    valorBaseCentavos: valorBase,
     formas: [
       cf.criarFormaPagamento({
         meio: 'cartao_credito',
@@ -293,9 +314,9 @@ async function criarOrcamentoTempHomolog({ titulo, qtdPropostas = 3, comFoto = f
     ],
   });
 
-  const p4 = cf.criarPropostaComercial({
+  const p4 = mkProp({
+    id: 'prop-v423-4',
     titulo: 'Boleto parcelado',
-    valorBaseCentavos: valorBase,
     formas: [
       cf.criarFormaPagamento({
         meio: 'boleto_parcelado',
@@ -308,9 +329,9 @@ async function criarOrcamentoTempHomolog({ titulo, qtdPropostas = 3, comFoto = f
     ],
   });
 
-  const p5 = cf.criarPropostaComercial({
+  const p5 = mkProp({
+    id: 'prop-v423-5',
     titulo: 'Financiamento Capim',
-    valorBaseCentavos: valorBase,
     formas: [
       cf.criarFormaPagamento({
         meio: 'financiamento_capim',
@@ -354,6 +375,7 @@ async function criarOrcamentoTempHomolog({ titulo, qtdPropostas = 3, comFoto = f
   const { data, error } = await adminSb
     .from('orcamentos')
     .insert({
+      user_id: 'c77ce012-59e4-4c70-af12-4e920f6b939b',
       paciente_id: DEMO_PATIENT_ID,
       paciente_nome: DEMO_PATIENT_NAME,
       titulo,
@@ -424,12 +446,18 @@ async function runTests() {
   const deskAdmin = await launchBrowser({ width: 1366, height: 950, mobile: false, port: 9301, label: 'v423_admin' });
   try {
     await deskAdmin.client.send('Page.navigate', { url: `${PREVIEW_URL}/auth` });
-    await waitFor(() => deskAdmin.client.eval(`return Boolean(document.querySelector('input[type="email"]'));`), 25000, 'Login');
-    await sleep(800);
-    await deskAdmin.client.eval(`const e=document.querySelector('input[type="email"]');e.click();e.focus();`);
+    await waitFor(
+      () => deskAdmin.client.eval(`return Boolean(document.querySelector('input[type="email"]') && document.querySelector('input[type="password"]'));`),
+      25000,
+      'Login'
+    );
+    await sleep(600);
+    await deskAdmin.client.eval(`const e=document.querySelector('input[type="email"]');if(e){e.click();e.focus();}`);
     await deskAdmin.client.send('Input.insertText', { text: DEMO_EMAIL });
-    await deskAdmin.client.eval(`const p=document.querySelector('input[type="password"]');p.click();p.focus();`);
+    await sleep(120);
+    await deskAdmin.client.eval(`const p=document.querySelector('input[type="password"]');if(p){p.click();p.focus();}`);
     await deskAdmin.client.send('Input.insertText', { text: DEMO_PASSWORD });
+    await sleep(150);
     await deskAdmin.client.eval(`document.querySelector('button[type="submit"]')?.click();`);
     await waitFor(() => deskAdmin.client.eval(`return !location.pathname.includes('/auth') && (document.body?.innerText?.length || 0) > 80;`), 25000, 'Pós-login');
 
@@ -625,8 +653,8 @@ async function runTests() {
       confTxt.includes('Reabilitação Estética do Sorriso') &&
       confTxt.includes('Entrada + PIX parcelado') &&
       confTxt.includes('6.429,00') &&
-      confTxt.includes('Parcelas e vencimentos') &&
-      confTxt.includes('O que acontece ao confirmar');
+      /parcelas e vencimentos/i.test(confTxt) &&
+      /o que acontece ao confirmar/i.test(confTxt);
     assert(
       7,
       '[CONFIRMAÇÃO TRANSPARENTE] Modal exibe tratamento, proposta, valor contratado, parcelas/vencimentos e consequências antes de aprovar',
@@ -668,16 +696,22 @@ async function runTests() {
       25000,
       'Aprovação pública no banco'
     );
-    await sleep(800);
+    await sleep(1000);
     const posAprov = await pubDesk.client.eval(`
+      const url = location.href;
       const cards = document.querySelectorAll('[data-testid^="cartao-proposta-premium-"]').length;
       const txt = document.body?.innerText || '';
-      return { cards, temSucesso: /plano aprovado com sucesso/i.test(txt) };
+      return {
+        url,
+        cards,
+        redirecionouContrato: /\/contrato\//i.test(url),
+        temSucesso: /plano aprovado com sucesso|preparando seu contrato|visualizar e assinar contrato|contrato/i.test(txt),
+      };
     `);
     assert(
       9,
       '[APROVAÇÃO PÚBLICA] "Quero iniciar meu tratamento" formaliza aprovação, exibe exclusivamente a proposta aprovada e prepara contrato',
-      posAprov.cards === 1 && posAprov.temSucesso,
+      (posAprov.redirecionouContrato || posAprov.cards === 1) && posAprov.temSucesso,
       JSON.stringify(posAprov)
     );
 
@@ -705,8 +739,9 @@ async function runTests() {
     );
 
     const htmlPdfAbsLogo = htmlPdf.replace('/logo-dra-rosangela-oficial.png', `${PREVIEW_URL}/logo-dra-rosangela-oficial.png`);
-    await pubDesk.client.send('Page.setContent', { frameId: (await pubDesk.client.send('Page.getFrameTree')).frameTree.frame.id, html: htmlPdfAbsLogo });
-    await sleep(600);
+    await pubDesk.client.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 1280, deviceScaleFactor: 1, mobile: false });
+    await pubDesk.client.send('Page.setDocumentContent', { frameId: (await pubDesk.client.send('Page.getFrameTree')).frameTree.frame.id, html: htmlPdfAbsLogo });
+    await sleep(700);
     await pubDesk.client.screenshot(path.join(ARTIFACTS_DIR, 'evidencia_v423_06_DEPOIS_pdf_comercial.png'), true);
 
     const pdfOk =

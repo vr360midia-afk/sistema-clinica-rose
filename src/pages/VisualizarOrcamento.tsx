@@ -833,6 +833,7 @@ export default function VisualizarOrcamento() {
       {/* MODAL 1: Confirmação Transparente antes da Aprovação Definitiva */}
       <Dialog open={modalConfirmarOpen} onOpenChange={setModalConfirmarOpen}>
         <DialogContent
+          position="center"
           className="max-w-lg w-[95vw] p-6 sm:p-7 space-y-4 rounded-3xl border shadow-2xl max-h-[90vh] overflow-y-auto"
           style={{
             backgroundColor: '#FFFDF9',
@@ -915,6 +916,7 @@ export default function VisualizarOrcamento() {
       {/* MODAL 2: Visualizar Foto do Planejamento Ampliada */}
       <Dialog open={!!fotoAmpliada} onOpenChange={(open) => !open && setFotoAmpliada(null)}>
         <DialogContent
+          position="center"
           className="max-w-2xl w-[95vw] p-3 sm:p-5 rounded-3xl border"
           style={{ backgroundColor: '#FFFDF9', borderColor: '#E4D7C1', color: '#231E18' }}
         >
@@ -945,6 +947,7 @@ export default function VisualizarOrcamento() {
       {/* MODAL 3: Visualizar Chave e QR Code PIX (somente quando a opção inclui PIX) */}
       <Dialog open={modalPixOpen} onOpenChange={setModalPixOpen}>
         <DialogContent
+          position="center"
           className="max-w-md w-[95vw] p-6 text-center space-y-4 rounded-3xl border"
           style={{ backgroundColor: '#FFFDF9', borderColor: '#E4D7C1', color: '#231E18' }}
         >
@@ -1004,6 +1007,7 @@ export default function VisualizarOrcamento() {
       {/* MODAL 4: Conversar sobre as condições (Solicitação de Ajuste) */}
       <Dialog open={modalAjusteOpen} onOpenChange={setModalAjusteOpen}>
         <DialogContent
+          position="center"
           className="max-w-lg w-[95vw] p-6 sm:p-7 space-y-4 rounded-3xl border shadow-2xl max-h-[90vh] overflow-y-auto"
           style={{ backgroundColor: '#FFFDF9', borderColor: '#E4D7C1', color: '#231E18' }}
         >

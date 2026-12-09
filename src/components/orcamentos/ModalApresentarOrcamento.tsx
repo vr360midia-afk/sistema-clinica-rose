@@ -977,13 +977,14 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
     <>
       <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
         <DialogContent
+          position="center"
           className={cn(
             'transition-all duration-200 overflow-hidden flex flex-col p-0 gap-0',
             modoTela === 'presencial'
-              ? 'max-w-[100vw] w-screen h-screen max-h-screen rounded-none border-0 bg-[#F6F1E7] [&>button.absolute]:hidden'
+              ? '!fixed !inset-0 !left-0 !top-0 !right-0 !bottom-0 !translate-x-0 !translate-y-0 !w-screen !max-w-[100vw] !h-screen !max-h-screen !rounded-none !border-0 !p-0 bg-[#F6F1E7] [&>button.absolute]:hidden'
               : isFullScreen
-                ? 'max-w-[100vw] w-screen h-screen max-h-screen rounded-none border-border bg-background'
-                : 'max-w-5xl w-[96vw] max-h-[92vh] rounded-2xl shadow-2xl border-border bg-background'
+                ? '!fixed !inset-0 !left-0 !top-0 !right-0 !bottom-0 !translate-x-0 !translate-y-0 !w-screen !max-w-[100vw] !h-screen !max-h-screen !rounded-none border-border bg-background'
+                : 'max-w-5xl w-[95vw] max-h-[92vh] rounded-2xl shadow-2xl border-border bg-background'
           )}
         >
           {modoTela === 'presencial' ? (
@@ -2005,6 +2006,7 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
       {/* Lightbox de Foto Ampliada no Modo Apresentação Presencial */}
       <Dialog open={!!fotoAmpliadaPresencial} onOpenChange={(open) => !open && setFotoAmpliadaPresencial(null)}>
         <DialogContent
+          position="center"
           className="max-w-2xl w-[95vw] p-3 sm:p-5 rounded-3xl border"
           style={{ backgroundColor: '#FFFDF9', borderColor: '#E4D7C1', color: '#231E18' }}
         >
@@ -2039,6 +2041,7 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
       {/* Subdialog de Confirmação Transparente de Aprovação e Lançamento Financeiro */}
       <Dialog open={mostrarOpcoesAprovacao} onOpenChange={setMostrarOpcoesAprovacao}>
         <DialogContent
+          position="center"
           className="max-w-lg w-[95vw] p-6 space-y-4 rounded-3xl border max-h-[90vh] overflow-y-auto"
           style={{ backgroundColor: '#FFFDF9', borderColor: '#E4D7C1', color: '#231E18' }}
         >
