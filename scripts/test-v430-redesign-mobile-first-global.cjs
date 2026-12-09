@@ -859,37 +859,36 @@ async function main() {
     );
 
     // -------------------------------------------------------------------------
-    // #14 Compatibilidade iPad (768×1024) e Desktop (1366×950)
+    // #14 Compatibilidade iPad (768×1024) e Desktop (1366×950) reutilizando sessão autenticada
     // -------------------------------------------------------------------------
-    const desktop = await launchBrowser({
+    await mobile.client.send('Emulation.setUserAgentOverride', { userAgent: '' });
+    await mobile.client.send('Emulation.setDeviceMetricsOverride', {
       width: 1366,
       height: 950,
+      deviceScaleFactor: 1,
       mobile: false,
-      port: 9342,
-      label: 'desktop_ipad',
     });
-    browsers.push(desktop);
-    await ensureLoggedIn(desktop.client, `${PREVIEW_URL}/pacientes?id=${DEMO_PATIENT_ID}`);
+    await mobile.client.send('Page.navigate', { url: `${PREVIEW_URL}/pacientes?id=${DEMO_PATIENT_ID}` });
     await waitFor(
-      () => desktop.client.eval(`return Boolean(document.querySelector('[data-testid="cabecalho-paciente-compacto"]'));`),
+      () => mobile.client.eval(`return Boolean(document.querySelector('[data-testid="cabecalho-paciente-compacto"]'));`),
       22000,
       'Ficha do Paciente Desktop'
     );
     await sleep(900);
-    const deskOv = await desktop.client.eval(`return Math.max(0, document.documentElement.scrollWidth - window.innerWidth);`);
-    await desktop.client.screenshot(
+    const deskOv = await mobile.client.eval(`return Math.max(0, document.documentElement.scrollWidth - window.innerWidth);`);
+    await mobile.client.screenshot(
       path.join(ARTIFACTS_DIR, 'evidencia_v430_07_DEPOIS_ficha_desktop.png'),
       false
     );
 
-    await desktop.client.send('Emulation.setDeviceMetricsOverride', {
+    await mobile.client.send('Emulation.setDeviceMetricsOverride', {
       width: 768,
       height: 1024,
       deviceScaleFactor: 2,
       mobile: true,
     });
     await sleep(500);
-    const ipadOv = await desktop.client.eval(`return Math.max(0, document.documentElement.scrollWidth - window.innerWidth);`);
+    const ipadOv = await mobile.client.eval(`return Math.max(0, document.documentElement.scrollWidth - window.innerWidth);`);
     assert(
       14,
       'Compatibilidade iPad (768×1024) e Desktop (1366×950) com 0px overflow horizontal',
@@ -903,8 +902,8 @@ async function main() {
     const pdSrc = fs.readFileSync(path.resolve('src/components/pacientes/PatientDetails.tsx'), 'utf8');
     const lazyTabsOk =
       pdSrc.includes("activeTab === 'orcamentos'") &&
-      pdSrc.includes("activeTab === 'financeiro'") &&
-      pdSrc.includes("activeTab === 'anamneses'") &&
+      pdSrc.includes("activeTab === 'financial'") &&
+      pdSrc.includes("activeTab === 'anamnesis'") &&
       pdSrc.includes('{contratoOpen &&');
     assert(
       15,
