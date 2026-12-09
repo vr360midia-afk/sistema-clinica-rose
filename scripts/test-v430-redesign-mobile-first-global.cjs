@@ -217,12 +217,26 @@ async function ensureLoggedIn(client, targetUrl) {
 
   const onLogin = await client.eval(`return location.pathname.includes('/auth') && Boolean(document.querySelector('input[type="password"]'));`);
   if (onLogin) {
-    await sleep(1000);
+    await client.send('Page.bringToFront');
+    await sleep(600);
     await client.eval(`const e=document.querySelector('input[type="email"]');if(e){e.click();e.focus();e.select();}`);
     await client.send('Input.insertText', { text: DEMO_EMAIL });
     await sleep(150);
     await client.eval(`const p=document.querySelector('input[type="password"]');if(p){p.click();p.focus();p.select();}`);
     await client.send('Input.insertText', { text: DEMO_PASSWORD });
+    await sleep(150);
+    // Garantia defensiva caso o foco headless não tenha capturado Input.insertText
+    await client.eval(`
+      const setNative = (el, val) => {
+        if (!el || el.value === val) return;
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        setter.call(el, val);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      };
+      setNative(document.querySelector('input[type="email"]'), ${JSON.stringify(DEMO_EMAIL)});
+      setNative(document.querySelector('input[type="password"]'), ${JSON.stringify(DEMO_PASSWORD)});
+    `);
     await sleep(200);
     await client.eval(`document.querySelector('button[type="submit"]')?.click();`);
     await waitFor(
@@ -230,6 +244,7 @@ async function ensureLoggedIn(client, targetUrl) {
       25000,
       'autenticação homologação'
     );
+    await sleep(1200);
   }
 
   if (targetUrl) {
