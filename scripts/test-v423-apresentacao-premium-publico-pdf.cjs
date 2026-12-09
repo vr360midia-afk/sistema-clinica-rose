@@ -451,15 +451,21 @@ async function runTests() {
       25000,
       'Login'
     );
-    await sleep(600);
-    await deskAdmin.client.eval(`const e=document.querySelector('input[type="email"]');if(e){e.click();e.focus();}`);
+    await sleep(1200);
+    await deskAdmin.client.eval(`const e=document.querySelector('input[type="email"]');if(e){e.click();e.focus();e.select();}`);
     await deskAdmin.client.send('Input.insertText', { text: DEMO_EMAIL });
-    await sleep(120);
-    await deskAdmin.client.eval(`const p=document.querySelector('input[type="password"]');if(p){p.click();p.focus();}`);
-    await deskAdmin.client.send('Input.insertText', { text: DEMO_PASSWORD });
     await sleep(150);
+    await deskAdmin.client.eval(`const p=document.querySelector('input[type="password"]');if(p){p.click();p.focus();p.select();}`);
+    await deskAdmin.client.send('Input.insertText', { text: DEMO_PASSWORD });
+    await sleep(200);
     await deskAdmin.client.eval(`document.querySelector('button[type="submit"]')?.click();`);
-    await waitFor(() => deskAdmin.client.eval(`return !location.pathname.includes('/auth') && (document.body?.innerText?.length || 0) > 80;`), 25000, 'Pós-login');
+    try {
+      await waitFor(() => deskAdmin.client.eval(`return !location.pathname.includes('/auth') && (document.body?.innerText?.length || 0) > 80;`), 25000, 'Pós-login');
+    } catch (e) {
+      const diag = await deskAdmin.client.eval(`return { url: location.href, email: document.querySelector('input[type="email"]')?.value, passLen: document.querySelector('input[type="password"]')?.value?.length, body: (document.body?.innerText || '').slice(0, 300) };`);
+      console.error('DIAG_LOGIN:', JSON.stringify(diag));
+      throw e;
+    }
 
     await deskAdmin.client.send('Page.navigate', { url: `${PREVIEW_URL}/pacientes?id=${DEMO_PATIENT_ID}` });
     await waitFor(() => deskAdmin.client.eval(`return Boolean(Array.from(document.querySelectorAll('[role="tab"]')).find(b => /or[cç]amentos/i.test(b.textContent || '')));`), 25000, 'Aba Orçamentos');
@@ -704,7 +710,7 @@ async function runTests() {
       return {
         url,
         cards,
-        redirecionouContrato: /\/contrato\//i.test(url),
+        redirecionouContrato: url.includes('/contrato/'),
         temSucesso: /plano aprovado com sucesso|preparando seu contrato|visualizar e assinar contrato|contrato/i.test(txt),
       };
     `);
