@@ -747,11 +747,14 @@ export const EditorPropostasComerciais: React.FC<EditorPropostasComerciaisProps>
                           variant="outline"
                           onClick={() =>
                             handleAtualizarProposta(
-                              confirmarDescontoElevadoProposta(prop, {
-                                userId: user?.id || null,
-                                userEmail: user?.email || null,
-                                valorBaseOrcamentoCentavos: valorBaseCentavos,
-                              })
+                              confirmarDescontoElevadoProposta(
+                                prop,
+                                {
+                                  userId: user?.id || null,
+                                  email: user?.email || null,
+                                },
+                                valorBaseCentavos
+                              )
                             )
                           }
                           className="h-7 text-xs border-amber-500/50"

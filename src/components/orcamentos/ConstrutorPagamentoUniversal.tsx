@@ -177,7 +177,7 @@ export const ConstrutorPagamentoUniversal: React.FC<ConstrutorPagamentoUniversal
   compacto = false,
   somenteLeitura = false,
 }) => {
-  const { maquinas, maquinaPadrao } = useMaquinasCartao();
+  const { operadorasAtivas: maquinas, operadoraPadrao: maquinaPadrao } = useMaquinasCartao();
   const { contasAtivas, obterResolucaoPadraoParaMeio } = useContasFinanceirasV4();
 
   const [cronogramaAberto, setCronogramaAberto] = useState<Record<string, boolean>>({});
@@ -188,7 +188,8 @@ export const ConstrutorPagamentoUniversal: React.FC<ConstrutorPagamentoUniversal
 
   const valorTotalFinal = Math.max(0, Math.round(proposta.valorFinalCentavos));
   const resumoDistribuicao = useMemo(() => calcularResumoDistribuicaoProposta(proposta), [proposta]);
-  const saldoRestanteCentavos = resumoDistribuicao.saldoADistribuirCentavos;
+  const saldoRestanteCentavos = resumoDistribuicao.saldoRestanteCentavos;
+  const excedenteCentavos = resumoDistribuicao.excedenteCentavos;
 
   const validacao = useMemo(
     () =>
@@ -509,8 +510,8 @@ export const ConstrutorPagamentoUniversal: React.FC<ConstrutorPagamentoUniversal
       entradaCentavos: formaEntrada?.valorCentavos || 0,
       entradaStatus: formaEntrada ? LABELS_SITUACAO[formaEntrada.situacao] : null,
       textoParcelas,
-      jaRecebido: resumoDistribuicao.valorRecebidoCentavos,
-      aReceber: resumoDistribuicao.valorAReceberCentavos,
+      jaRecebido: resumoDistribuicao.totalRecebidoCentavos,
+      aReceber: resumoDistribuicao.totalAReceberCentavos,
     };
   }, [proposta.formas, valorTotalFinal, resumoDistribuicao]);
 
@@ -918,7 +919,7 @@ export const ConstrutorPagamentoUniversal: React.FC<ConstrutorPagamentoUniversal
                               variant="outline"
                               size="sm"
                               onClick={() => {
-                                const atual = recalcularTodasDatasForma(forma, false);
+                                const atual = recalcularTodasDatasForma(forma);
                                 emitirProposta(
                                   { ...proposta, formas: proposta.formas.map((x) => (x.id === forma.id ? atual : x)) },
                                   false
@@ -1114,14 +1115,14 @@ export const ConstrutorPagamentoUniversal: React.FC<ConstrutorPagamentoUniversal
       <div
         data-testid="resumo-negociacao-compacto"
         className={`rounded-xl border p-3 space-y-2 ${
-          validacao.valido && saldoRestanteCentavos === 0
+          validacao.valido && saldoRestanteCentavos === 0 && excedenteCentavos === 0
             ? 'border-emerald-500/35 bg-emerald-500/[0.04]'
             : 'border-rose-500/50 bg-rose-500/[0.04]'
         }`}
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs font-bold flex items-center gap-1.5 text-foreground">
-            {validacao.valido && saldoRestanteCentavos === 0 ? (
+            {validacao.valido && saldoRestanteCentavos === 0 && excedenteCentavos === 0 ? (
               <>
                 <CheckCircle2 className="h-4 w-4 text-emerald-600" />
                 Composição financeira completa
@@ -1131,8 +1132,8 @@ export const ConstrutorPagamentoUniversal: React.FC<ConstrutorPagamentoUniversal
                 <AlertCircle className="h-4 w-4 text-rose-600" />
                 {saldoRestanteCentavos > 0
                   ? `Faltam ${formatarCentavos(saldoRestanteCentavos)} para completar`
-                  : saldoRestanteCentavos < 0
-                    ? `Excede o total contratado em ${formatarCentavos(Math.abs(saldoRestanteCentavos))}`
+                  : excedenteCentavos > 0
+                    ? `Excede o total contratado em ${formatarCentavos(excedenteCentavos)}`
                     : 'Ajuste necessário na composição'}
               </>
             )}
