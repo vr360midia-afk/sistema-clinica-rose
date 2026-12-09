@@ -741,11 +741,17 @@ async function runPart3BrowserTests() {
   let orcSalvoId = null;
 
   try {
-    // Abre modal Novo Orçamento
+    // Abre modal Novo Orçamento -> seleciona "Criar por texto ou áudio"
     await desk.client.eval(`
       const btnNovo = Array.from(document.querySelectorAll('button')).find(b => /^novo$/i.test((b.textContent || '').trim()));
       btnNovo?.click();
     `);
+    await waitFor(
+      () => desk.client.eval(`return Boolean(document.querySelector('[data-testid="modo-criacao-inteligente"]'));`),
+      15000,
+      'Botão Criar por texto ou áudio'
+    );
+    await desk.client.eval(`document.querySelector('[data-testid="modo-criacao-inteligente"]')?.click();`);
     await waitFor(
       () => desk.client.eval(`return Boolean(document.querySelector('[data-testid="orcamento-inteligente-panel"]'));`),
       15000,
@@ -989,6 +995,12 @@ async function runPart3BrowserTests() {
       btnNovo?.click();
     `);
     await waitFor(
+      () => iphone.client.eval(`return Boolean(document.querySelector('[data-testid="modo-criacao-inteligente"]'));`),
+      15000,
+      'Seletor iPhone'
+    );
+    await iphone.client.eval(`document.querySelector('[data-testid="modo-criacao-inteligente"]')?.click();`);
+    await waitFor(
       () => iphone.client.eval(`return Boolean(document.querySelector('[data-testid="orcamento-inteligente-panel"]'));`),
       15000,
       'Painel iPhone'
@@ -1041,6 +1053,12 @@ async function runPart3BrowserTests() {
       const btnNovo = Array.from(document.querySelectorAll('button')).find(b => /^novo$/i.test((b.textContent || '').trim()));
       btnNovo?.click();
     `);
+    await waitFor(
+      () => android.client.eval(`return Boolean(document.querySelector('[data-testid="modo-criacao-inteligente"]'));`),
+      15000,
+      'Seletor Android'
+    );
+    await android.client.eval(`document.querySelector('[data-testid="modo-criacao-inteligente"]')?.click();`);
     await waitFor(
       () => android.client.eval(`return Boolean(document.querySelector('[data-testid="orcamento-inteligente-panel"]'));`),
       15000,

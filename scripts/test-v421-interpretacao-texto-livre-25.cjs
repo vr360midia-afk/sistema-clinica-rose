@@ -653,6 +653,8 @@ async function runPart2BrowserAndDb24_25() {
     `);
     await waitFor(() => client.eval(`return Boolean(Array.from(document.querySelectorAll('button')).find(b => /^novo$/i.test((b.textContent || '').trim())));`), 20000, 'Botão Novo');
     await client.eval(`Array.from(document.querySelectorAll('button')).find(b => /^novo$/i.test((b.textContent || '').trim()))?.click();`);
+    await waitFor(() => client.eval(`return Boolean(document.querySelector('[data-testid="modo-criacao-inteligente"]'));`), 15000, 'Seletor Inteligente');
+    await client.eval(`document.querySelector('[data-testid="modo-criacao-inteligente"]')?.click();`);
     await waitFor(() => client.eval(`return Boolean(document.querySelector('[data-testid="orcamento-inteligente-panel"]'));`), 15000, 'Painel Inteligente');
 
     // 1. Captura do bloqueio honesto quando 3 solicitadas mas apenas 1 interpretada!

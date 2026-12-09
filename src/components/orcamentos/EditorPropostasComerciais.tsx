@@ -1,3 +1,16 @@
+/**
+ * EditorPropostasComerciais (V4.2.2 — Cartões Recolhíveis + Bloco 1 Simplificado + Menu 3 Pontos)
+ *
+ * - Cada proposta aparece como cartão recolhível compacto mostrando nome, resumo comercial,
+ *   valor final e selo de recomendada.
+ * - Clicar expande SOMENTE a proposta selecionada.
+ * - Bloco 1 simplificado: Valor base + Desconto opcional em campo único (R$ ou %) +
+ *   Valor final negociado com ajuste direto (calcula desconto ou acréscimo automaticamente).
+ * - Ações secundárias (Renomear, Duplicar, Recomendar, Padrão, Reordenar, Remover)
+ *   centralizadas em menu de 3 pontos (⋮).
+ * - Propostas permanecem 100% independentes sobre `composicaoFinanceira.ts`.
+ */
+
 import React, { useState } from 'react';
 import {
   Plus,
@@ -15,6 +28,10 @@ import {
   RefreshCw,
   Check,
   X,
+  MoreVertical,
+  Pencil,
+  ArrowUp,
+  ArrowDown,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -29,7 +46,6 @@ import {
   gerarTituloAutomaticoProposta,
   detectarInconsistenciaTituloMeios,
   confirmarDescontoElevadoProposta,
-  invalidarConfirmacaoDescontoElevado,
   gerarIdEstavel,
   formatarCentavos,
   avaliarDescontoElevado,
@@ -58,14 +74,6 @@ interface EditorPropostasComerciaisProps {
   onGerarTrioSugerido?: () => void;
 }
 
-/**
- * Gerenciador compacto de múltiplas propostas comerciais (Fonte Única de Verdade).
- * - Toda proposta herda automaticamente o valor final do orçamento.
- * - Desconto e acréscimo iniciam em R$ 0,00.
- * - Valor final é calculado automaticamente (Valor do orçamento - Desconto + Acréscimo).
- * - Botão "Ajustar valor" recalcula automaticamente o desconto ou acréscimo correspondente.
- * - Desconto elevado (>= 30%) exige confirmação explícita antes de salvar/publicar.
- */
 export const EditorPropostasComerciais: React.FC<EditorPropostasComerciaisProps> = ({
   valorBaseCentavos,
   propostas,
@@ -77,13 +85,15 @@ export const EditorPropostasComerciais: React.FC<EditorPropostasComerciaisProps>
 }) => {
   const { user } = useAuth();
   const [expandidaId, setExpandidaId] = useState<string | null>(propostas[0]?.id || null);
+  const [menuAbertoId, setMenuAbertoId] = useState<string | null>(null);
+  const [renomeandoId, setRenomeandoId] = useState<string | null>(null);
   const [ajustandoValorId, setAjustandoValorId] = useState<string | null>(null);
   const [valorAjusteTempCentavos, setValorAjusteTempCentavos] = useState<number>(0);
+  const [unidadeDesconto, setUnidadeDesconto] = useState<Record<string, 'reais' | 'percentual'>>({});
 
   const handleAtualizarProposta = (atualizada: PropostaComercialCanonica) => {
     const novas = propostas.map((p) => {
       if (p.id !== atualizada.id) return p;
-      // Protege propostas anteriormente aprovadas contra alterações acidentais
       if (p.aprovada) return p;
       return recalcularPropostaComercial(atualizada);
     });
@@ -95,8 +105,6 @@ export const EditorPropostasComerciais: React.FC<EditorPropostasComerciaisProps>
 
   const handleAdicionarProposta = () => {
     if (somenteLeitura) return;
-    // Toda nova proposta herda automaticamente o valor final do orçamento, com desconto/acréscimo = 0
-    // e a primeira forma assumindo 100% do valor, com título automático dinâmico.
     const nova = aplicarModeloRapido('pix_a_vista', valorBaseCentavos);
     nova.descontoCentavos = 0;
     nova.acrescimoCentavos = 0;
@@ -104,7 +112,7 @@ export const EditorPropostasComerciais: React.FC<EditorPropostasComerciaisProps>
     nova.valorFinalCentavos = valorBaseCentavos;
     nova.tituloEditadoManualmente = false;
     nova.titulo = gerarTituloAutomaticoProposta(nova, {
-      prefixoOpcao: `Opção ${propostas.length + 1}: `,
+      prefixoOpcao: `Opção ${propostas.length + 1} — `,
     });
     const novas = [...propostas, recalcularPropostaComercial(nova)];
     onChange({
@@ -147,6 +155,21 @@ export const EditorPropostasComerciais: React.FC<EditorPropostasComerciaisProps>
       propostaPadraoId: propostaPadraoId || novas[0]?.id || null,
     });
     setExpandidaId(copia.id);
+    setMenuAbertoId(null);
+  };
+
+  const handleMoverProposta = (index: number, direcao: -1 | 1) => {
+    if (somenteLeitura) return;
+    const destino = index + direcao;
+    if (destino < 0 || destino >= propostas.length) return;
+    const novas = [...propostas];
+    const [movida] = novas.splice(index, 1);
+    novas.splice(destino, 0, movida);
+    onChange({
+      propostas: novas,
+      propostaPadraoId: propostaPadraoId || novas[0]?.id || null,
+    });
+    setMenuAbertoId(null);
   };
 
   const handleRemoverProposta = (id: string) => {
@@ -162,6 +185,7 @@ export const EditorPropostasComerciais: React.FC<EditorPropostasComerciaisProps>
     if (expandidaId === id) {
       setExpandidaId(novas[0]?.id || null);
     }
+    setMenuAbertoId(null);
   };
 
   const handleDefinirPadrao = (id: string) => {
@@ -170,6 +194,7 @@ export const EditorPropostasComerciais: React.FC<EditorPropostasComerciaisProps>
       propostas: propostas.map((p) => ({ ...p, padrao: p.id === id })),
       propostaPadraoId: id,
     });
+    setMenuAbertoId(null);
   };
 
   const handleToggleRecomendada = (id: string) => {
@@ -178,6 +203,7 @@ export const EditorPropostasComerciais: React.FC<EditorPropostasComerciaisProps>
       propostas: propostas.map((p) => (p.id === id ? { ...p, recomendada: !p.recomendada } : p)),
       propostaPadraoId: propostaPadraoId || null,
     });
+    setMenuAbertoId(null);
   };
 
   const abrirAjusteValor = (prop: PropostaComercialCanonica) => {
@@ -192,14 +218,15 @@ export const EditorPropostasComerciais: React.FC<EditorPropostasComerciaisProps>
   };
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-3" data-testid="editor-propostas-v422">
+      {/* Cabeçalho minimalista */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
+        <div className="min-w-0">
           <h4 className="text-xs font-bold uppercase tracking-wider text-foreground">
-            Propostas Comerciais ({propostas.length})
+            Propostas ({propostas.length})
           </h4>
           <p className="text-[11px] text-muted-foreground">
-            Valor base herdado do orçamento: <strong className="text-foreground">{formatarCentavos(valorBaseCentavos)}</strong>. Somente a proposta aprovada gera contrato e financeiro.
+            Base: <strong className="text-foreground">{formatarCentavos(valorBaseCentavos)}</strong> • Toque em uma opção para editar
           </p>
         </div>
         {!somenteLeitura && (
@@ -210,28 +237,30 @@ export const EditorPropostasComerciais: React.FC<EditorPropostasComerciaisProps>
                 variant="outline"
                 size="sm"
                 onClick={onGerarTrioSugerido}
-                className="h-7 text-[11px] gap-1"
+                className="h-8 text-xs gap-1"
               >
-                <Sparkles className="h-3 w-3 text-primary" />
-                Gerar 3 opções
+                <Sparkles className="h-3.5 w-3.5 text-primary" />
+                3 sugestões
               </Button>
             )}
             <Button
               type="button"
               variant="default"
               size="sm"
+              data-testid="btn-nova-proposta"
               onClick={handleAdicionarProposta}
-              className="h-7 text-[11px] gap-1"
+              className="h-8 text-xs gap-1"
             >
               <Plus className="h-3.5 w-3.5" />
-              Nova proposta
+              Nova opção
             </Button>
           </div>
         )}
       </div>
 
+      {/* Lista de cartões recolhíveis */}
       <div className="space-y-2.5">
-        {propostas.map((prop) => {
+        {propostas.map((prop, index) => {
           const isAprovada = propostaAprovadaId === prop.id || Boolean(prop.aprovada);
           const bloqueada = somenteLeitura || isAprovada;
           const valid = validarPropostaComercial(prop, {
@@ -247,30 +276,48 @@ export const EditorPropostasComerciais: React.FC<EditorPropostasComerciaisProps>
           const isExpandida = expandidaId === prop.id;
           const isPadrao = propostaPadraoId === prop.id || Boolean(prop.padrao);
           const isAjustando = ajustandoValorId === prop.id;
+          const isRenomeando = renomeandoId === prop.id;
+          const menuAberto = menuAbertoId === prop.id;
+          const unDesc = unidadeDesconto[prop.id] || 'reais';
+          const percDescAtual = calcularPercentualPorValorCentavos(
+            prop.descontoCentavos,
+            isAprovada ? prop.valorBaseCentavos : valorBaseCentavos
+          );
 
-          const diffAjustePreview = valorBaseCentavos - valorAjusteTempCentavos;
+          const resumoCompactoLinha = (() => {
+            const descTxt =
+              prop.descontoCentavos > 0
+                ? `${percDescAtual % 1 === 0 ? percDescAtual.toFixed(0) : percDescAtual.toFixed(1)}% de desconto • `
+                : '';
+            return `${descTxt}${gerarDescricaoEstruturadaProposta(prop)}`;
+          })();
 
           return (
             <div
               key={prop.id}
-              className={`rounded-xl border transition-all overflow-hidden ${
+              data-testid={`proposta-card-${index}`}
+              className={`rounded-xl border transition-all relative ${
                 !valid.valido
                   ? 'border-rose-500/60 bg-rose-500/[0.02]'
                   : isAprovada
                     ? 'border-emerald-500/60 bg-emerald-500/[0.03]'
-                    : isPadrao
-                      ? 'border-primary/50 bg-primary/[0.02]'
-                      : 'border-border bg-card'
+                    : isExpandida
+                      ? 'border-primary/55 bg-card shadow-sm'
+                      : 'border-border bg-card hover:border-primary/35'
               }`}
             >
-              {/* Cabeçalho compacto da proposta */}
-              <div
-                className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 cursor-pointer hover:bg-muted/30 transition-colors"
-                onClick={() => setExpandidaId(isExpandida ? null : prop.id)}
-              >
-                <div className="min-w-0 flex-1 space-y-0.5">
+              {/* Cabeçalho compacto do cartão recolhível */}
+              <div className="px-3.5 py-3 flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExpandidaId(isExpandida ? null : prop.id);
+                    setMenuAbertoId(null);
+                  }}
+                  className="min-w-0 flex-1 text-left space-y-0.5"
+                >
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-bold text-xs sm:text-sm text-foreground truncate">
+                    <span className="font-bold text-sm text-foreground truncate">
                       {prop.titulo}
                     </span>
                     {isAprovada && (
@@ -278,75 +325,174 @@ export const EditorPropostasComerciais: React.FC<EditorPropostasComerciaisProps>
                         <CheckCircle2 className="h-3 w-3" /> Aprovada
                       </Badge>
                     )}
-                    {isPadrao && !isAprovada && (
+                    {prop.recomendada && (
+                      <Badge
+                        variant="outline"
+                        className="text-[10px] border-amber-500/40 text-amber-700 dark:text-amber-300 bg-amber-500/10 gap-0.5"
+                      >
+                        <Star className="h-2.5 w-2.5 fill-current" /> Recomendada
+                      </Badge>
+                    )}
+                    {isPadrao && !isAprovada && propostas.length > 1 && (
                       <Badge variant="outline" className="text-[10px] border-primary/40 text-primary bg-primary/5">
                         Padrão
                       </Badge>
                     )}
-                    {prop.recomendada && (
-                      <Badge variant="outline" className="text-[10px] border-amber-500/40 text-amber-700 dark:text-amber-300 bg-amber-500/10 gap-0.5">
-                        <Star className="h-2.5 w-2.5 fill-current" /> Recomendada
-                      </Badge>
-                    )}
                     {!valid.valido && (
                       <Badge variant="destructive" className="text-[10px] gap-1">
-                        <AlertCircle className="h-3 w-3" /> Divergência
-                      </Badge>
-                    )}
-                    {avalDesconto.exigeConfirmacao && prop.descontoElevadoConfirmado && (
-                      <Badge variant="outline" className="text-[10px] border-amber-500/50 text-amber-700 dark:text-amber-300 bg-amber-500/10">
-                        Desconto {avalDesconto.percentualDesconto.toFixed(0)}% confirmado
+                        <AlertCircle className="h-3 w-3" /> Revisar
                       </Badge>
                     )}
                   </div>
-                  <p className="text-[11px] text-muted-foreground line-clamp-1">
-                    {gerarDescricaoEstruturadaProposta(prop)}
+                  <p className="text-xs text-muted-foreground line-clamp-1">
+                    {resumoCompactoLinha}
                   </p>
-                </div>
+                </button>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  <div className="text-right">
-                    <span className="text-sm font-black text-foreground block">
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExpandidaId(isExpandida ? null : prop.id);
+                      setMenuAbertoId(null);
+                    }}
+                    className="text-right pr-1"
+                  >
+                    <span className="text-sm font-black text-foreground block tabular-nums">
                       {formatarCentavos(prop.valorFinalCentavos)}
                     </span>
                     {prop.descontoCentavos > 0 && (
                       <span className="text-[10px] text-emerald-600 font-semibold block">
-                        -{formatarCentavos(prop.descontoCentavos)} desc.
+                        -{formatarCentavos(prop.descontoCentavos)}
                       </span>
                     )}
-                    {prop.acrescimoCentavos > 0 && (
-                      <span className="text-[10px] text-amber-600 font-semibold block">
-                        +{formatarCentavos(prop.acrescimoCentavos)} acrésc.
-                      </span>
-                    )}
-                  </div>
-                  {isExpandida ? (
-                    <ChevronUp className="h-4 w-4 text-muted-foreground" />
-                  ) : (
-                    <ChevronDown className="h-4 w-4 text-muted-foreground" />
-                  )}
-                </div>
-              </div>
+                  </button>
 
-              {/* Corpo expandido da proposta */}
-              {isExpandida && (
-                <div className="p-3.5 border-t border-border/70 space-y-3 bg-background/50">
-                  {isAprovada && (
-                    <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-800 dark:text-emerald-300 flex items-center gap-2">
-                      <Lock className="h-3.5 w-3.5 shrink-0" />
-                      <span>Proposta já aprovada — valores e condições estão protegidos contra alteração.</span>
+                  {/* Menu de 3 pontos (ações secundárias) */}
+                  {!bloqueada && (
+                    <div className="relative">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        data-testid={`proposta-menu-${index}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setMenuAbertoId(menuAberto ? null : prop.id);
+                        }}
+                        className="h-8 w-8 p-0 text-muted-foreground hover:text-foreground"
+                        title="Opções da proposta"
+                      >
+                        <MoreVertical className="h-4 w-4" />
+                      </Button>
+
+                      {menuAberto && (
+                        <div
+                          data-testid={`proposta-menu-popover-${index}`}
+                          className="absolute right-0 top-9 z-40 w-52 rounded-xl border border-border bg-popover p-1.5 shadow-xl space-y-0.5 text-xs"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setExpandidaId(prop.id);
+                              setRenomeandoId(prop.id);
+                              setMenuAbertoId(null);
+                            }}
+                            className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-muted text-left"
+                          >
+                            <Pencil className="h-3.5 w-3.5 text-muted-foreground" />
+                            Renomear opção
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDuplicarProposta(prop)}
+                            className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-muted text-left"
+                          >
+                            <Copy className="h-3.5 w-3.5 text-muted-foreground" />
+                            Duplicar proposta
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleRecomendada(prop.id)}
+                            className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-muted text-left"
+                          >
+                            <Star className={`h-3.5 w-3.5 ${prop.recomendada ? 'fill-amber-500 text-amber-500' : 'text-muted-foreground'}`} />
+                            {prop.recomendada ? 'Remover recomendada' : 'Marcar como recomendada'}
+                          </button>
+                          {!isPadrao && (
+                            <button
+                              type="button"
+                              onClick={() => handleDefinirPadrao(prop.id)}
+                              className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-muted text-left"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5 text-primary" />
+                              Definir como padrão
+                            </button>
+                          )}
+                          {propostas.length > 1 && index > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleMoverProposta(index, -1)}
+                              className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-muted text-left"
+                            >
+                              <ArrowUp className="h-3.5 w-3.5 text-muted-foreground" />
+                              Mover para cima
+                            </button>
+                          )}
+                          {propostas.length > 1 && index < propostas.length - 1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleMoverProposta(index, 1)}
+                              className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-muted text-left"
+                            >
+                              <ArrowDown className="h-3.5 w-3.5 text-muted-foreground" />
+                              Mover para baixo
+                            </button>
+                          )}
+                          {propostas.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoverProposta(prop.id)}
+                              className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-rose-500/10 text-rose-600 text-left"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              Remover proposta
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
                   )}
 
-                  {/* Alerta de base divergente (recuperação em 1 clique caso venha de dado antigo) */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExpandidaId(isExpandida ? null : prop.id);
+                      setMenuAbertoId(null);
+                    }}
+                    className="p-1 text-muted-foreground hover:text-foreground"
+                    aria-label={isExpandida ? 'Recolher proposta' : 'Expandir proposta'}
+                  >
+                    {isExpandida ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                  </button>
+                </div>
+              </div>
+
+              {/* Corpo expandido da proposta (4 blocos minimalistas!) */}
+              {isExpandida && (
+                <div className="px-3.5 pb-4 pt-3 border-t border-border/70 space-y-4 bg-background/40">
+                  {isAprovada && (
+                    <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-800 dark:text-emerald-300 flex items-center gap-2">
+                      <Lock className="h-3.5 w-3.5 shrink-0" />
+                      <span>Proposta já aprovada — valores e condições protegidos.</span>
+                    </div>
+                  )}
+
                   {baseDivergente && (
                     <div className="rounded-lg border border-rose-500/50 bg-rose-500/10 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-700 dark:text-rose-300">
-                      <div className="flex items-center gap-2">
-                        <AlertCircle className="h-4 w-4 shrink-0" />
-                        <span>
-                          Valor base desta proposta ({formatarCentavos(prop.valorBaseCentavos)}) diverge do orçamento ({formatarCentavos(valorBaseCentavos)}).
-                        </span>
-                      </div>
+                      <span>
+                        Base divergente ({formatarCentavos(prop.valorBaseCentavos)} ≠ {formatarCentavos(valorBaseCentavos)}).
+                      </span>
                       <Button
                         type="button"
                         size="sm"
@@ -354,102 +500,169 @@ export const EditorPropostasComerciais: React.FC<EditorPropostasComerciaisProps>
                         onClick={() =>
                           handleAtualizarProposta(sincronizarPropostaComValorOrcamento(prop, valorBaseCentavos))
                         }
-                        className="h-7 text-[11px] gap-1"
+                        className="h-7 text-xs gap-1"
                       >
-                        <RefreshCw className="h-3 w-3" />
-                        Sincronizar agora
+                        <RefreshCw className="h-3 w-3" /> Sincronizar
                       </Button>
                     </div>
                   )}
 
-                  {/* Título da proposta (atualizado automaticamente pelos meios; bloqueia contradições) */}
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <Label className="text-[11px] font-semibold">
-                        Título da proposta
-                        {!prop.tituloEditadoManualmente && (
-                          <span className="ml-1.5 text-[10px] font-normal text-muted-foreground">
-                            (automático conforme meios)
-                          </span>
-                        )}
-                      </Label>
-                      {!bloqueada && (prop.tituloEditadoManualmente || detectarInconsistenciaTituloMeios(prop)) && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleAtualizarProposta({
-                              ...prop,
-                              tituloEditadoManualmente: false,
-                              titulo: gerarTituloAutomaticoProposta(prop),
-                            })
-                          }
-                          className="text-[10px] text-primary hover:underline flex items-center gap-1 font-medium"
-                        >
-                          <RefreshCw className="h-3 w-3" /> Sincronizar título automático
-                        </button>
+                  {/* Renomear inline (só aparece quando clicado no menu 3 pontos ou se título estiver inconsistente!) */}
+                  {(isRenomeando || detectarInconsistenciaTituloMeios(prop)) && !bloqueada && (
+                    <div className="space-y-1.5 rounded-lg border border-border/70 bg-muted/20 p-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <Label className="text-xs font-semibold">Nome da proposta</Label>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleAtualizarProposta({
+                                ...prop,
+                                tituloEditadoManualmente: false,
+                                titulo: gerarTituloAutomaticoProposta(prop),
+                              });
+                              setRenomeandoId(null);
+                            }}
+                            className="text-[11px] text-primary hover:underline"
+                          >
+                            Usar nome automático
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setRenomeandoId(null)}
+                            className="text-muted-foreground hover:text-foreground"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                      <Input
+                        value={prop.titulo}
+                        onChange={(e) =>
+                          handleAtualizarProposta({
+                            ...prop,
+                            titulo: e.target.value,
+                            tituloEditadoManualmente: true,
+                          })
+                        }
+                        className="h-9 text-sm"
+                        placeholder="Ex.: Opção 1 — PIX à vista"
+                      />
+                      {detectarInconsistenciaTituloMeios(prop) && (
+                        <p className="text-[11px] text-rose-600">{detectarInconsistenciaTituloMeios(prop)}</p>
                       )}
                     </div>
-                    <Input
-                      value={prop.titulo}
-                      disabled={bloqueada}
-                      onChange={(e) =>
-                        handleAtualizarProposta({
-                          ...prop,
-                          titulo: e.target.value,
-                          tituloEditadoManualmente: true,
-                        })
-                      }
-                      className={`h-8 text-xs font-semibold ${
-                        detectarInconsistenciaTituloMeios(prop) ? 'border-rose-500 focus-visible:ring-rose-500' : ''
-                      }`}
-                      placeholder="Ex: Opção 1: Cartão + PIX"
-                    />
-                    {detectarInconsistenciaTituloMeios(prop) && (
-                      <p className="text-[10.5px] text-rose-600 dark:text-rose-400 font-medium">
-                        {detectarInconsistenciaTituloMeios(prop)}
-                      </p>
-                    )}
-                  </div>
+                  )}
 
-                  {/* Hierarquia Oficial da Proposta: Base do Orçamento -> Desconto / Acréscimo -> Valor Final Calculado + Botão Ajustar Valor */}
-                  <div className="rounded-xl border border-border/80 bg-muted/20 p-2.5 space-y-2.5">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end">
-                      <div className="space-y-1">
-                        <Label className="text-[10.5px] text-muted-foreground">Valor do orçamento</Label>
-                        <div className="h-8 px-2.5 rounded-md border border-border/70 bg-muted/50 flex items-center justify-between text-xs font-bold text-foreground">
-                          <span className="text-[10px] text-muted-foreground font-normal">Base</span>
-                          <span className="tabular-nums">
-                            {formatarCentavos(isAprovada ? prop.valorBaseCentavos : valorBaseCentavos)}
-                          </span>
-                        </div>
+                  {/* BLOCO 1: Valor da proposta (Valor base + Desconto único R$/% + Valor final ajustável) */}
+                  <div
+                    data-testid="bloco-valor-proposta"
+                    className="rounded-xl border border-border/80 bg-muted/20 p-3 space-y-2.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="text-muted-foreground">
+                        Valor base:{' '}
+                        <strong className="text-foreground tabular-nums">
+                          {formatarCentavos(isAprovada ? prop.valorBaseCentavos : valorBaseCentavos)}
+                        </strong>
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs text-muted-foreground">Valor final:</span>
+                        <span className="text-base font-black text-primary tabular-nums">
+                          {formatarCentavos(prop.valorFinalCentavos)}
+                        </span>
+                        {!bloqueada && !isAjustando && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            data-testid={`btn-ajustar-valor-${index}`}
+                            onClick={() => abrirAjusteValor(prop)}
+                            className="h-7 px-2 text-[11px] gap-1 border-primary/40 text-primary"
+                          >
+                            <SlidersHorizontal className="h-3 w-3" />
+                            Ajustar
+                          </Button>
+                        )}
                       </div>
+                    </div>
 
-                      <div className="space-y-1">
-                        <Label className="text-[10.5px] font-bold text-primary">
-                          Valor final negociado (automático)
-                        </Label>
-                        <div className="h-8 px-2.5 rounded-md border border-primary/40 bg-primary/5 flex items-center justify-between gap-2">
-                          <span className="text-xs sm:text-sm font-black text-primary tabular-nums truncate">
-                            {formatarCentavos(prop.valorFinalCentavos)}
-                          </span>
-                          {!bloqueada && !isAjustando && (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              onClick={() => abrirAjusteValor(prop)}
-                              className="h-6 px-2 text-[10px] gap-1 shrink-0 border-primary/40 text-primary hover:bg-primary/10"
-                            >
-                              <SlidersHorizontal className="h-3 w-3" />
-                              Ajustar valor
-                            </Button>
+                    {/* Campo único de Desconto com seletor R$ ou % (elimina campos duplicados!) */}
+                    {!isAjustando && (
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                        <div className="flex items-center justify-between sm:justify-start gap-2">
+                          <Label className="text-xs text-muted-foreground whitespace-nowrap">
+                            Desconto opcional
+                          </Label>
+                          {!bloqueada && (
+                            <div className="inline-flex rounded-md border border-border bg-background p-0.5">
+                              <button
+                                type="button"
+                                data-testid={`desc-unit-reais-${index}`}
+                                onClick={() => setUnidadeDesconto((prev) => ({ ...prev, [prop.id]: 'reais' }))}
+                                className={`px-2 py-0.5 text-[11px] rounded font-semibold transition-colors ${
+                                  unDesc === 'reais'
+                                    ? 'bg-primary text-primary-foreground'
+                                    : 'text-muted-foreground hover:text-foreground'
+                                }`}
+                              >
+                                R$
+                              </button>
+                              <button
+                                type="button"
+                                data-testid={`desc-unit-perc-${index}`}
+                                onClick={() => setUnidadeDesconto((prev) => ({ ...prev, [prop.id]: 'percentual' }))}
+                                className={`px-2 py-0.5 text-[11px] rounded font-semibold transition-colors ${
+                                  unDesc === 'percentual'
+                                    ? 'bg-primary text-primary-foreground'
+                                    : 'text-muted-foreground hover:text-foreground'
+                                }`}
+                              >
+                                %
+                              </button>
+                            </div>
                           )}
                         </div>
-                      </div>
 
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between">
-                          <Label className="text-[10.5px]">Desconto da proposta (R$ / %)</Label>
+                        <div className="flex items-center gap-2 flex-1">
+                          {unDesc === 'reais' ? (
+                            <CampoMoedaBRL
+                              valueCentavos={prop.descontoCentavos}
+                              maxCentavos={valorBaseCentavos}
+                              disabled={bloqueada}
+                              onChangeCentavos={(descCent) =>
+                                handleAtualizarProposta(
+                                  aplicarDescontoOuAcrescimoProposta(prop, { descontoCentavos: descCent }, valorBaseCentavos)
+                                )
+                              }
+                              wrapperClassName="flex-1"
+                              className="h-9 text-sm"
+                              data-testid="proposta-desconto-reais"
+                            />
+                          ) : (
+                            <CampoPercentualBR
+                              valuePercentual={percDescAtual}
+                              maxPercentual={100}
+                              disabled={bloqueada || valorBaseCentavos <= 0}
+                              onChangePercentual={(perc) => {
+                                const descCent = calcularValorCentavosPorPercentual(valorBaseCentavos, perc);
+                                handleAtualizarProposta(
+                                  aplicarDescontoOuAcrescimoProposta(prop, { descontoCentavos: descCent }, valorBaseCentavos)
+                                );
+                              }}
+                              wrapperClassName="flex-1"
+                              className="h-9 text-sm"
+                              data-testid="proposta-desconto-percentual"
+                            />
+                          )}
+
+                          {prop.descontoCentavos > 0 && (
+                            <span className="text-[11px] text-emerald-600 font-semibold whitespace-nowrap">
+                              {unDesc === 'reais'
+                                ? `${percDescAtual.toFixed(1).replace(/\.0$/, '')}%`
+                                : formatarCentavos(prop.descontoCentavos)}
+                            </span>
+                          )}
                           {!bloqueada && prop.descontoCentavos > 0 && (
                             <button
                               type="button"
@@ -458,248 +671,103 @@ export const EditorPropostasComerciais: React.FC<EditorPropostasComerciaisProps>
                                   aplicarDescontoOuAcrescimoProposta(prop, { descontoCentavos: 0 }, valorBaseCentavos)
                                 )
                               }
-                              className="text-[10px] text-muted-foreground hover:text-destructive underline"
+                              className="text-[11px] text-muted-foreground hover:text-destructive underline"
                             >
                               Zerar
                             </button>
                           )}
                         </div>
-                        <div className="grid grid-cols-12 gap-1.5">
-                          <CampoMoedaBRL
-                            valueCentavos={prop.descontoCentavos}
-                            maxCentavos={valorBaseCentavos}
-                            disabled={bloqueada}
-                            onChangeCentavos={(descCent) =>
+                      </div>
+                    )}
+
+                    {/* Acréscimo aparece apenas se houver acréscimo ativo */}
+                    {prop.acrescimoCentavos > 0 && !isAjustando && (
+                      <div className="flex items-center justify-between text-xs text-amber-600 dark:text-amber-400">
+                        <span>Acréscimo aplicado: +{formatarCentavos(prop.acrescimoCentavos)}</span>
+                        {!bloqueada && (
+                          <button
+                            type="button"
+                            onClick={() =>
                               handleAtualizarProposta(
-                                aplicarDescontoOuAcrescimoProposta(prop, { descontoCentavos: descCent }, valorBaseCentavos)
+                                aplicarDescontoOuAcrescimoProposta(prop, { acrescimoCentavos: 0 }, valorBaseCentavos)
                               )
                             }
-                            wrapperClassName="col-span-7"
-                            className="h-8 text-xs"
-                            data-testid="proposta-desconto-reais"
-                          />
-                          <CampoPercentualBR
-                            valuePercentual={calcularPercentualPorValorCentavos(
-                              prop.descontoCentavos,
-                              isAprovada ? prop.valorBaseCentavos : valorBaseCentavos
-                            )}
-                            maxPercentual={100}
-                            disabled={bloqueada || valorBaseCentavos <= 0}
-                            onChangePercentual={(perc) => {
-                              const descCent = calcularValorCentavosPorPercentual(valorBaseCentavos, perc);
-                              handleAtualizarProposta(
-                                aplicarDescontoOuAcrescimoProposta(prop, { descontoCentavos: descCent }, valorBaseCentavos)
-                              );
-                            }}
-                            wrapperClassName="col-span-5"
-                            className="h-8 text-xs"
-                            data-testid="proposta-desconto-percentual"
-                          />
-                        </div>
+                            className="underline text-[11px]"
+                          >
+                            Remover
+                          </button>
+                        )}
                       </div>
+                    )}
 
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between">
-                          <Label className="text-[10.5px]">Acréscimo (R$)</Label>
-                          {!bloqueada && prop.acrescimoCentavos > 0 && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleAtualizarProposta(
-                                  aplicarDescontoOuAcrescimoProposta(prop, { acrescimoCentavos: 0 }, valorBaseCentavos)
-                                )
-                              }
-                              className="text-[10px] text-muted-foreground hover:text-destructive underline"
-                            >
-                              Zerar
-                            </button>
-                          )}
-                        </div>
-                        <CampoMoedaBRL
-                          valueCentavos={prop.acrescimoCentavos}
-                          disabled={bloqueada}
-                          onChangeCentavos={(acrCent) =>
-                            handleAtualizarProposta(
-                              aplicarDescontoOuAcrescimoProposta(prop, { acrescimoCentavos: acrCent }, valorBaseCentavos)
-                            )
-                          }
-                          className="h-8 text-xs"
-                        />
-                      </div>
-                    </div>
-
-                    {/* Painel inline do botão "Ajustar valor" — calcula automaticamente desconto ou acréscimo */}
+                    {/* Ajuste direto do valor final (calcula desconto ou acréscimo automaticamente!) */}
                     {isAjustando && !bloqueada && (
                       <div className="rounded-lg border border-primary/40 bg-background p-2.5 space-y-2">
-                        <div className="flex flex-wrap items-end gap-2">
-                          <div className="flex-1 min-w-[160px] space-y-1">
-                            <Label className="text-[11px] font-semibold text-primary">
-                              Novo valor final desejado para esta proposta
-                            </Label>
-                            <CampoMoedaBRL
-                              valueCentavos={valorAjusteTempCentavos}
-                              onChangeCentavos={setValorAjusteTempCentavos}
-                              autoFocus
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                  e.preventDefault();
-                                  confirmarAjusteValor(prop);
-                                } else if (e.key === 'Escape') {
-                                  setAjustandoValorId(null);
-                                }
-                              }}
-                              className="h-8 text-xs font-bold border-primary/50"
-                            />
-                          </div>
-                          <div className="flex items-center gap-1.5">
-                            <Button
-                              type="button"
-                              size="sm"
-                              onClick={() => confirmarAjusteValor(prop)}
-                              className="h-8 text-xs gap-1"
-                            >
-                              <Check className="h-3.5 w-3.5" />
-                              Aplicar
-                            </Button>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => setAjustandoValorId(null)}
-                              className="h-8 text-xs gap-1"
-                            >
-                              <X className="h-3.5 w-3.5" />
-                              Cancelar
-                            </Button>
-                          </div>
+                        <Label className="text-xs font-semibold text-primary">
+                          Informe o valor final desejado (desconto ou acréscimo será calculado automaticamente)
+                        </Label>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <CampoMoedaBRL
+                            valueCentavos={valorAjusteTempCentavos}
+                            onChangeCentavos={setValorAjusteTempCentavos}
+                            autoFocus
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                confirmarAjusteValor(prop);
+                              } else if (e.key === 'Escape') {
+                                setAjustandoValorId(null);
+                              }
+                            }}
+                            wrapperClassName="flex-1 min-w-[150px]"
+                            className="h-9 text-sm font-bold border-primary/50"
+                          />
+                          <Button type="button" size="sm" onClick={() => confirmarAjusteValor(prop)} className="h-9 text-xs gap-1">
+                            <Check className="h-3.5 w-3.5" /> Aplicar
+                          </Button>
+                          <Button type="button" size="sm" variant="ghost" onClick={() => setAjustandoValorId(null)} className="h-9 text-xs">
+                            Cancelar
+                          </Button>
                         </div>
-                        <p className="text-[11px] text-muted-foreground">
-                          {diffAjustePreview > 0 ? (
-                            <>
-                              Será registrado <strong className="text-emerald-700 dark:text-emerald-400">desconto explícito de {formatarCentavos(diffAjustePreview)}</strong>
-                              {valorBaseCentavos > 0 && ` (${((diffAjustePreview / valorBaseCentavos) * 100).toFixed(1)}%)`}.
-                            </>
-                          ) : diffAjustePreview < 0 ? (
-                            <>
-                              Será registrado <strong className="text-amber-700 dark:text-amber-300">acréscimo explícito de {formatarCentavos(Math.abs(diffAjustePreview))}</strong>.
-                            </>
-                          ) : (
-                            <>Igual ao valor do orçamento (desconto e acréscimo zerados).</>
-                          )}
-                        </p>
+                      </div>
+                    )}
+
+                    {/* Alerta de desconto elevado (>= 30%) preservado integralmente */}
+                    {avalDesconto.exigeConfirmacao && !prop.descontoElevadoConfirmado && !bloqueada && (
+                      <div className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-800 dark:text-amber-200">
+                        <div className="flex items-center gap-1.5">
+                          <AlertTriangle className="h-4 w-4 shrink-0" />
+                          <span>
+                            Desconto elevado ({avalDesconto.percentualDesconto.toFixed(1)}%). Confirme para liberar.
+                          </span>
+                        </div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            handleAtualizarProposta(
+                              confirmarDescontoElevadoProposta(prop, {
+                                userId: user?.id || null,
+                                userEmail: user?.email || null,
+                                valorBaseOrcamentoCentavos: valorBaseCentavos,
+                              })
+                            )
+                          }
+                          className="h-7 text-xs border-amber-500/50"
+                        >
+                          Confirmar desconto
+                        </Button>
                       </div>
                     )}
                   </div>
 
-                  {/* Confirmação adicional obrigatória para desconto elevado (>= 30%) */}
-                  {avalDesconto.exigeConfirmacao && !isAprovada && (
-                    <div
-                      className={`rounded-xl border p-3 space-y-2 text-xs ${
-                        prop.descontoElevadoConfirmado
-                          ? 'border-amber-500/40 bg-amber-500/10 text-amber-900 dark:text-amber-200'
-                          : 'border-rose-500/60 bg-rose-500/10 text-rose-900 dark:text-rose-200'
-                      }`}
-                    >
-                      <div className="flex items-start gap-2">
-                        <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
-                        <div className="space-y-1 flex-1">
-                          <p className="font-bold">
-                            Desconto elevado detectado: -{formatarCentavos(avalDesconto.descontoCentavos)} ({avalDesconto.percentualDesconto.toFixed(1)}%)
-                          </p>
-                          <p className="text-[11px] opacity-90">
-                            O orçamento de {formatarCentavos(avalDesconto.valorBaseCentavos)} está sendo negociado por{' '}
-                            <strong>{formatarCentavos(prop.valorFinalCentavos)}</strong>. Para evitar erros comerciais, confirme explicitamente este desconto antes de salvar.
-                          </p>
-                        </div>
-                      </div>
-                      <label className="flex items-center gap-2 cursor-pointer select-none pt-1 font-semibold text-[11.5px]">
-                        <input
-                          type="checkbox"
-                          checked={Boolean(prop.descontoElevadoConfirmado) && !valid.exigeConfirmacaoDescontoElevado}
-                          disabled={bloqueada}
-                          onChange={(e) =>
-                            handleAtualizarProposta(
-                              e.target.checked
-                                ? confirmarDescontoElevadoProposta(
-                                    prop,
-                                    { userId: user?.id ?? null, email: user?.email ?? null },
-                                    valorBaseCentavos
-                                  )
-                                : invalidarConfirmacaoDescontoElevado(prop)
-                            )
-                          }
-                          className="h-4 w-4 rounded border-border accent-primary"
-                        />
-                        <span>
-                          Confirmo conscientemente o desconto elevado de {formatarCentavos(avalDesconto.descontoCentavos)} ({avalDesconto.percentualDesconto.toFixed(1)}%) nesta proposta.
-                        </span>
-                      </label>
-                      {prop.descontoElevadoConfirmado && !valid.exigeConfirmacaoDescontoElevado && (
-                        <p className="text-[10px] opacity-80">
-                          Confirmado por {prop.descontoElevadoConfirmadoPorEmail || user?.email || 'usuário autenticado'} para o valor negociado de {formatarCentavos(prop.valorFinalCentavos)} (será auditado no backend ao salvar; qualquer alteração de valor invalida esta confirmação).
-                        </p>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Ações rápidas da proposta */}
-                  {!somenteLeitura && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Button
-                          type="button"
-                          variant={isPadrao ? 'default' : 'outline'}
-                          size="sm"
-                          onClick={() => handleDefinirPadrao(prop.id)}
-                          className="h-7 text-[11px]"
-                        >
-                          {isPadrao ? 'Proposta padrão' : 'Definir como padrão'}
-                        </Button>
-                        <Button
-                          type="button"
-                          variant={prop.recomendada ? 'secondary' : 'outline'}
-                          size="sm"
-                          onClick={() => handleToggleRecomendada(prop.id)}
-                          className="h-7 text-[11px] gap-1"
-                        >
-                          <Star className={`h-3 w-3 ${prop.recomendada ? 'fill-amber-500 text-amber-500' : ''}`} />
-                          {prop.recomendada ? 'Recomendada' : 'Marcar recomendada'}
-                        </Button>
-                      </div>
-
-                      <div className="flex items-center gap-1">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => handleDuplicarProposta(prop)}
-                          className="h-7 text-[11px] gap-1 text-muted-foreground"
-                        >
-                          <Copy className="h-3 w-3" /> Duplicar
-                        </Button>
-                        {propostas.length > 1 && !isAprovada && (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleRemoverProposta(prop.id)}
-                            className="h-7 text-[11px] gap-1 text-destructive hover:text-destructive"
-                          >
-                            <Trash2 className="h-3 w-3" /> Remover
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Construtor Universal de Pagamentos */}
+                  {/* BLOCOS 2, 3 e 4 + Configurações avançadas */}
                   <ConstrutorPagamentoUniversal
                     proposta={prop}
-                    valorBaseOrcamentoCentavos={isAprovada ? prop.valorBaseCentavos : valorBaseCentavos}
+                    valorBaseOrcamentoCentavos={valorBaseCentavos}
                     somenteLeitura={bloqueada}
                     onChange={handleAtualizarProposta}
-                    mostrarModelosRapidos={!bloqueada}
-                    mostrarSimulacaoInterna={true}
                   />
                 </div>
               )}
