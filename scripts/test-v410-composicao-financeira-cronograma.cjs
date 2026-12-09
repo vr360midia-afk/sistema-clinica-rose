@@ -1093,8 +1093,9 @@ async function main() {
     // TESTE 35: Responsividade desktop/mobile (verificação estrutural + validado via Chrome no próximo passo)
     await test(35, 'Compatibilidade responsiva desktop/mobile dos novos componentes + CampoMoedaBRL sem captura da 1ª tecla', () => {
       const moedaSrc = fs.readFileSync('src/components/orcamentos/CampoMoedaBRL.tsx', 'utf8');
-      assert.ok(moedaSrc.includes('digitouDesdeFocoRef'), 'Proteção contra race condition na 1ª tecla presente');
-      assert.ok(moedaSrc.includes('matchAposZero'), 'Proteção contra digitação sobre 0,00 presente');
+      assert.ok(moedaSrc.includes('formatarCentavosParaEdicaoLimpa'), 'Limpeza de pontos de milhar ao focar presente');
+      assert.ok(moedaSrc.includes('sanitizarTextoDigitacaoMoeda') && moedaSrc.includes('if (!focado)'), 'Isolamento de estado textual focado sem sobrescrita presente');
+      assert.ok(moedaSrc.includes('inputMode="decimal"'), 'Teclado decimal móvel presente');
       const compSrc = fs.readFileSync('src/components/orcamentos/ConstrutorPagamentoUniversal.tsx', 'utf8');
       assert.ok(compSrc.includes('grid-cols-1 sm:grid-cols-'), 'Grids responsivos mobile-first presentes');
       assert.ok(compSrc.includes('Preencher saldo restante') && compSrc.includes('Distribuir saldo restante'));

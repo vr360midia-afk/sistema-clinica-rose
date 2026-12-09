@@ -565,46 +565,69 @@ async function runPart2RealBrowserTests() {
       mobile: false,
     });
 
-    // 1. Login em Homologação
+    // 1. Login em Homologação com digitação CDP nativa
+    const waitFor = async (fn, timeoutMs = 20000, label = 'condição') => {
+      const start = Date.now();
+      while (Date.now() - start < timeoutMs) {
+        const v = await fn();
+        if (v) return v;
+        await sleep(300);
+      }
+      throw new Error(`Timeout aguardando: ${label}`);
+    };
+
     await client.send('Page.navigate', { url: `${PREVIEW_URL}/auth` });
-    await sleep(3500);
+    await waitFor(() => client.eval(`return Boolean(document.querySelector('input[type="email"]'));`), 20000, 'Formulário de login');
+    await sleep(1000);
 
-    const loggedIn = await client.eval(`
-      const emailEl = document.querySelector('input[type="email"]');
-      const passEl = document.querySelector('input[type="password"]');
-      if (emailEl && passEl) {
-        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-        setter.call(emailEl, ${JSON.stringify(DEMO_EMAIL)});
-        emailEl.dispatchEvent(new Event('input', { bubbles: true }));
-        setter.call(passEl, ${JSON.stringify(DEMO_PASSWORD)});
-        passEl.dispatchEvent(new Event('input', { bubbles: true }));
-        const btn = Array.from(document.querySelectorAll('button')).find(b => /entrar|acessar|login/i.test(b.textContent || ''));
-        if (btn) btn.click();
-        return 'submitted';
-      }
-      return 'already_in';
-    `);
-    await sleep(4500);
+    await client.eval(`document.querySelector('input[type="email"]').focus();`);
+    await client.send('Input.insertText', { text: DEMO_EMAIL });
+    await sleep(150);
+    await client.eval(`document.querySelector('input[type="password"]').focus();`);
+    await client.send('Input.insertText', { text: DEMO_PASSWORD });
+    await sleep(200);
+    await client.eval(`document.querySelector('button[type="submit"]').click();`);
+    await waitFor(
+      () => client.eval(`return !location.pathname.includes('/auth') && (document.body?.innerText?.length || 0) > 100;`),
+      20000,
+      'Redirecionamento pós-login'
+    );
+    const loggedIn = 'authenticated';
 
-    // 2. Navegar ao paciente de demonstração e abrir aba Orçamentos -> Novo Orçamento
+    // 2. Navegar ao paciente de demonstração e abrir aba Orçamentos -> Editar Plano Demonstração V4.1.0
     await client.send('Page.navigate', { url: `${PREVIEW_URL}/pacientes?id=${DEMO_PATIENT_ID}` });
-    await sleep(4500);
+    await waitFor(
+      () => client.eval(`return Boolean(Array.from(document.querySelectorAll('[role="tab"]')).find(b => /or[cç]amentos/i.test(b.textContent || '')));`),
+      25000,
+      'Aba Orçamentos'
+    );
+    await client.eval(`
+      const tab = Array.from(document.querySelectorAll('[role="tab"]')).find(b => /or[cç]amentos/i.test(b.textContent || ''));
+      tab?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      tab?.click();
+    `);
+    await waitFor(
+      () => client.eval(`return Boolean(document.body?.innerText?.includes('Lentes em Resina + Clareamento'));`),
+      15000,
+      'Card do orçamento de demonstração'
+    );
 
     await client.eval(`
-      const tabs = Array.from(document.querySelectorAll('[role="tab"], button'));
-      const orcTab = tabs.find(t => /or[çc]amentos/i.test(t.textContent || ''));
-      if (orcTab) {
-        orcTab.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-        orcTab.click();
+      const cards = Array.from(document.querySelectorAll('div')).filter(d => d.innerText && d.innerText.includes('Lentes em Resina + Clareamento'));
+      for (const c of cards.reverse()) {
+        const btn = Array.from(c.querySelectorAll('button')).find(b => /editar/i.test(b.textContent || '') || /editar/i.test(b.getAttribute('title') || ''));
+        if (btn) { btn.click(); return true; }
       }
+      const anyEdit = Array.from(document.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Editar');
+      if (anyEdit) { anyEdit.click(); return true; }
+      return false;
     `);
-    await sleep(2000);
-
-    await client.eval(`
-      const btn = Array.from(document.querySelectorAll('button')).find(b => /novo or[çc]amento/i.test(b.textContent || ''));
-      if (btn) btn.click();
-    `);
-    await sleep(1500);
+    await waitFor(
+      () => client.eval(`return Boolean(document.querySelector('[data-testid="forma-valor-0"]'));`),
+      20000,
+      'ConstrutorPagamentoUniversal com data-testid="forma-valor-0"'
+    );
+    await sleep(400);
 
     // Helper para focar e ler um input pelo seletor
     const focusInput = async (selector) => {
@@ -615,12 +638,12 @@ async function runPart2RealBrowserTests() {
         el.focus();
         return document.activeElement === el;
       `);
-      await sleep(100);
+      await sleep(120);
       return ok;
     };
     const blurActive = async () => {
       await client.eval(`if (document.activeElement && document.activeElement.blur) document.activeElement.blur();`);
-      await sleep(150);
+      await sleep(180);
     };
     const getInputInfo = async (selector) => {
       return client.eval(`
@@ -636,23 +659,19 @@ async function runPart2RealBrowserTests() {
       `);
     };
 
-    // Adiciona um item manual no orçamento para termos o campo monetário do procedimento visível
-    await client.eval(`
-      const btnAdd = Array.from(document.querySelectorAll('button')).find(b => /adicionar item/i.test(b.textContent || ''));
-      if (btnAdd) btnAdd.click();
-    `);
-    await sleep(600);
-
-    // Marca o campo de valor do primeiro item para testes tecla-por-tecla
+    // Marca o primeiro CampoMoedaBRL do primeiro procedimento (item do orçamento) para testes tecla-por-tecla
     const itemInputReady = await client.eval(`
-      const inputs = Array.from(document.querySelectorAll('input[inputmode="decimal"]'));
+      const dlg = document.querySelector('[role="dialog"]');
+      const inputs = Array.from((dlg || document).querySelectorAll('input[inputmode="decimal"]'));
       if (inputs.length === 0) return false;
       inputs[0].setAttribute('data-e2e-item-val', '1');
       return true;
     `);
     assert(34, 'Renderização dos campos padronizados CampoMoedaBRL com inputMode="decimal" na Homologação', itemInputReady, `login=${loggedIn}`);
 
-    // === TESTES REAIS DE DIGITAÇÃO TECLA A TECLA NO CAMPO MONETÁRIO ===
+    // Salva o valor original do 1º item para restaurá-lo ao final dos testes de digitação no item
+    const origItemInfo = await getInputInfo('[data-e2e-item-val="1"]');
+    const origItemClean = (origItemInfo?.value || '5000').replace(/\./g, '').replace(/,00$/, '');
     // Teste #1 (Browser): Digitar 5000 -> blur -> "5.000,00"
     await focusInput('[data-e2e-item-val="1"]');
     await client.ctrlA();
@@ -792,21 +811,16 @@ async function runPart2RealBrowserTests() {
       `aposNumpad="${aposNumpad?.value}"`
     );
 
-    // === TESTES REAIS DE PERCENTUAIS, SINCRONIZAÇÃO, MODOS E BLOQUEIOS NO CONSTRUTOR DE PROPOSTAS ===
-    // Aplica modelo rápido "Entrada PIX + PIX Parcelado" (ou adiciona entrada + saldo)
-    await client.eval(`
-      const btnMod = Array.from(document.querySelectorAll('button')).find(b => /entrada.*parcelado|entrada.*pix/i.test(b.textContent || ''));
-      if (btnMod) {
-        btnMod.scrollIntoView({ block: 'center' });
-        btnMod.click();
-      }
-    `);
-    await sleep(600);
+    // Restaura o valor original do item para que o orçamento volte exatamente a R$ 5.000,00
+    await focusInput('[data-e2e-item-val="1"]');
+    await client.ctrlA();
+    await client.typeText(origItemClean || '5000');
+    await blurActive();
+    await sleep(300);
 
-    // Garante que existe forma-valor-0 e forma-percentual-0
-    const temConstrutor = await client.eval(`Boolean(document.querySelector('[data-testid="forma-percentual-0"]'))`);
+    // === TESTES REAIS DE PERCENTUAIS, SINCRONIZAÇÃO, MODOS E BLOQUEIOS NO CONSTRUTOR DE PROPOSTAS ===
+    const temConstrutor = await client.eval(`return Boolean(document.querySelector('[data-testid="forma-percentual-0"]'));`);
     if (!temConstrutor) {
-      // Expande a primeira proposta se estiver colapsada
       await client.eval(`
         const header = Array.from(document.querySelectorAll('div')).find(d => /op[çc][ãa]o 1/i.test(d.textContent || '') && d.className.includes('cursor-pointer'));
         if (header) header.click();
@@ -935,7 +949,7 @@ async function runPart2RealBrowserTests() {
     await blurActive();
     await sleep(200);
     const valExcedente = await getInputInfo('[data-testid="forma-valor-0"]');
-    const temBannerExcede = await client.eval(`/excede o total contratado/i.test(document.body.innerText)`);
+    const temBannerExcede = await client.eval(`return /excede o total contratado/i.test(document.body.innerText);`);
     assert(
       25,
       '[BROWSER REAL] Bloqueio visual e funcional de valor superior ao total ("6000" > "5.000,00")',
@@ -947,13 +961,73 @@ async function runPart2RealBrowserTests() {
     await client.eval(`document.querySelector('[data-testid="atalho-perc-0-100"]')?.click();`);
     await sleep(250);
     const val100Dom = await getInputInfo('[data-testid="forma-valor-0"]');
-    const forma2Existe = await client.eval(`Boolean(document.querySelector('[data-testid="forma-valor-1"]'))`);
-    const completaMsg = await client.eval(`/composi[çc][ãa]o financeira completa/i.test(document.body.innerText)`);
+    const forma2Existe = await client.eval(`return Boolean(document.querySelector('[data-testid="forma-valor-1"]'));`);
+    const completaMsg = await client.eval(`return /composi[çc][ãa]o financeira completa/i.test(document.body.innerText);`);
     assert(
       123,
       '[BROWSER REAL] Atalho 100% -> entrada R$ 5.000,00, zero parcelas zeradas e "Composição financeira completa"',
       val100Dom?.value === '5.000,00' && !forma2Existe && completaMsg,
       `val="${val100Dom?.value}", forma2Existe=${forma2Existe}, completa=${completaMsg}`
+    );
+
+    // Teste #29 (Browser): Restaurar 40% (R$ 2.000) + PIX Parcelado (R$ 3.000 em 4x), Salvar Orçamento, recarregar página e reabrir confirmando persistência!
+    await client.eval(`
+      const btnAddF = Array.from(document.querySelectorAll('button')).find(b => /adicionar forma/i.test(b.textContent || ''));
+      if (btnAddF) btnAddF.click();
+    `);
+    await sleep(250);
+    await client.eval(`document.querySelector('[data-testid="atalho-perc-0-40"]')?.click();`);
+    await sleep(250);
+    await client.eval(`
+      const dlg = document.querySelector('[role="dialog"]');
+      const btnSalvar = Array.from((dlg || document).querySelectorAll('button')).find(b => /salvar altera[çc][õo]es|atualizar or[çc]amento|salvar or[çc]amento/i.test(b.textContent || ''));
+      if (btnSalvar) { btnSalvar.scrollIntoView({ block: 'center' }); btnSalvar.click(); }
+    `);
+    await waitFor(
+      () => client.eval(`return !document.querySelector('[data-testid="forma-valor-0"]');`),
+      15000,
+      'Fechamento do modal após salvar orçamento'
+    );
+    await sleep(800);
+    // Recarrega a página completamente e reabre o orçamento salvo
+    await client.send('Page.navigate', { url: `${PREVIEW_URL}/pacientes?id=${DEMO_PATIENT_ID}` });
+    await waitFor(
+      () => client.eval(`return Boolean(Array.from(document.querySelectorAll('[role="tab"]')).find(b => /or[cç]amentos/i.test(b.textContent || '')));`),
+      25000,
+      'Aba Orçamentos após reload'
+    );
+    await client.eval(`
+      const tab = Array.from(document.querySelectorAll('[role="tab"]')).find(b => /or[cç]amentos/i.test(b.textContent || ''));
+      tab?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      tab?.click();
+    `);
+    await waitFor(
+      () => client.eval(`return Boolean(document.body?.innerText?.includes('Lentes em Resina + Clareamento'));`),
+      15000,
+      'Card orçamento após reload'
+    );
+    await client.eval(`
+      const cards = Array.from(document.querySelectorAll('div')).filter(d => d.innerText && d.innerText.includes('Lentes em Resina + Clareamento'));
+      for (const c of cards.reverse()) {
+        const btn = Array.from(c.querySelectorAll('button')).find(b => /editar/i.test(b.textContent || '') || /editar/i.test(b.getAttribute('title') || ''));
+        if (btn) { btn.click(); return true; }
+      }
+      return false;
+    `);
+    await waitFor(
+      () => client.eval(`return Boolean(document.querySelector('[data-testid="forma-valor-0"]'));`),
+      20000,
+      'Reabertura do orçamento salvo'
+    );
+    await sleep(300);
+    const valReaberto0 = await getInputInfo('[data-testid="forma-valor-0"]');
+    const percReaberto0 = await getInputInfo('[data-testid="forma-percentual-0"]');
+    const valReaberto1 = await getInputInfo('[data-testid="forma-valor-1"]');
+    assert(
+      29,
+      '[BROWSER REAL] Salvar, recarregar página e reabrir orçamento preservando 40% (R$ 2.000,00) + saldo R$ 3.000,00',
+      valReaberto0?.value === '2.000,00' && percReaberto0?.value === '40' && valReaberto1?.value === '3.000,00',
+      `reaberto: ent="${valReaberto0?.value}" (${percReaberto0?.value}%), saldo="${valReaberto1?.value}"`
     );
 
     // Teste #11 e #35 (Mobile 390x844): responsividade, zero overflow e inputMode="decimal"
