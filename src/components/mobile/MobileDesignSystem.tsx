@@ -359,7 +359,7 @@ export const CompactToggleRow: React.FC<CompactToggleRowProps> = ({
               title="Ver explicação"
               style={{ minHeight: '28px', minWidth: '28px' }}
               className={cn(
-                'h-7 w-7 rounded-full inline-flex items-center justify-center shrink-0 transition-colors',
+                '!min-h-0 h-7 w-7 rounded-full inline-flex items-center justify-center shrink-0 transition-colors',
                 isWarm
                   ? infoOpen
                     ? 'bg-[#E9DCC5] text-[#231E18]'
