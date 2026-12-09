@@ -617,7 +617,7 @@ export const ConstrutorPagamentoUniversal: React.FC<ConstrutorPagamentoUniversal
                       onClick={() => emitirProposta(preencherSaldoRestanteNaForma(proposta, forma.id), false)}
                       className="h-7 px-2 text-[10.5px] text-primary border-primary/40"
                     >
-                      Preencher saldo
+                      Preencher saldo restante
                     </Button>
                   )}
                   {!bloqueada && proposta.formas.length > 1 && (
