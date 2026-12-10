@@ -123,8 +123,8 @@
     @apply leading-relaxed;
   }
 
-  /* Garantir que botões sejam acessíveis no mobile (sem deformar switches e checkboxes) */
-  button:not([role="switch"]):not([role="checkbox"]) {
+  /* Garantir que botões sejam acessíveis no mobile (especificidade 0 via :where para não sobrescrever utilitários Tailwind) */
+  :where(button:not([role="switch"]):not([role="checkbox"])) {
     @apply min-h-[44px] sm:min-h-[40px];
   }
 
@@ -142,10 +142,12 @@
     @apply p-4 sm:p-6;
   }
 
-  /* Garantir que inputs textuais sejam responsivos sem deformar checkbox/radio */
-  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
-  textarea,
-  select {
+  /* Garantir que inputs textuais sejam responsivos sem sobrescrever larguras/alturas Tailwind explícitas (w-16, w-20, h-9, etc.) */
+  :where(
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+    textarea,
+    select
+  ) {
     @apply w-full min-h-[44px] sm:min-h-[40px];
   }
 }

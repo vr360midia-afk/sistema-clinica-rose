@@ -6,6 +6,9 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
+import { OrcamentoItemRow } from '@/components/orcamentos/OrcamentoItemRow';
+import { OrcamentoResumoFinanceiroCard, OrcamentoResumoCompactoBar } from '@/components/orcamentos/OrcamentoResumoFinanceiroCard';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { ClipboardList, Plus, Trash2, Ban, MessageCircle, Check, X, Handshake, FileText, Pencil, FileSignature, Sparkles, CalendarDays, Link as LinkIcon, Layers, CreditCard, Wallet, CheckCircle2, RefreshCw, Search, ChevronsUpDown, Calculator, Eye, DollarSign, Lock, AlertCircle, AlertTriangle, Clock, Download, ExternalLink, ShieldCheck, Loader2, Gift, MoreVertical, ChevronDown, ChevronUp } from 'lucide-react';
 import { resolverEstadoFluxoContratual } from '@/utils/contratoStatusOficial';
@@ -3107,7 +3110,7 @@ const PatientOrcamentos = ({ patient }: Props) => {
         }}
       />
 
-      <Dialog
+      <Sheet
         open={open}
         onOpenChange={(nextOpen) => {
           if (!nextOpen) {
@@ -3137,28 +3140,49 @@ const PatientOrcamentos = ({ patient }: Props) => {
           setOpen(nextOpen);
         }}
       >
-        <DialogContent
-          position="center"
-          mobileFullScreen
-          className="sm:max-w-2xl"
+        <SheetContent
+          side="right"
+          data-testid="drawer-orcamento"
+          className="w-full max-w-full sm:w-[96vw] sm:max-w-[96vw] lg:w-[90vw] lg:max-w-[1280px] xl:w-[86vw] xl:max-w-[1440px] h-[100dvh] max-h-[100dvh] p-0 gap-0 border-l border-border/80 bg-background flex flex-col overflow-hidden"
         >
-          {/* Cabeçalho compacto fixo + Navegação em 3 etapas no mobile */}
-          <div className="px-4 sm:px-6 pt-3.5 pb-2.5 border-b border-border/80 bg-card shrink-0 space-y-2.5">
-            <DialogHeader className="text-left pr-9">
-              <DialogTitle className="text-base sm:text-lg font-bold">
-                {editingId ? 'Editar orçamento' : 'Novo orçamento'}
-              </DialogTitle>
-            </DialogHeader>
+          {/* Cabeçalho fixo + Navegação unificada em 3 etapas (Desktop, Tablet e Mobile) */}
+          <div className="px-3.5 sm:px-6 pt-[max(0.875rem,env(safe-area-inset-top))] pb-3 border-b border-border/80 bg-card shrink-0 space-y-3">
+            <SheetHeader className="text-left pr-10 space-y-0.5">
+              <SheetTitle className="text-base sm:text-lg font-bold flex flex-wrap items-center gap-2">
+                <span>{editingId ? 'Editar orçamento' : 'Novo orçamento'}</span>
+                {patient?.nome && (
+                  <span className="text-xs font-medium text-muted-foreground truncate max-w-[260px] sm:max-w-md">
+                    • {patient.nome}
+                  </span>
+                )}
+              </SheetTitle>
+            </SheetHeader>
 
-            {/* Indicador e navegação rápida das 3 etapas no mobile (preserva todos os dados entre etapas) */}
-            <div
+            {/* Stepper unificado de 3 etapas — acessível em todas as resoluções preservando 100% dos dados */}
+            <nav
+              aria-label="Etapas do orçamento"
               data-testid="stepper-orcamento-mobile"
-              className="grid grid-cols-3 gap-1 sm:hidden"
+              className="grid grid-cols-3 gap-1.5 sm:gap-2"
             >
               {[
-                { n: 1 as const, label: '1. Itens' },
-                { n: 2 as const, label: '2. Pagamento' },
-                { n: 3 as const, label: '3. Revisão' },
+                {
+                  n: 1 as const,
+                  labelCurto: '1. Itens',
+                  labelCompleto: '1. Procedimentos',
+                  meta: `${itens.length}`,
+                },
+                {
+                  n: 2 as const,
+                  labelCurto: '2. Pagamento',
+                  labelCompleto: '2. Condições de pagamento',
+                  meta: ocultarValorTotal ? 'Indep.' : `${propostasV3.length}`,
+                },
+                {
+                  n: 3 as const,
+                  labelCurto: '3. Revisão',
+                  labelCompleto: '3. Revisão e salvar',
+                  meta: null,
+                },
               ].map((st) => {
                 const ativo = etapaCriacaoMobile === st.n;
                 const concluida = etapaCriacaoMobile > st.n;
@@ -3167,748 +3191,1004 @@ const PatientOrcamentos = ({ patient }: Props) => {
                     key={st.n}
                     type="button"
                     data-testid={`etapa-orcamento-${st.n}`}
+                    aria-current={ativo ? 'step' : undefined}
                     onClick={() => setEtapaCriacaoMobile(st.n)}
-                    style={{ minHeight: '36px' }}
-                    className={`h-9 rounded-lg px-2 text-[11px] font-semibold border transition-colors truncate ${
+                    className={`h-9 sm:h-10 min-h-0 rounded-xl px-2 sm:px-3 text-[11px] sm:text-xs font-semibold border transition-all flex items-center justify-center gap-1.5 min-w-0 ${
                       ativo
-                        ? 'bg-primary text-primary-foreground border-primary'
+                        ? 'bg-primary text-primary-foreground border-primary shadow-sm'
                         : concluida
-                          ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
-                          : 'bg-muted/30 text-muted-foreground border-border/70'
+                          ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/35 hover:bg-emerald-500/15'
+                          : 'bg-muted/35 text-muted-foreground border-border/70 hover:bg-muted/60 hover:text-foreground'
                     }`}
                   >
-                    {st.label}
+                    {concluida && <Check className="h-3.5 w-3.5 shrink-0 hidden sm:inline" />}
+                    <span className="sm:hidden truncate">{st.labelCurto}</span>
+                    <span className="hidden sm:inline truncate">{st.labelCompleto}</span>
+                    {st.meta !== null && (
+                      <span
+                        className={`hidden md:inline-flex items-center justify-center rounded-full px-1.5 py-0.2 text-[10px] font-bold shrink-0 ${
+                          ativo
+                            ? 'bg-primary-foreground/20 text-primary-foreground'
+                            : 'bg-background/80 text-foreground border border-border/60'
+                        }`}
+                      >
+                        {st.meta}
+                      </span>
+                    )}
                   </button>
                 );
               })}
-            </div>
+            </nav>
           </div>
 
-          {/* Área ÚNICA de rolagem principal */}
-          <div className="flex-1 overflow-y-auto overscroll-contain px-4 sm:px-6 py-3.5 space-y-4">
-            {isOrcamentoInteligenteEnabled() && statusEdicao !== 'aprovado' && (
-              <div className={`space-y-3 ${etapaCriacaoMobile === 3 ? 'hidden sm:block' : ''}`}>
-                {/* Seletor claro: Criar manualmente vs Criar por texto ou áudio (Seção 8) */}
-                <div
-                  data-testid="seletor-modo-criacao-orcamento"
-                  className="grid grid-cols-2 gap-1.5 rounded-xl border border-border bg-muted/30 p-1"
-                >
-                  <button
-                    type="button"
-                    data-testid="modo-criacao-manual"
-                    onClick={() => {
-                      setModoCriacaoModal('manual');
-                      setPendenteSubstituirInteligente(null);
-                    }}
-                    className={`flex items-center justify-center gap-1.5 rounded-lg py-2 px-3 text-xs font-semibold transition-all min-h-[38px] ${modoCriacaoModal === 'manual'
-                      ? 'bg-background text-foreground shadow-sm border border-border/70'
-                      : 'text-muted-foreground hover:text-foreground'
-                      }`}
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                    Criar manualmente
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="modo-criacao-inteligente"
-                    onClick={() => setModoCriacaoModal('inteligente')}
-                    className={`flex items-center justify-center gap-1.5 rounded-lg py-2 px-3 text-xs font-semibold transition-all min-h-[38px] ${modoCriacaoModal === 'inteligente'
-                      ? 'bg-primary text-primary-foreground shadow-sm'
-                      : 'text-muted-foreground hover:text-foreground'
-                      }`}
-                  >
-                    <Sparkles className="h-3.5 w-3.5" />
-                    Criar por texto ou áudio
-                  </button>
-                </div>
-
-                {pendenteSubstituirInteligente && (
-                  <div
-                    data-testid="confirmacao-substituir-propostas"
-                    className="rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 space-y-2 text-xs text-amber-900 dark:text-amber-200"
-                  >
-                    <p className="font-semibold">
-                      Você já possui {propostasV3.length} proposta(s) configurada(s) neste orçamento. Deseja substituir pelas {pendenteSubstituirInteligente.propostas.length} nova(s) proposta(s) interpretada(s)?
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                      <Button
-                        type="button"
-                        size="sm"
-                        data-testid="btn-confirmar-substituir-propostas"
-                        onClick={() => {
-                          aplicarResultadoInteligenteNoFormulario(pendenteSubstituirInteligente);
-                          setModoCriacaoModal('manual');
-                        }}
-                        className="h-8 text-xs bg-amber-600 hover:bg-amber-700 text-white"
-                      >
-                        Sim, substituir propostas
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() => setPendenteSubstituirInteligente(null)}
-                        className="h-8 text-xs"
-                      >
-                        Cancelar e manter atuais
-                      </Button>
-                    </div>
-                  </div>
-                )}
-
-                {modoCriacaoModal === 'inteligente' && (
-                  <OrcamentoInteligentePanel
-                    valorAtualOrcamentoCentavos={totalCentavos}
-                    descontoAtualCentavos={descontoCentavos}
-                    itensAtuais={itens}
-                    propostasAtuais={propostasV3}
-                    propostaAtivaId={propostaPadraoIdV3}
-                    procedimentosCatalogo={procedimentosAtivos}
-                    somenteLeitura={statusEdicao === 'aprovado'}
-                    resolverContaPadrao={(meio) => {
-                      if (meio === 'parceria' || !obterResolucaoPadraoParaMeio) {
-                        return { id: null, nome: null };
-                      }
-                      const resV4 = obterResolucaoPadraoParaMeio(meio);
-                      const conta = (contasFinanceirasV4Ativas || []).find(
-                        (c) => c.id === resV4?.contaRecebimentoId && c.ativa
-                      );
-                      return conta ? { id: conta.id, nome: conta.nome } : { id: null, nome: null };
-                    }}
-                    onAplicarConfiguracao={(res: ResultadoInterpretacaoInteligente) => {
-                      if (!res.validoParaAplicar || res.propostas.length === 0) return;
-                      const jaTemPropostasConfiguradas =
-                        res.modoAplicado !== 'alterar' &&
-                        Boolean(editingId) &&
-                        propostasV3.length > 0 &&
-                        totalCentavos > 0;
-
-                      if (jaTemPropostasConfiguradas) {
-                        setPendenteSubstituirInteligente(res);
-                        return;
-                      }
-
-                      aplicarResultadoInteligenteNoFormulario(res);
-                    }}
-                    onEditarManualmente={() => {
-                      setModoCriacaoModal('manual');
-                      comboboxProcedimentoRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                    }}
-                  />
-                )}
-              </div>
-            )}
-
-            {/* ETAPA 1 (Mobile) / Seção 1 (Desktop): Tratamento, Procedimentos e Valores */}
-            <div className={`space-y-3.5 ${etapaCriacaoMobile !== 1 ? 'hidden sm:block' : ''}`} data-testid="secao-etapa-1-procedimentos">
-            <div className="space-y-1.5">
-              <Label>Título</Label>
-              <Input value={titulo} onChange={(e) => setTitulo(e.target.value)} maxLength={120} />
-            </div>
-
-            {/* Combobox Pesquisável com Busca em Tempo Real e Rolagem Nativa (sem conflito com Dialog) */}
-            <div className="space-y-1.5 relative" ref={comboboxProcedimentoRef}>
-              <div className="flex items-center justify-between">
-                <Label className="text-sm font-medium">Adicionar procedimento</Label>
-                <span className="text-[11px] text-muted-foreground font-normal">
-                  {procedimentosAtivos.length} pré-cadastrado{procedimentosAtivos.length === 1 ? '' : 's'}
-                </span>
-              </div>
-
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
-                <Input
-                  ref={inputBuscaProcedimentoRef}
-                  placeholder="Digite o nome do procedimento (ex: canal, resina, limpeza)..."
-                  value={buscaProcedimento}
-                  onChange={(e) => {
-                    setBuscaProcedimento(e.target.value);
-                    setOpenBuscaProcedimento(true);
-                    setSelectedProcedimentoIndex(0);
-                  }}
-                  onFocus={() => {
-                    setOpenBuscaProcedimento(true);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'ArrowDown') {
-                      e.preventDefault();
-                      setOpenBuscaProcedimento(true);
-                      setSelectedProcedimentoIndex((prev) =>
-                        Math.min(prev + 1, Math.max(0, procedimentosFiltrados.length - 1))
-                      );
-                    } else if (e.key === 'ArrowUp') {
-                      e.preventDefault();
-                      setSelectedProcedimentoIndex((prev) => Math.max(0, prev - 1));
-                    } else if (e.key === 'Enter') {
-                      e.preventDefault();
-                      if (procedimentosFiltrados.length > 0) {
-                        const idx = Math.min(
-                          selectedProcedimentoIndex,
-                          procedimentosFiltrados.length - 1
-                        );
-                        const p = procedimentosFiltrados[idx] || procedimentosFiltrados[0];
-                        if (p) {
-                          addProcedimento(p.id);
-                          setBuscaProcedimento('');
-                          setOpenBuscaProcedimento(false);
-                          toast.success(`Procedimento "${p.nome}" adicionado!`);
-                        }
-                      } else if (buscaProcedimento.trim()) {
-                        setItens((prev) => [
-                          ...prev,
-                          { nome: buscaProcedimento.trim(), quantidade: 1, valor: 0 },
-                        ]);
-                        const nomeAdicionado = buscaProcedimento.trim();
-                        setBuscaProcedimento('');
-                        setOpenBuscaProcedimento(false);
-                        toast.success(`"${nomeAdicionado}" adicionado como item manual!`);
-                      }
-                    } else if (e.key === 'Escape') {
-                      setOpenBuscaProcedimento(false);
-                    }
-                  }}
-                  className="pl-9 pr-16 h-10 text-sm bg-background border-input focus-visible:ring-1 focus-visible:ring-primary"
-                />
-
-                <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
-                  {buscaProcedimento && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground"
-                      onClick={() => {
-                        setBuscaProcedimento('');
-                        setSelectedProcedimentoIndex(0);
-                        inputBuscaProcedimentoRef.current?.focus();
-                      }}
-                      title="Limpar busca"
+          {/* Área ÚNICA de rolagem vertical (sem rolagem horizontal) com coluna lateral de resumo em telas xl+ */}
+          <div
+            data-testid="conteudo-scroll-drawer-orcamento"
+            className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-3.5 sm:px-6 py-4"
+          >
+            <div className="mx-auto w-full max-w-[1360px] xl:grid xl:grid-cols-12 xl:gap-6 xl:items-start">
+              {/* Coluna principal da etapa ativa */}
+              <div className="xl:col-span-8 min-w-0 space-y-4">
+                {isOrcamentoInteligenteEnabled() && statusEdicao !== 'aprovado' && etapaCriacaoMobile !== 3 && (
+                  <div className="space-y-3">
+                    {/* Seletor claro: Criar manualmente vs Criar por texto ou áudio */}
+                    <div
+                      data-testid="seletor-modo-criacao-orcamento"
+                      className="grid grid-cols-2 gap-1.5 rounded-xl border border-border bg-muted/30 p-1"
                     >
-                      <X className="h-3.5 w-3.5" />
-                    </Button>
-                  )}
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground"
-                    onClick={() => {
-                      setOpenBuscaProcedimento((prev) => !prev);
-                      inputBuscaProcedimentoRef.current?.focus();
-                    }}
-                    title={openBuscaProcedimento ? 'Fechar lista' : 'Abrir lista'}
-                  >
-                    <ChevronsUpDown className="h-4 w-4 opacity-70" />
-                  </Button>
-                </div>
-              </div>
+                      <button
+                        type="button"
+                        data-testid="modo-criacao-manual"
+                        onClick={() => {
+                          setModoCriacaoModal('manual');
+                          setPendenteSubstituirInteligente(null);
+                        }}
+                        className={`flex items-center justify-center gap-1.5 rounded-lg py-2 px-2.5 text-xs font-semibold transition-all min-h-[38px] ${
+                          modoCriacaoModal === 'manual'
+                            ? 'bg-background text-foreground shadow-sm border border-border/70'
+                            : 'text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        <Pencil className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">Criar manualmente</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="modo-criacao-inteligente"
+                        onClick={() => setModoCriacaoModal('inteligente')}
+                        className={`flex items-center justify-center gap-1.5 rounded-lg py-2 px-2.5 text-xs font-semibold transition-all min-h-[38px] ${
+                          modoCriacaoModal === 'inteligente'
+                            ? 'bg-primary text-primary-foreground shadow-sm'
+                            : 'text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">Preenchimento inteligente</span>
+                      </button>
+                    </div>
 
-              {/* Dropdown renderizado DIRETAMENTE dentro do Dialog (sem Portal, sem foco travado, com scroll fluido nativo) */}
-              {openBuscaProcedimento && (
-                <div className="absolute left-0 right-0 top-full mt-1.5 z-50 bg-popover rounded-lg border border-border shadow-2xl overflow-hidden animate-in fade-in-0 zoom-in-95">
-                  <div className="px-3 py-1.5 border-b border-border bg-muted/40 flex items-center justify-between text-[11px] text-muted-foreground">
-                    <span>
-                      {procedimentosFiltrados.length === 1
-                        ? '1 procedimento encontrado'
-                        : `${procedimentosFiltrados.length} procedimentos encontrados`}
-                    </span>
-                    <span className="text-[10px] text-primary hidden sm:inline">
-                      ↑↓ navega • Enter seleciona • Esc fecha
-                    </span>
-                  </div>
-
-                  <div
-                    className="max-h-60 sm:max-h-72 overflow-y-auto divide-y divide-border/40 overscroll-contain"
-                    tabIndex={-1}
-                  >
-                    {procedimentosFiltrados.length === 0 ? (
-                      <div className="p-4 text-center space-y-2">
-                        <p className="text-xs text-muted-foreground">
-                          Nenhum procedimento encontrado para{' '}
-                          <strong className="text-foreground">"{buscaProcedimento}"</strong>.
+                    {pendenteSubstituirInteligente && (
+                      <div
+                        data-testid="confirmacao-substituir-propostas"
+                        className="rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 space-y-2 text-xs text-amber-900 dark:text-amber-200"
+                      >
+                        <p className="font-semibold">
+                          Você já possui {propostasV3.length} proposta(s) configurada(s) neste orçamento. Deseja substituir pelas {pendenteSubstituirInteligente.propostas.length} nova(s) proposta(s) interpretada(s)?
                         </p>
-                        {buscaProcedimento.trim() && (
+                        <div className="flex flex-wrap gap-2">
+                          <Button
+                            type="button"
+                            size="sm"
+                            data-testid="btn-confirmar-substituir-propostas"
+                            onClick={() => {
+                              aplicarResultadoInteligenteNoFormulario(pendenteSubstituirInteligente);
+                              setModoCriacaoModal('manual');
+                            }}
+                            className="h-8 min-h-0 text-xs bg-amber-600 hover:bg-amber-700 text-white"
+                          >
+                            Sim, substituir propostas
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setPendenteSubstituirInteligente(null)}
+                            className="h-8 min-h-0 text-xs"
+                          >
+                            Cancelar e manter atuais
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+
+                    {modoCriacaoModal === 'inteligente' && (
+                      <OrcamentoInteligentePanel
+                        valorAtualOrcamentoCentavos={totalCentavos}
+                        descontoAtualCentavos={descontoCentavos}
+                        itensAtuais={itens}
+                        propostasAtuais={propostasV3}
+                        propostaAtivaId={propostaPadraoIdV3}
+                        procedimentosCatalogo={procedimentosAtivos}
+                        somenteLeitura={statusEdicao === 'aprovado'}
+                        resolverContaPadrao={(meio) => {
+                          if (meio === 'parceria' || !obterResolucaoPadraoParaMeio) {
+                            return { id: null, nome: null };
+                          }
+                          const resV4 = obterResolucaoPadraoParaMeio(meio);
+                          const conta = (contasFinanceirasV4Ativas || []).find(
+                            (c) => c.id === resV4?.contaRecebimentoId && c.ativa
+                          );
+                          return conta ? { id: conta.id, nome: conta.nome } : { id: null, nome: null };
+                        }}
+                        onAplicarConfiguracao={(res: ResultadoInterpretacaoInteligente) => {
+                          if (!res.validoParaAplicar || res.propostas.length === 0) return;
+                          const jaTemPropostasConfiguradas =
+                            res.modoAplicado !== 'alterar' &&
+                            Boolean(editingId) &&
+                            propostasV3.length > 0 &&
+                            totalCentavos > 0;
+
+                          if (jaTemPropostasConfiguradas) {
+                            setPendenteSubstituirInteligente(res);
+                            return;
+                          }
+
+                          aplicarResultadoInteligenteNoFormulario(res);
+                        }}
+                        onEditarManualmente={() => {
+                          setModoCriacaoModal('manual');
+                          setEtapaCriacaoMobile(1);
+                          comboboxProcedimentoRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        }}
+                      />
+                    )}
+                  </div>
+                )}
+
+                {/* ETAPA 1: Procedimentos, quantidades, valores, bônus, subtotal e desconto */}
+                {etapaCriacaoMobile === 1 && (
+                  <div className="space-y-4 min-w-0" data-testid="secao-etapa-1-procedimentos">
+                    {/* Título do orçamento */}
+                    <div className="space-y-1.5">
+                      <Label htmlFor="orcamento-titulo-input" className="text-xs sm:text-sm font-semibold">
+                        Título do orçamento
+                      </Label>
+                      <Input
+                        id="orcamento-titulo-input"
+                        data-testid="orcamento-titulo-input"
+                        value={titulo}
+                        onChange={(e) => setTitulo(e.target.value)}
+                        maxLength={120}
+                        placeholder="Ex.: Plano de Tratamento Estético"
+                        className="h-10 text-sm"
+                      />
+                    </div>
+
+                    {/* Busca de procedimentos pré-cadastrados + Adição manual */}
+                    <div className="space-y-2 relative min-w-0" ref={comboboxProcedimentoRef}>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <Label className="text-xs sm:text-sm font-semibold">Adicionar procedimento</Label>
+                        <span className="text-[11px] text-muted-foreground font-normal">
+                          {procedimentosAtivos.length} pré-cadastrado{procedimentosAtivos.length === 1 ? '' : 's'}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-col sm:flex-row gap-2 min-w-0">
+                        <div className="relative flex-1 min-w-0">
+                          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
+                          <Input
+                            ref={inputBuscaProcedimentoRef}
+                            placeholder="Buscar procedimento cadastrado (ex: lentes, clareamento, canal)..."
+                            value={buscaProcedimento}
+                            onChange={(e) => {
+                              setBuscaProcedimento(e.target.value);
+                              setOpenBuscaProcedimento(true);
+                              setSelectedProcedimentoIndex(0);
+                            }}
+                            onFocus={() => {
+                              setOpenBuscaProcedimento(true);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'ArrowDown') {
+                                e.preventDefault();
+                                setOpenBuscaProcedimento(true);
+                                setSelectedProcedimentoIndex((prev) =>
+                                  Math.min(prev + 1, Math.max(0, procedimentosFiltrados.length - 1))
+                                );
+                              } else if (e.key === 'ArrowUp') {
+                                e.preventDefault();
+                                setSelectedProcedimentoIndex((prev) => Math.max(0, prev - 1));
+                              } else if (e.key === 'Enter') {
+                                e.preventDefault();
+                                if (procedimentosFiltrados.length > 0) {
+                                  const idx = Math.min(
+                                    selectedProcedimentoIndex,
+                                    procedimentosFiltrados.length - 1
+                                  );
+                                  const p = procedimentosFiltrados[idx] || procedimentosFiltrados[0];
+                                  if (p) {
+                                    addProcedimento(p.id);
+                                    setBuscaProcedimento('');
+                                    setOpenBuscaProcedimento(false);
+                                    toast.success(`Procedimento "${p.nome}" adicionado!`);
+                                  }
+                                } else if (buscaProcedimento.trim()) {
+                                  setItens((prev) => [
+                                    ...prev,
+                                    { nome: buscaProcedimento.trim(), quantidade: 1, valor: 0 },
+                                  ]);
+                                  const nomeAdicionado = buscaProcedimento.trim();
+                                  setBuscaProcedimento('');
+                                  setOpenBuscaProcedimento(false);
+                                  toast.success(`"${nomeAdicionado}" adicionado como item manual!`);
+                                }
+                              } else if (e.key === 'Escape') {
+                                setOpenBuscaProcedimento(false);
+                              }
+                            }}
+                            className="pl-9 pr-16 h-10 text-sm bg-background border-input focus-visible:ring-1 focus-visible:ring-primary"
+                          />
+
+                          <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+                            {buscaProcedimento && (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                className="h-7 w-7 min-h-0 p-0 text-muted-foreground hover:text-foreground"
+                                onClick={() => {
+                                  setBuscaProcedimento('');
+                                  setSelectedProcedimentoIndex(0);
+                                  inputBuscaProcedimentoRef.current?.focus();
+                                }}
+                                title="Limpar busca"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </Button>
+                            )}
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              className="h-7 w-7 min-h-0 p-0 text-muted-foreground hover:text-foreground"
+                              onClick={() => {
+                                setOpenBuscaProcedimento((prev) => !prev);
+                                inputBuscaProcedimentoRef.current?.focus();
+                              }}
+                              title={openBuscaProcedimento ? 'Fechar lista' : 'Abrir lista'}
+                            >
+                              <ChevronsUpDown className="h-4 w-4 opacity-70" />
+                            </Button>
+                          </div>
+                        </div>
+
+                        <Button
+                          type="button"
+                          variant="outline"
+                          data-testid="btn-adicionar-item-manual"
+                          className="h-10 shrink-0 gap-1.5 font-semibold"
+                          onClick={addItemManual}
+                        >
+                          <Plus className="h-4 w-4" />
+                          <span>Adicionar manual</span>
+                        </Button>
+                      </div>
+
+                      {/* Dropdown de catálogo de procedimentos */}
+                      {openBuscaProcedimento && (
+                        <div className="absolute left-0 right-0 top-full mt-1.5 z-50 bg-popover rounded-xl border border-border shadow-2xl overflow-hidden animate-in fade-in-0 zoom-in-95">
+                          <div className="px-3 py-1.5 border-b border-border bg-muted/40 flex items-center justify-between text-[11px] text-muted-foreground">
+                            <span>
+                              {procedimentosFiltrados.length === 1
+                                ? '1 procedimento encontrado'
+                                : `${procedimentosFiltrados.length} procedimentos encontrados`}
+                            </span>
+                            <span className="text-[10px] text-primary hidden sm:inline">
+                              ↑↓ navega • Enter seleciona • Esc fecha
+                            </span>
+                          </div>
+
+                          <div
+                            className="max-h-60 sm:max-h-72 overflow-y-auto divide-y divide-border/40 overscroll-contain"
+                            tabIndex={-1}
+                          >
+                            {procedimentosFiltrados.length === 0 ? (
+                              <div className="p-4 text-center space-y-2">
+                                <p className="text-xs text-muted-foreground">
+                                  Nenhum procedimento encontrado para{' '}
+                                  <strong className="text-foreground">"{buscaProcedimento}"</strong>.
+                                </p>
+                                {buscaProcedimento.trim() && (
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    className="text-xs gap-1.5 border-dashed"
+                                    onClick={() => {
+                                      setItens((prev) => [
+                                        ...prev,
+                                        { nome: buscaProcedimento.trim(), quantidade: 1, valor: 0 },
+                                      ]);
+                                      const nome = buscaProcedimento.trim();
+                                      setBuscaProcedimento('');
+                                      setOpenBuscaProcedimento(false);
+                                      toast.success(`"${nome}" adicionado como item manual!`);
+                                    }}
+                                  >
+                                    <Plus className="h-3.5 w-3.5" /> Adicionar "{buscaProcedimento.trim()}" como item manual
+                                  </Button>
+                                )}
+                              </div>
+                            ) : (
+                              procedimentosFiltrados.map((p, index) => {
+                                const isSelected = index === selectedProcedimentoIndex;
+                                return (
+                                  <button
+                                    key={p.id}
+                                    ref={(el) => {
+                                      itemRefs.current[index] = el;
+                                    }}
+                                    type="button"
+                                    onMouseEnter={() => setSelectedProcedimentoIndex(index)}
+                                    onClick={() => {
+                                      addProcedimento(p.id);
+                                      setBuscaProcedimento('');
+                                      setOpenBuscaProcedimento(false);
+                                      toast.success(`Procedimento "${p.nome}" adicionado!`);
+                                    }}
+                                    className={`w-full text-left px-3.5 py-2.5 transition-colors flex items-center justify-between gap-3 group focus:outline-none ${
+                                      isSelected
+                                        ? 'bg-accent/90 text-accent-foreground'
+                                        : 'hover:bg-accent/60'
+                                    }`}
+                                  >
+                                    <div className="flex-1 min-w-0">
+                                      <div
+                                        className={`text-xs sm:text-sm font-medium truncate ${
+                                          isSelected ? 'text-primary' : 'text-foreground'
+                                        }`}
+                                      >
+                                        {p.nome}
+                                      </div>
+                                      <div className="flex items-center gap-2 mt-0.5">
+                                        {p.categoria && (
+                                          <span className="text-[10px] text-muted-foreground capitalize bg-muted/80 px-1.5 py-0.2 rounded border border-border/50">
+                                            {p.categoria}
+                                          </span>
+                                        )}
+                                        {p.duracaoMinutos && (
+                                          <span className="text-[10px] text-muted-foreground">
+                                            ⏱ {p.duracaoMinutos} min
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+                                    <div className="text-right shrink-0">
+                                      <span className="text-xs sm:text-sm font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 rounded border border-emerald-200 dark:border-emerald-800">
+                                        {formatMoney(p.preco)}
+                                      </span>
+                                    </div>
+                                  </button>
+                                );
+                              })
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Lista de procedimentos adicionados — estrutura proporcional sem cortes */}
+                    <div className="space-y-2 min-w-0" data-testid="lista-itens-orcamento">
+                      {itens.length > 0 && (
+                        <div className="hidden lg:grid lg:grid-cols-[minmax(0,1fr)_104px_148px_auto] lg:gap-3 px-3 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                          <span>Procedimento</span>
+                          <span className="text-center">Qtd</span>
+                          <span className="text-right">Valor unitário</span>
+                          <span className="text-right pr-1 min-w-[116px]">Ações</span>
+                        </div>
+                      )}
+
+                      {itens.length === 0 ? (
+                        <div className="rounded-xl border border-dashed border-border/80 bg-muted/20 p-5 text-center space-y-2">
+                          <p className="text-xs sm:text-sm text-muted-foreground">
+                            Nenhum procedimento adicionado ainda. Busque no catálogo acima ou adicione um item manual.
+                          </p>
                           <Button
                             type="button"
                             variant="outline"
                             size="sm"
-                            className="text-xs gap-1.5 border-dashed"
-                            onClick={() => {
-                              setItens((prev) => [
-                                ...prev,
-                                { nome: buscaProcedimento.trim(), quantidade: 1, valor: 0 },
-                              ]);
-                              const nome = buscaProcedimento.trim();
-                              setBuscaProcedimento('');
-                              setOpenBuscaProcedimento(false);
-                              toast.success(`"${nome}" adicionado como item manual!`);
-                            }}
+                            onClick={addItemManual}
+                            className="gap-1.5"
                           >
-                            <Plus className="h-3.5 w-3.5" /> Adicionar "{buscaProcedimento.trim()}" como item manual
+                            <Plus className="h-3.5 w-3.5" /> Adicionar primeiro procedimento
                           </Button>
-                        )}
+                        </div>
+                      ) : (
+                        itens.map((i, idx) => (
+                          <OrcamentoItemRow
+                            key={idx}
+                            item={i}
+                            index={idx}
+                            onChangeNome={(nome) =>
+                              setItens((prev) =>
+                                prev.map((x, k) => (k === idx ? { ...x, nome } : x))
+                              )
+                            }
+                            onChangeQuantidade={(quantidade) =>
+                              setItens((prev) =>
+                                prev.map((x, k) => (k === idx ? { ...x, quantidade } : x))
+                              )
+                            }
+                            onChangeValorReais={(valor) =>
+                              setItens((prev) =>
+                                prev.map((x, k) => (k === idx ? { ...x, valor } : x))
+                              )
+                            }
+                            onToggleBonus={() =>
+                              setItens((prev) =>
+                                prev.map((x, k) =>
+                                  k === idx
+                                    ? x.bonus
+                                      ? { ...x, bonus: false }
+                                      : { ...x, bonus: true, valor: 0 }
+                                    : x
+                                )
+                              )
+                            }
+                            onRemove={() =>
+                              setItens((prev) => prev.filter((_, k) => k !== idx))
+                            }
+                          />
+                        ))
+                      )}
+                    </div>
+
+                    {/* Bloco de valores: Subtotal, Desconto (R$/%) e Valor Final editável */}
+                    <div className="bg-muted/25 p-3.5 sm:p-4 rounded-xl border border-border space-y-3">
+                      <div className="flex items-center justify-between gap-2 pb-2 border-b border-border/50">
+                        <span className="text-xs font-semibold text-muted-foreground">
+                          Subtotal ({itens.length} {itens.length === 1 ? 'procedimento' : 'procedimentos'})
+                        </span>
+                        <span
+                          data-testid="orcamento-subtotal-etapa1"
+                          className="text-sm font-bold text-foreground tabular-nums"
+                        >
+                          {formatMoney(subtotal)}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex items-center justify-between">
+                            <Label className="text-xs text-muted-foreground">Desconto (R$ / %)</Label>
+                            {desconto > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDesconto(0);
+                                  setInputValorFinal(String(subtotal));
+                                }}
+                                className="min-h-0 text-[11px] text-muted-foreground hover:text-destructive underline"
+                              >
+                                Zerar
+                              </button>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-12 gap-1.5">
+                            <CampoMoedaBRL
+                              valueCentavos={descontoCentavos}
+                              maxCentavos={subtotalCentavos}
+                              onChangeCentavos={handleDescontoCentavosChange}
+                              wrapperClassName="col-span-7 min-w-0"
+                              className="h-10 text-sm font-medium focus-visible:ring-primary"
+                              data-testid="orcamento-desconto-reais"
+                            />
+                            <CampoPercentualBR
+                              valuePercentual={calcularPercentualPorValorCentavos(descontoCentavos, subtotalCentavos)}
+                              maxPercentual={100}
+                              disabled={subtotalCentavos <= 0}
+                              onChangePercentual={(perc) => {
+                                const descCent = calcularValorCentavosPorPercentual(subtotalCentavos, perc);
+                                handleDescontoCentavosChange(descCent);
+                              }}
+                              wrapperClassName="col-span-5 min-w-0"
+                              className="h-10 text-sm font-medium focus-visible:ring-primary"
+                              data-testid="orcamento-desconto-percentual"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="space-y-1 min-w-0">
+                          <Label className="text-xs font-semibold text-foreground">Valor final</Label>
+                          <CampoMoedaBRL
+                            valueCentavos={totalCentavos}
+                            maxCentavos={subtotalCentavos > 0 ? subtotalCentavos : undefined}
+                            onChangeCentavos={handleValorFinalCentavosChange}
+                            wrapperClassName="w-full min-w-0"
+                            className="h-10 text-sm font-bold text-foreground"
+                            data-testid="orcamento-valor-final"
+                          />
+                        </div>
+                      </div>
+
+                      {subtotal > 0 && (
+                        <div className="pt-2 border-t border-border/40 flex flex-wrap items-center gap-1.5">
+                          {[5, 10, 15].map((p) => (
+                            <button
+                              key={p}
+                              type="button"
+                              onClick={() => aplicarDescontoPercentual(p)}
+                              className="h-7 min-h-0 px-2.5 rounded-full border border-border bg-background hover:border-primary/50 text-[11px] font-medium text-foreground transition-colors"
+                            >
+                              -{p}%
+                            </button>
+                          ))}
+                          {subtotal >= 200 && subtotal % 100 !== 0 && (
+                            <button
+                              type="button"
+                              onClick={() => arredondarValorFinalPara(100)}
+                              className="h-7 min-h-0 px-2.5 rounded-full border border-border bg-background hover:border-primary/50 text-[11px] font-medium text-foreground transition-colors"
+                            >
+                              Arredondar p/ {formatMoney(Math.floor(subtotal / 100) * 100)}
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Opção compacta para propostas com alternativas do mesmo protocolo */}
+                    <CompactToggleRow
+                      id="toggleOcultarTotal"
+                      testId="toggle-ocultar-valor-total"
+                      infoTestId="info-ocultar-valor-total"
+                      title="Ocultar valor total"
+                      checked={ocultarValorTotal}
+                      onCheckedChange={setOcultarValorTotal}
+                      infoText="Ative quando a proposta apresentar alternativas de um mesmo tratamento (ex.: clareamento ou resina vs. porcelana). O subtotal e o total cumulativo não são somados no PDF nem no link do paciente, exibindo cada opção individualmente."
+                    />
+                    {ocultarValorTotal && (
+                      <p className="text-[11px] text-primary font-medium px-1">
+                        Modo de opções alternativas de tratamento ativo: cada item será exibido individualmente.
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {/* ETAPA 2: Condições de pagamento, entradas, parcelamentos e múltiplas propostas */}
+                {etapaCriacaoMobile === 2 && (
+                  <div
+                    data-testid="secao-etapa-2-pagamento"
+                    className="rounded-xl border border-border bg-muted/15 p-3 sm:p-4 space-y-3 min-w-0"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Label className="text-xs sm:text-sm font-bold flex items-center gap-1.5 text-foreground">
+                        <Wallet className="h-4 w-4 text-primary" />
+                        Condições de pagamento
+                      </Label>
+                      {!ocultarValorTotal && (
+                        <span className="text-xs font-semibold text-muted-foreground tabular-nums">
+                          Base do orçamento: <strong className="text-foreground">{formatarCentavos(totalCentavos)}</strong>
+                        </span>
+                      )}
+                    </div>
+
+                    {ocultarValorTotal ? (
+                      <div className="p-3.5 rounded-lg bg-primary/5 border border-primary/20 text-xs text-muted-foreground space-y-1.5">
+                        <p>
+                          Modo de <strong>opções alternativas de tratamento</strong> ativo: cada procedimento será exibido individualmente ao paciente sem soma cumulativa.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setEtapaCriacaoMobile(1)}
+                          className="min-h-0 text-primary font-semibold hover:underline"
+                        >
+                          Voltar à etapa 1 para alterar esta opção
+                        </button>
                       </div>
                     ) : (
-                      procedimentosFiltrados.map((p, index) => {
-                        const isSelected = index === selectedProcedimentoIndex;
-                        return (
-                          <button
-                            key={p.id}
-                            ref={(el) => {
-                              itemRefs.current[index] = el;
-                            }}
-                            type="button"
-                            onMouseEnter={() => setSelectedProcedimentoIndex(index)}
-                            onClick={() => {
-                              addProcedimento(p.id);
-                              setBuscaProcedimento('');
-                              setOpenBuscaProcedimento(false);
-                              toast.success(`Procedimento "${p.nome}" adicionado!`);
-                            }}
-                            className={`w-full text-left px-3.5 py-2.5 transition-colors flex items-center justify-between gap-3 group focus:outline-none ${isSelected
-                              ? 'bg-accent/90 text-accent-foreground'
-                              : 'hover:bg-accent/60'
-                              }`}
-                          >
-                            <div className="flex-1 min-w-0">
-                              <div
-                                className={`text-xs sm:text-sm font-medium truncate ${isSelected ? 'text-primary' : 'text-foreground'
-                                  }`}
-                              >
-                                {p.nome}
-                              </div>
-                              <div className="flex items-center gap-2 mt-0.5">
-                                {p.categoria && (
-                                  <span className="text-[10px] text-muted-foreground capitalize bg-muted/80 px-1.5 py-0.2 rounded border border-border/50">
-                                    {p.categoria}
-                                  </span>
-                                )}
-                                {p.duracaoMinutos && (
-                                  <span className="text-[10px] text-muted-foreground">
-                                    ⏱ {p.duracaoMinutos} min
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                            <div className="text-right shrink-0">
-                              <span className="text-xs sm:text-sm font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 rounded border border-emerald-200 dark:border-emerald-800">
-                                {formatMoney(p.preco)}
-                              </span>
-                            </div>
-                          </button>
-                        );
-                      })
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <Button type="button" variant="outline" size="sm" className="w-full" onClick={addItemManual}>
-              <Plus className="h-4 w-4 mr-1" /> Adicionar item manual
-            </Button>
-
-            <div className="space-y-2">
-              {itens.map((i, idx) => (
-                <div key={idx} className="flex items-center gap-1.5 sm:gap-2 flex-wrap sm:flex-nowrap">
-                  <Input
-                    value={i.nome}
-                    onChange={(e) =>
-                      setItens((prev) => prev.map((x, k) => (k === idx ? { ...x, nome: e.target.value } : x)))
-                    }
-                    className="flex-1 min-w-[140px]"
-                  />
-                  <Input
-                    type="number"
-                    min={1}
-                    value={i.quantidade}
-                    onChange={(e) =>
-                      setItens((prev) =>
-                        prev.map((x, k) => (k === idx ? { ...x, quantidade: Number(e.target.value) || 1 } : x))
-                      )
-                    }
-                    className="w-16 shrink-0"
-                  />
-                  {i.bonus ? (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setItens((prev) =>
-                          prev.map((x, k) => (k === idx ? { ...x, bonus: false } : x))
-                        )
-                      }
-                      title="Item marcado como Bônus. Clique para informar um valor em R$"
-                      className="w-36 shrink-0 h-9 px-3 rounded-md border border-emerald-400/80 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 font-bold text-sm flex items-center justify-center gap-1.5 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition-colors"
-                    >
-                      <Gift className="h-3.5 w-3.5 shrink-0" />
-                      <span>Bônus</span>
-                    </button>
-                  ) : (
-                    <CampoMoedaBRL
-                      valueCentavos={reaisParaCentavos(i.valor)}
-                      onChangeCentavos={(centavos) =>
-                        setItens((prev) =>
-                          prev.map((x, k) => (k === idx ? { ...x, valor: centavosParaReais(centavos) } : x))
-                        )
-                      }
-                      vazioQuandoZero={true}
-                      wrapperClassName="w-36 shrink-0"
-                      className="h-9 text-sm font-semibold"
-                    />
-                  )}
-                  <Button
-                    type="button"
-                    variant={i.bonus ? 'default' : 'outline'}
-                    size="sm"
-                    onClick={() =>
-                      setItens((prev) =>
-                        prev.map((x, k) =>
-                          k === idx
-                            ? x.bonus
-                              ? { ...x, bonus: false }
-                              : { ...x, bonus: true, valor: 0 }
-                            : x
-                        )
-                      )
-                    }
-                    title={i.bonus ? 'Remover marcação de Bônus e digitar valor' : 'Marcar este procedimento como Bônus (sem cobrança)'}
-                    className={`h-9 px-2.5 text-xs font-semibold shrink-0 gap-1 ${i.bonus
-                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600'
-                      : 'text-muted-foreground hover:text-emerald-700 hover:border-emerald-400 hover:bg-emerald-50/70 dark:hover:bg-emerald-950/40'
-                      }`}
-                  >
-                    <Gift className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">Bônus</span>
-                  </Button>
-                  <Button variant="ghost" size="icon" className="shrink-0" onClick={() => setItens((prev) => prev.filter((_, k) => k !== idx))}>
-                    <Trash2 className="h-4 w-4 text-destructive" />
-                  </Button>
-                </div>
-              ))}
-            </div>
-
-            {/* Bloco simplificado de valores: Subtotal, Desconto (R$/%) e Valor Final editável sem botões duplicados */}
-            <div className="bg-muted/25 p-3 sm:p-3.5 rounded-xl border border-border space-y-2.5">
-              <div className="flex items-center justify-between gap-2 pb-2 border-b border-border/50">
-                <span className="text-xs font-semibold text-muted-foreground">Subtotal</span>
-                <span className="text-sm font-bold text-foreground tabular-nums">{formatMoney(subtotal)}</span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end">
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between">
-                    <Label className="text-xs text-muted-foreground">Desconto (R$ / %)</Label>
-                    {desconto > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDesconto(0);
-                          setInputValorFinal(String(subtotal));
+                      <EditorPropostasComerciais
+                        valorBaseCentavos={totalCentavos}
+                        propostas={propostasV3}
+                        propostaPadraoId={propostaPadraoIdV3}
+                        propostaAprovadaId={propostaAprovadaIdV3}
+                        somenteLeitura={statusEdicao === 'aprovado'}
+                        onChange={({ propostas, propostaPadraoId }) => {
+                          setPropostasV3(propostas);
+                          setPropostaPadraoIdV3(propostaPadraoId);
+                          setCondicoesNegociacao(
+                            propostas.map((p) => converterPropostaV3ParaCondicaoCompativel(p) as CondicaoPagamento)
+                          );
+                          setCondicaoAtivaId(propostaPadraoId || '');
                         }}
-                        style={{ minHeight: 'auto' }}
-                        className="text-[11px] text-muted-foreground hover:text-destructive underline"
-                      >
-                        Zerar
-                      </button>
+                        onGerarTrioSugerido={() => {
+                          const trio = gerarTrioPropostasSugeridas(total);
+                          const v3 = trio.map(
+                            (c) => c.propostaV3 || converterCondicaoLegadaParaPropostaV3(c, totalCentavos)
+                          );
+                          setPropostasV3(v3);
+                          setPropostaPadraoIdV3(v3.find((p) => p.padrao)?.id || v3[0]?.id || null);
+                          setCondicoesNegociacao(trio);
+                          toast.success('3 propostas comerciais geradas com valores exatos!');
+                        }}
+                      />
                     )}
                   </div>
-                  <div className="grid grid-cols-12 gap-1.5">
-                    <CampoMoedaBRL
-                      valueCentavos={descontoCentavos}
-                      maxCentavos={subtotalCentavos}
-                      onChangeCentavos={handleDescontoCentavosChange}
-                      wrapperClassName="col-span-7"
-                      className="h-10 text-sm font-medium focus-visible:ring-primary"
-                      data-testid="orcamento-desconto-reais"
-                    />
-                    <CampoPercentualBR
-                      valuePercentual={calcularPercentualPorValorCentavos(descontoCentavos, subtotalCentavos)}
-                      maxPercentual={100}
-                      disabled={subtotalCentavos <= 0}
-                      onChangePercentual={(perc) => {
-                        const descCent = calcularValorCentavosPorPercentual(subtotalCentavos, perc);
-                        handleDescontoCentavosChange(descCent);
-                      }}
-                      wrapperClassName="col-span-5"
-                      className="h-10 text-sm font-medium focus-visible:ring-primary"
-                      data-testid="orcamento-desconto-percentual"
-                    />
-                  </div>
-                </div>
+                )}
 
-                <div className="space-y-1">
-                  <Label className="text-xs font-semibold text-foreground">Valor final</Label>
-                  <CampoMoedaBRL
-                    valueCentavos={totalCentavos}
-                    maxCentavos={subtotalCentavos > 0 ? subtotalCentavos : undefined}
-                    onChangeCentavos={handleValorFinalCentavosChange}
-                    className="h-10 text-sm font-bold text-foreground"
-                    data-testid="orcamento-valor-final"
-                  />
-                </div>
+                {/* ETAPA 3: Revisão completa, prévia estruturada, parceiro e observações */}
+                {etapaCriacaoMobile === 3 && (
+                  <div
+                    data-testid="secao-etapa-3-revisao"
+                    className="space-y-4 min-w-0"
+                  >
+                    {/* Banner de validação final */}
+                    {(() => {
+                      const validacaoResumo = validarOrcamentoCompletoV3({
+                        itens,
+                        descontoGeralCentavos: descontoCentavos,
+                        ocultarValorTotal,
+                        propostas: propostasV3,
+                        exigirConfirmacaoDescontoElevado: true,
+                      });
+                      const propDestaque =
+                        propostasV3.find((p) => p.id === (propostaAprovadaIdV3 || propostaPadraoIdV3)) || propostasV3[0];
+                      const resumoDestaque = propDestaque ? gerarResumoFinanceiroContratual(propDestaque) : null;
+                      const tudoValido = validacaoResumo.valido;
+                      return (
+                        <div
+                          className={`rounded-xl border p-3.5 sm:p-4 space-y-3 ${
+                            tudoValido
+                              ? 'border-emerald-500/35 bg-emerald-500/5'
+                              : 'border-rose-500/50 bg-rose-500/5'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs sm:text-sm font-bold flex items-center gap-1.5 text-foreground">
+                              {tudoValido ? (
+                                <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                              ) : (
+                                <AlertCircle className="h-4 w-4 text-rose-600 shrink-0" />
+                              )}
+                              Revisão e validação do orçamento
+                            </span>
+                            <Badge
+                              variant={tudoValido ? 'default' : 'destructive'}
+                              className={tudoValido ? 'bg-emerald-600 text-white text-[10px]' : 'text-[10px]'}
+                            >
+                              {tudoValido ? 'Pronto para salvar' : 'Bloqueado: corrija as divergências'}
+                            </Badge>
+                          </div>
+
+                          {!ocultarValorTotal && (
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                              <div className="p-2.5 rounded-lg bg-background/85 border border-border/70">
+                                <span className="text-[10px] text-muted-foreground block">Procedimentos</span>
+                                <strong className="text-foreground tabular-nums">{itens.length} item(ns)</strong>
+                              </div>
+                              <div className="p-2.5 rounded-lg bg-background/85 border border-border/70">
+                                <span className="text-[10px] text-muted-foreground block">Valor final</span>
+                                <strong className="text-primary tabular-nums">{formatarCentavos(totalCentavos)}</strong>
+                              </div>
+                              <div className="p-2.5 rounded-lg bg-background/85 border border-border/70">
+                                <span className="text-[10px] text-muted-foreground block">Propostas</span>
+                                <strong className="text-foreground tabular-nums">{propostasV3.length} opção(ões)</strong>
+                              </div>
+                              <div className="p-2.5 rounded-lg bg-background/85 border border-border/70">
+                                <span className="text-[10px] text-muted-foreground block">Saldo à clínica</span>
+                                <strong className="text-foreground tabular-nums">
+                                  {resumoDestaque
+                                    ? formatarCentavos(resumoDestaque.saldoDiretoClinicaCentavos)
+                                    : formatarCentavos(totalCentavos)}
+                                </strong>
+                              </div>
+                            </div>
+                          )}
+
+                          {!tudoValido && (
+                            <div className="text-xs text-rose-700 dark:text-rose-300 space-y-1 font-medium">
+                              {validacaoResumo.erros.map((e, i) => (
+                                <div key={'ve' + i}>• {e}</div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+
+                    {/* Prévia estruturada dos procedimentos selecionados */}
+                    <div className="rounded-xl border border-border bg-card p-3.5 sm:p-4 space-y-3">
+                      <div className="flex items-center justify-between gap-2 pb-2 border-b border-border/60">
+                        <div className="min-w-0">
+                          <h4 className="text-xs sm:text-sm font-bold text-foreground truncate">
+                            {titulo || 'Plano de tratamento'}
+                          </h4>
+                          <p className="text-[11px] text-muted-foreground">
+                            {itens.length} procedimento{itens.length === 1 ? '' : 's'} selecionado{itens.length === 1 ? '' : 's'}
+                          </p>
+                        </div>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setEtapaCriacaoMobile(1)}
+                          className="h-8 min-h-0 px-2.5 text-xs text-primary shrink-0"
+                        >
+                          <Pencil className="h-3.5 w-3.5 mr-1" /> Editar itens
+                        </Button>
+                      </div>
+
+                      {itens.length === 0 ? (
+                        <p className="text-xs text-muted-foreground">Nenhum procedimento informado.</p>
+                      ) : (
+                        <div className="divide-y divide-border/50">
+                          {itens.map((it, idx) => {
+                            const qtd = Math.max(1, Number(it.quantidade) || 1);
+                            const totalIt = it.bonus ? 0 : (Number(it.valor) || 0) * qtd;
+                            return (
+                              <div key={idx} className="py-2 flex items-start justify-between gap-3 text-xs sm:text-sm">
+                                <div className="min-w-0 flex-1">
+                                  <p className="font-medium text-foreground break-words leading-snug">
+                                    {it.nome || `Procedimento ${idx + 1}`}
+                                  </p>
+                                  <p className="text-[11px] text-muted-foreground tabular-nums">
+                                    {qtd}× {it.bonus ? 'Bônus (cortesia)' : formatMoney(it.valor)}
+                                  </p>
+                                </div>
+                                <div className="shrink-0 text-right font-semibold tabular-nums">
+                                  {it.bonus ? (
+                                    <Badge
+                                      variant="secondary"
+                                      className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 text-[10px]"
+                                    >
+                                      Bônus
+                                    </Badge>
+                                  ) : (
+                                    <span className="text-foreground">{formatMoney(totalIt)}</span>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {!ocultarValorTotal && (
+                        <div className="pt-2.5 border-t border-border/70 space-y-1 text-xs">
+                          <div className="flex justify-between text-muted-foreground">
+                            <span>Subtotal</span>
+                            <span className="tabular-nums font-medium text-foreground">{formatMoney(subtotal)}</span>
+                          </div>
+                          {desconto > 0 && (
+                            <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
+                              <span>Desconto aplicado</span>
+                              <span className="tabular-nums font-medium">-{formatMoney(desconto)}</span>
+                            </div>
+                          )}
+                          <div className="flex justify-between text-sm font-bold text-foreground pt-1">
+                            <span>Valor final</span>
+                            <span className="tabular-nums text-primary">{formatMoney(total)}</span>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Prévia das condições de pagamento */}
+                    {!ocultarValorTotal && (
+                      <div className="rounded-xl border border-border bg-card p-3.5 sm:p-4 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2 pb-2 border-b border-border/60">
+                          <h4 className="text-xs sm:text-sm font-bold text-foreground">
+                            Condições de pagamento ({propostasV3.length})
+                          </h4>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setEtapaCriacaoMobile(2)}
+                            className="h-8 min-h-0 px-2.5 text-xs text-primary shrink-0"
+                          >
+                            <Pencil className="h-3.5 w-3.5 mr-1" /> Editar pagamento
+                          </Button>
+                        </div>
+                        {propostasV3.length === 0 ? (
+                          <p className="text-xs text-muted-foreground">
+                            Nenhuma condição de pagamento configurada.
+                          </p>
+                        ) : (
+                          <div className="space-y-2">
+                            {propostasV3.map((p, idx) => (
+                              <div
+                                key={p.id}
+                                className="rounded-lg border border-border/70 bg-muted/20 p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                              >
+                                <div className="min-w-0">
+                                  <span className="font-semibold text-foreground">
+                                    {p.titulo || `Opção ${idx + 1}`}
+                                  </span>
+                                  {p.id === propostaPadraoIdV3 && (
+                                    <Badge variant="secondary" className="ml-1.5 text-[10px]">
+                                      Padrão
+                                    </Badge>
+                                  )}
+                                  <p className="text-[11px] text-muted-foreground mt-0.5 break-words">
+                                    {converterPropostaV3ParaCondicaoCompativel(p).descricao || 'Configurada'}
+                                  </p>
+                                </div>
+                                <strong className="text-foreground tabular-nums shrink-0">
+                                  {formatarCentavos(p.valorFinalCentavos)}
+                                </strong>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Parceiro e repasse */}
+                    <div className="space-y-2.5">
+                      <CompactToggleRow
+                        id="toggleParceriaOrcamento"
+                        testId="toggle-parceria-orcamento"
+                        title="Procedimento com parceiro"
+                        checked={parceriaAtiva}
+                        onCheckedChange={setParceriaAtiva}
+                        infoText="Ative quando o tratamento envolver profissional ou clínica parceira com controle de repasse."
+                      />
+
+                      {parceriaAtiva && (
+                        <div className="rounded-xl border border-border bg-card/60 p-3 space-y-3">
+                          {!novoParceiro ? (
+                            <div className="space-y-1.5">
+                              <Label>Parceiro</Label>
+                              <Select value={parceiroId} onValueChange={handleSelecionarParceiro}>
+                                <SelectTrigger><SelectValue placeholder="Selecione o parceiro" /></SelectTrigger>
+                                <SelectContent>
+                                  {parceiros.filter((p) => p.ativo).map((p) => (
+                                    <SelectItem key={p.id} value={p.id}>{p.nome}</SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                              <Button type="button" variant="ghost" size="sm" onClick={() => setNovoParceiro(true)}>
+                                <Plus className="h-4 w-4 mr-1" /> Cadastrar novo parceiro
+                              </Button>
+                            </div>
+                          ) : (
+                            <div className="space-y-1.5">
+                              <Label>Nome do novo parceiro</Label>
+                              <Input value={novoNome} onChange={(e) => setNovoNome(e.target.value)} placeholder="Dr. João" />
+                              <div className="flex gap-2">
+                                <Button type="button" size="sm" onClick={criarParceiroRapido}>Salvar parceiro</Button>
+                                <Button type="button" size="sm" variant="outline" onClick={() => setNovoParceiro(false)}>Cancelar</Button>
+                              </div>
+                            </div>
+                          )}
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div className="space-y-1.5">
+                              <Label>Tipo de repasse</Label>
+                              <Select value={tipoRepasse} onValueChange={(v) => setTipoRepasse(v as TipoRepasse)}>
+                                <SelectTrigger><SelectValue /></SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="percentual">Percentual (%)</SelectItem>
+                                  <SelectItem value="fixo">Valor fixo (R$)</SelectItem>
+                                </SelectContent>
+                              </Select>
+                            </div>
+                            <div className="space-y-1.5">
+                              <Label>{tipoRepasse === 'percentual' ? 'Percentual (%)' : 'Valor (R$)'}</Label>
+                              {tipoRepasse === 'percentual' ? (
+                                <CampoPercentualBR
+                                  valuePercentual={valorRepasse || 0}
+                                  onChangePercentual={setValorRepasse}
+                                />
+                              ) : (
+                                <CampoMoedaBRL
+                                  valueReais={valorRepasse || 0}
+                                  vazioQuandoZero={true}
+                                  onChangeReais={setValorRepasse}
+                                />
+                              )}
+                            </div>
+                          </div>
+
+                          <p className="text-xs text-muted-foreground">
+                            Repasse estimado ao parceiro: <span className="font-medium text-foreground">{formatMoney(repasseCalculado)}</span>
+                          </p>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Observações */}
+                    <div className="space-y-1.5">
+                      <Label htmlFor="orcamento-observacoes-textarea">Observações</Label>
+                      <Textarea
+                        id="orcamento-observacoes-textarea"
+                        value={observacoes}
+                        onChange={(e) => setObservacoes(e.target.value)}
+                        maxLength={1000}
+                        rows={3}
+                        placeholder="Observações opcionais sobre validade, cuidados ou combinados comerciais..."
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
-              {subtotal > 0 && (
-                <div className="pt-1.5 border-t border-border/40 flex flex-wrap items-center gap-1.5">
-                  {[5, 10, 15].map((p) => (
-                    <button
-                      key={p}
-                      type="button"
-                      style={{ minHeight: '30px' }}
-                      onClick={() => aplicarDescontoPercentual(p)}
-                      className="px-2.5 py-1 rounded-full border border-border bg-background hover:border-primary/50 text-[11px] font-medium text-foreground transition-colors"
-                    >
-                      -{p}%
-                    </button>
-                  ))}
-                  {subtotal >= 200 && subtotal % 100 !== 0 && (
-                    <button
-                      type="button"
-                      style={{ minHeight: '30px' }}
-                      onClick={() => arredondarValorFinalPara(100)}
-                      className="px-2.5 py-1 rounded-full border border-border bg-background hover:border-primary/50 text-[11px] font-medium text-foreground transition-colors"
-                    >
-                      Arredondar p/ {formatMoney(Math.floor(subtotal / 100) * 100)}
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {/* Opção compacta e minimalista para propostas com alternativas do mesmo protocolo */}
-            <CompactToggleRow
-              id="toggleOcultarTotal"
-              testId="toggle-ocultar-valor-total"
-              infoTestId="info-ocultar-valor-total"
-              title="Ocultar valor total"
-              checked={ocultarValorTotal}
-              onCheckedChange={setOcultarValorTotal}
-              infoText="Ative quando a proposta apresentar alternativas de um mesmo tratamento (ex.: clareamento ou resina vs. porcelana). O subtotal e o total cumulativo não são somados no PDF nem no link do paciente, exibindo cada opção individualmente."
-            />
-            {ocultarValorTotal && (
-              <p className="text-[11px] text-primary font-medium px-1">
-                Modo de opções alternativas de tratamento ativo: cada item será exibido individualmente.
-              </p>
-            )}
-            </div>
-
-            {/* ETAPA 2 (Mobile) / Seção 2 (Desktop): Condições de pagamento */}
-            <div
-              data-testid="secao-etapa-2-pagamento"
-              className={`rounded-xl border border-border bg-muted/15 p-3 sm:p-4 space-y-3 ${etapaCriacaoMobile !== 2 ? 'hidden sm:block' : ''}`}
-            >
-              <Label className="text-xs sm:text-sm font-bold flex items-center gap-1.5 text-foreground">
-                <Wallet className="h-4 w-4 text-primary" />
-                Condições de pagamento
-              </Label>
-
-              {ocultarValorTotal ? (
-                <div className="p-3 rounded-lg bg-primary/5 border border-primary/20 text-xs text-muted-foreground">
-                  Modo de <strong>opções alternativas de tratamento</strong> ativo: cada opção será exibida individualmente ao paciente.
-                </div>
-              ) : (
-                <EditorPropostasComerciais
-                  valorBaseCentavos={totalCentavos}
+              {/* Coluna lateral fixa de resumo financeiro em telas grandes (xl+) */}
+              <div className="hidden xl:block xl:col-span-4 xl:sticky xl:top-0 min-w-0">
+                <OrcamentoResumoFinanceiroCard
+                  itens={itens}
+                  subtotalCentavos={subtotalCentavos}
+                  descontoCentavos={descontoCentavos}
+                  totalCentavos={totalCentavos}
+                  ocultarValorTotal={ocultarValorTotal}
                   propostas={propostasV3}
-                  propostaPadraoId={propostaPadraoIdV3}
-                  propostaAprovadaId={propostaAprovadaIdV3}
-                  somenteLeitura={statusEdicao === 'aprovado'}
-                  onChange={({ propostas, propostaPadraoId }) => {
-                    setPropostasV3(propostas);
-                    setPropostaPadraoIdV3(propostaPadraoId);
-                    setCondicoesNegociacao(
-                      propostas.map((p) => converterPropostaV3ParaCondicaoCompativel(p) as CondicaoPagamento)
-                    );
-                    setCondicaoAtivaId(propostaPadraoId || '');
-                  }}
-                  onGerarTrioSugerido={() => {
-                    const trio = gerarTrioPropostasSugeridas(total);
-                    const v3 = trio.map(
-                      (c) => c.propostaV3 || converterCondicaoLegadaParaPropostaV3(c, totalCentavos)
-                    );
-                    setPropostasV3(v3);
-                    setPropostaPadraoIdV3(v3.find((p) => p.padrao)?.id || v3[0]?.id || null);
-                    setCondicoesNegociacao(trio);
-                    toast.success('3 propostas comerciais geradas com valores exatos!');
-                  }}
+                  propostaDestaqueId={propostaAprovadaIdV3 || propostaPadraoIdV3}
+                  etapaAtual={etapaCriacaoMobile}
+                  onIrParaEtapa={(et) => setEtapaCriacaoMobile(et)}
                 />
-              )}
-            </div>
-
-            {/* ETAPA 3 (Mobile) / Seção 3 (Desktop): Revisão, Parceiro e Observações */}
-            <div
-              data-testid="secao-etapa-3-revisao"
-              className={`space-y-3.5 ${etapaCriacaoMobile !== 3 ? 'hidden sm:block' : ''}`}
-            >
-
-            {/* ÁREA 3: RESUMO E VALIDAÇÃO FINAL */}
-            {(() => {
-              const validacaoResumo = validarOrcamentoCompletoV3({
-                itens,
-                descontoGeralCentavos: descontoCentavos,
-                ocultarValorTotal,
-                propostas: propostasV3,
-                exigirConfirmacaoDescontoElevado: true,
-              });
-              const propDestaque =
-                propostasV3.find((p) => p.id === (propostaAprovadaIdV3 || propostaPadraoIdV3)) || propostasV3[0];
-              const resumoDestaque = propDestaque ? gerarResumoFinanceiroContratual(propDestaque) : null;
-              const tudoValido = validacaoResumo.valido;
-              return (
-                <div
-                  className={`rounded-xl border p-3.5 space-y-2.5 ${tudoValido
-                    ? 'border-emerald-500/35 bg-emerald-500/5'
-                    : 'border-rose-500/50 bg-rose-500/5'
-                    }`}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 text-foreground">
-                      {tudoValido ? (
-                        <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                      ) : (
-                        <AlertCircle className="h-4 w-4 text-rose-600" />
-                      )}
-                      3. Resumo e Validação
-                    </span>
-                    <Badge
-                      variant={tudoValido ? 'default' : 'destructive'}
-                      className={tudoValido ? 'bg-emerald-600 text-white text-[10px]' : 'text-[10px]'}
-                    >
-                      {tudoValido ? 'Pronto para salvar' : 'Bloqueado: corrija as divergências'}
-                    </Badge>
-                  </div>
-                  {!ocultarValorTotal && (
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                      <div className="p-2 rounded-lg bg-background/80 border border-border/70">
-                        <span className="text-[10px] text-muted-foreground block">Procedimentos</span>
-                        <strong className="text-foreground">{itens.length} item(ns)</strong>
-                      </div>
-                      <div className="p-2 rounded-lg bg-background/80 border border-border/70">
-                        <span className="text-[10px] text-muted-foreground block">Valor do orçamento</span>
-                        <strong className="text-primary">{formatarCentavos(totalCentavos)}</strong>
-                      </div>
-                      <div className="p-2 rounded-lg bg-background/80 border border-border/70">
-                        <span className="text-[10px] text-muted-foreground block">Propostas comerciais</span>
-                        <strong className="text-foreground">{propostasV3.length} opção(ões)</strong>
-                      </div>
-                      <div className="p-2 rounded-lg bg-background/80 border border-border/70">
-                        <span className="text-[10px] text-muted-foreground block">Saldo direto à clínica (padrão)</span>
-                        <strong className="text-foreground">
-                          {resumoDestaque ? formatarCentavos(resumoDestaque.saldoDiretoClinicaCentavos) : formatarCentavos(totalCentavos)}
-                        </strong>
-                      </div>
-                    </div>
-                  )}
-                  {!tudoValido && (
-                    <div className="text-[11px] text-rose-700 dark:text-rose-300 space-y-0.5 font-medium">
-                      {validacaoResumo.erros.map((e, i) => (
-                        <div key={'ve' + i}>• {e}</div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })()}
-
-            <div className="space-y-2.5">
-              <CompactToggleRow
-                id="toggleParceriaOrcamento"
-                testId="toggle-parceria-orcamento"
-                title="Procedimento com parceiro"
-                checked={parceriaAtiva}
-                onCheckedChange={setParceriaAtiva}
-                infoText="Ative quando o tratamento envolver profissional ou clínica parceira com controle de repasse."
-              />
-
-              {parceriaAtiva && (
-                <div className="rounded-xl border border-border bg-card/60 p-3 space-y-3">
-                  {!novoParceiro ? (
-                    <div className="space-y-1.5">
-                      <Label>Parceiro</Label>
-                      <Select value={parceiroId} onValueChange={handleSelecionarParceiro}>
-                        <SelectTrigger><SelectValue placeholder="Selecione o parceiro" /></SelectTrigger>
-                        <SelectContent>
-                          {parceiros.filter((p) => p.ativo).map((p) => (
-                            <SelectItem key={p.id} value={p.id}>{p.nome}</SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <Button type="button" variant="ghost" size="sm" onClick={() => setNovoParceiro(true)}>
-                        <Plus className="h-4 w-4 mr-1" /> Cadastrar novo parceiro
-                      </Button>
-                    </div>
-                  ) : (
-                    <div className="space-y-1.5">
-                      <Label>Nome do novo parceiro</Label>
-                      <Input value={novoNome} onChange={(e) => setNovoNome(e.target.value)} placeholder="Dr. João" />
-                      <div className="flex gap-2">
-                        <Button type="button" size="sm" onClick={criarParceiroRapido}>Salvar parceiro</Button>
-                        <Button type="button" size="sm" variant="outline" onClick={() => setNovoParceiro(false)}>Cancelar</Button>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="space-y-1.5">
-                      <Label>Tipo de repasse</Label>
-                      <Select value={tipoRepasse} onValueChange={(v) => setTipoRepasse(v as TipoRepasse)}>
-                        <SelectTrigger><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="percentual">Percentual (%)</SelectItem>
-                          <SelectItem value="fixo">Valor fixo (R$)</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label>{tipoRepasse === 'percentual' ? 'Percentual (%)' : 'Valor (R$)'}</Label>
-                      {tipoRepasse === 'percentual' ? (
-                        <CampoPercentualBR
-                          valuePercentual={valorRepasse || 0}
-                          onChangePercentual={setValorRepasse}
-                        />
-                      ) : (
-                        <CampoMoedaBRL
-                          valueReais={valorRepasse || 0}
-                          vazioQuandoZero={true}
-                          onChangeReais={setValorRepasse}
-                        />
-                      )}
-                    </div>
-                  </div>
-
-                  <p className="text-xs text-muted-foreground">
-                    Repasse estimado ao parceiro: <span className="font-medium text-foreground">{formatMoney(repasseCalculado)}</span>
-                  </p>
-                </div>
-              )}
-            </div>
-
-            <div className="space-y-1.5">
-              <Label>Observações</Label>
-              <Textarea value={observacoes} onChange={(e) => setObservacoes(e.target.value)} maxLength={1000} />
-            </div>
+              </div>
             </div>
           </div>
 
-          {/* Rodapé compacto fixo: navegação entre etapas no mobile + botão principal sempre acessível */}
+          {/* Resumo financeiro compacto sempre visível acima do rodapé em Mobile/Tablet (< xl) */}
+          <OrcamentoResumoCompactoBar
+            qtdItens={itens.length}
+            subtotalCentavos={subtotalCentavos}
+            descontoCentavos={descontoCentavos}
+            totalCentavos={totalCentavos}
+            ocultarValorTotal={ocultarValorTotal}
+          />
+
+          {/* Rodapé fixo unificado: navegação entre etapas + ação principal sempre acessível */}
           <div
             data-testid="rodape-modal-orcamento"
-            className="px-4 sm:px-6 py-3 border-t border-border/80 bg-card shrink-0 flex items-center justify-between gap-2 safe-bottom"
+            className="px-3.5 sm:px-6 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-border/80 bg-card shrink-0 flex items-center justify-between gap-2"
           >
-            {/* Mobile: Voltar ou Cancelar */}
-            <div className="flex sm:hidden items-center gap-2 w-full">
+            <div className="flex items-center gap-2">
               {etapaCriacaoMobile > 1 ? (
                 <Button
                   type="button"
                   variant="outline"
+                  data-testid="btn-etapa-anterior-orcamento"
                   onClick={() => setEtapaCriacaoMobile((e) => (e === 3 ? 2 : 1))}
-                  className="flex-1"
+                  className="h-10 min-h-0 px-3 sm:px-4"
                 >
                   Voltar
                 </Button>
               ) : (
-                <Button type="button" variant="outline" onClick={() => setOpen(false)} className="flex-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setOpen(false)}
+                  className="h-10 min-h-0 px-3 sm:px-4"
+                >
                   Cancelar
+                </Button>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 flex-wrap">
+              {etapaCriacaoMobile < 3 && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={handleSave}
+                  className="hidden sm:inline-flex h-10 min-h-0 px-3.5 text-xs font-semibold"
+                >
+                  Salvar agora
+                </Button>
+              )}
+
+              {etapaCriacaoMobile === 3 && editingId && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={handleSalvarComoNovaProposta}
+                  disabled={salvandoNovaProposta}
+                  className="hidden sm:inline-flex h-10 min-h-0 border-indigo-400 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/30 font-semibold gap-1.5 text-xs"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                  Salvar e Enviar Nova Proposta
                 </Button>
               )}
 
@@ -3917,37 +4197,24 @@ const PatientOrcamentos = ({ patient }: Props) => {
                   type="button"
                   data-testid="btn-proxima-etapa-orcamento"
                   onClick={() => setEtapaCriacaoMobile((e) => (e === 1 ? 2 : 3))}
-                  className="flex-[1.5] font-semibold"
+                  className="h-10 min-h-0 px-4 sm:px-5 font-semibold"
                 >
                   {etapaCriacaoMobile === 1 ? 'Continuar: Pagamento' : 'Revisar e salvar'}
                 </Button>
               ) : (
-                <Button type="button" onClick={handleSave} className="flex-[1.5] font-semibold">
+                <Button
+                  type="button"
+                  data-testid="btn-salvar-orcamento"
+                  onClick={handleSave}
+                  className="h-10 min-h-0 px-4 sm:px-5 font-semibold"
+                >
                   Salvar orçamento
                 </Button>
               )}
             </div>
-
-            {/* Desktop: ações diretas */}
-            <div className="hidden sm:flex items-center justify-end gap-2 w-full flex-wrap">
-              <Button variant="outline" onClick={() => setOpen(false)}>Cancelar</Button>
-              {editingId && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={handleSalvarComoNovaProposta}
-                  disabled={salvandoNovaProposta}
-                  className="border-indigo-400 text-indigo-700 hover:bg-indigo-50 dark:hover:bg-indigo-950/30 font-semibold gap-1.5"
-                >
-                  <Sparkles className="h-4 w-4 text-indigo-600" />
-                  Salvar e Enviar Nova Proposta
-                </Button>
-              )}
-              <Button onClick={handleSave}>Salvar orçamento</Button>
-            </div>
           </div>
-        </DialogContent>
-      </Dialog>
+        </SheetContent>
+      </Sheet>
 
       {contratoModalOpen && (
         <ContratoModal
