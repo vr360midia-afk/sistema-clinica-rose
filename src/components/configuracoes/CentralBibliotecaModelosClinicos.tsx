@@ -236,7 +236,7 @@ const CentralBibliotecaModelosClinicos: React.FC = () => {
                 ) : (
                   <Sparkles className="h-4 w-4 mr-1.5 text-amber-600" />
                 )}
-                Importar 26 modelos da biblioteca
+                Importar 25 modelos da biblioteca
               </Button>
               <Button
                 type="button"
@@ -363,7 +363,7 @@ const CentralBibliotecaModelosClinicos: React.FC = () => {
               {modelos.length === 0 && (
                 <Button type="button" size="sm" variant="outline" onClick={handleImportar} disabled={importando}>
                   <Sparkles className="h-4 w-4 mr-1.5 text-amber-600" />
-                  Importar 26 modelos da biblioteca
+                  Importar 25 modelos da biblioteca
                 </Button>
               )}
             </div>

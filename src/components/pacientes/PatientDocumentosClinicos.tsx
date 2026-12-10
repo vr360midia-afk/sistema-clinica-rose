@@ -259,7 +259,7 @@ const PatientDocumentosClinicos = ({ patient }: Props) => {
         </h3>
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" onClick={() => setCentralClinicaOpen(true)} data-testid="btn-central-clinica-menu-documentos">
-            <BookOpen className="h-4 w-4 mr-2 text-amber-600" /> Central Clínica (26 modelos)
+            <BookOpen className="h-4 w-4 mr-2 text-amber-600" /> Central Clínica (25 modelos)
           </Button>
           <Button variant="outline" onClick={() => setOrientacaoModalOpen(true)} data-testid="btn-orientacoes-menu-documentos">
             <ClipboardCheck className="h-4 w-4 mr-2 text-amber-600" /> Orientações Pós-Proc.

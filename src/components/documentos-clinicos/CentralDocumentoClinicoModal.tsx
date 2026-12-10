@@ -667,7 +667,7 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
                     <p className="text-sm font-medium">Biblioteca clínica ainda não importada</p>
                     <Button type="button" size="sm" variant="outline" onClick={() => importarBibliotecaCompleta()}>
                       <Sparkles className="h-4 w-4 mr-1.5 text-amber-600" />
-                      Importar 26 modelos agora
+                      Importar 25 modelos agora
                     </Button>
                   </div>
                 ) : (
