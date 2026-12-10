@@ -510,7 +510,7 @@ async function run() {
       return false;
     `);
     await waitFor(
-      () => mob.client.eval(`return Boolean(document.querySelector('[data-testid="modal-faturamento-mensal"]'));`),
+      () => mob.client.eval(`return Boolean(document.querySelector('[data-testid="btn-toggle-resumo-faturamento"]'));`),
       12000,
       'modal faturamento mensal'
     );
@@ -526,10 +526,12 @@ async function run() {
     const fatAbriu = await mob.client.eval(`
       const det = document.querySelector('[data-testid="detalhes-resumo-faturamento"]');
       const txt = det?.innerText || '';
+      const dlgTxt = document.querySelector('[role="dialog"]')?.innerText || '';
       const overflowPx = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
       return {
         abriuDetalhes: Boolean(det),
-        explicaEscopo: /Competência|Carteira total/i.test(txt),
+        explicaEscopo: /Regime de caixa|Contratos fechados no mês|Parcelas do mês/i.test(txt),
+        semJsonBruto: !/"schemaVersion":3/i.test(dlgTxt),
         overflowPx,
       };
     `);
@@ -540,8 +542,8 @@ async function run() {
     await sleep(300);
     assert(
       5,
-      '[MODAL FATURAMENTO MENSAL iPhone] Resumo inicia recolhido, expande explicando escopo de caixa/competência e 0px overflow',
-      abriuFaturamento && fatCheck.fechadoAntes && fatAbriu.abriuDetalhes && fatAbriu.explicaEscopo && fatAbriu.overflowPx === 0,
+      '[MODAL FATURAMENTO MENSAL iPhone] Resumo inicia recolhido, expande explicando escopo de caixa/competência, sem JSON bruto e 0px overflow',
+      abriuFaturamento && fatCheck.fechadoAntes && fatAbriu.abriuDetalhes && fatAbriu.explicaEscopo && fatAbriu.semJsonBruto && fatAbriu.overflowPx === 0,
       JSON.stringify({ abriuFaturamento, ...fatCheck, ...fatAbriu })
     );
 

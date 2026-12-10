@@ -35,6 +35,7 @@ import {
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { formatMoney } from '@/utils/exportCsv';
+import { obterTextoCondicaoParaContrato } from '@/utils/orcamentoCondicoes';
 import { calcularSaldosOrcamentos } from '@/utils/orcamentoSaldo';
 import { 
   isDataNoMesString, 
@@ -829,17 +830,21 @@ export const ModalResumoVendasFechadas: React.FC<ModalResumoVendasFechadasProps>
 
                     <div className="pt-2 border-t border-border/40 flex flex-wrap items-center justify-between gap-2">
                       {(() => {
-                        const condicaoTexto =
+                        const condicaoRaw =
+                          (orcamento as any).condicaoEscolhida?.descricao ||
+                          (orcamento as any).condicaoEscolhida?.titulo ||
+                          (orcamento as any).condicaoEscolhida?.nome ||
                           orcamento.formasPagamento ||
                           (orcamento as any).formas_pagamento ||
-                          (orcamento as any).condicaoEscolhida?.descricao ||
-                          (orcamento as any).condicaoEscolhida?.nome ||
                           (orcamento as any).formaPagamento ||
                           (orcamento.observacoes ? orcamento.observacoes.slice(0, 60) + '...' : null);
+                        const condicaoTexto = condicaoRaw
+                          ? obterTextoCondicaoParaContrato(condicaoRaw)
+                          : null;
 
                         return (
                           <span
-                            className="text-[10px] text-muted-foreground max-w-xs sm:max-w-md truncate"
+                            className="text-[11px] text-muted-foreground max-w-full sm:max-w-md truncate"
                             title={condicaoTexto || ''}
                           >
                             {condicaoTexto ? `Condição: ${condicaoTexto}` : 'Sem forma predefinida'}
@@ -847,58 +852,74 @@ export const ModalResumoVendasFechadas: React.FC<ModalResumoVendasFechadasProps>
                         );
                       })()}
 
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {saldo.saldo > 0.01 && (
-                          <>
-                            <Button
-                              size="sm"
-                              onClick={() => cobrarWhatsAppItem({ ...item, valorPendenteMes: saldo.saldo })}
-                              className="h-7 text-xs gap-1 bg-[#25D366] hover:bg-[#20ba5a] text-white font-medium shadow-xs"
-                              title="Cobrar saldo pendente pelo WhatsApp com chave PIX e valor"
-                            >
-                              <MessageCircle className="h-3 w-3 fill-white" />
-                              <span>Cobrar WhatsApp</span>
-                            </Button>
+                      {(() => {
+                        const txsOrc = (transacoes || []).filter(
+                          (t) => t.orcamentoId === orcamento.id || (t as any).orcamento_id === orcamento.id
+                        );
+                        const temPendenteReal = txsOrc.some(
+                          (t) => t.status !== 'pago' && t.status !== 'cancelado'
+                        );
+                        return (
+                          <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
+                            {saldo.saldo > 0.01 && temPendenteReal && (
+                              <>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => cobrarWhatsAppItem({ ...item, valorPendenteMes: saldo.saldo })}
+                                  className="h-9 sm:h-7 text-xs gap-1 border-emerald-500/40 text-emerald-700 dark:text-emerald-300 font-semibold shrink-0"
+                                  title="Cobrar saldo pendente pelo WhatsApp com chave PIX e valor"
+                                >
+                                  <MessageCircle className="h-3.5 w-3.5" />
+                                  <span>Cobrar</span>
+                                </Button>
 
-                            <Button
-                              size="sm"
-                              onClick={() => abrirRecebimento({ ...item, valorPendenteMes: saldo.saldo })}
-                              className="h-7 text-xs gap-1 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-xs"
-                              title="Receber e dar baixa no saldo deste contrato"
-                            >
-                              <CheckCircle2 className="h-3 w-3" />
-                              <span>Receber Saldo</span>
-                            </Button>
-                          </>
-                        )}
+                                <Button
+                                  size="sm"
+                                  onClick={() => abrirRecebimento({ ...item, valorPendenteMes: saldo.saldo })}
+                                  className="h-9 sm:h-7 text-xs gap-1 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold flex-1 sm:flex-initial"
+                                  title="Receber e dar baixa na parcela vinculada deste contrato"
+                                >
+                                  <CheckCircle2 className="h-3.5 w-3.5" />
+                                  <span>Receber</span>
+                                </Button>
+                              </>
+                            )}
+                            {saldo.saldo > 0.01 && !temPendenteReal && (
+                              <span className="text-[11px] font-medium text-amber-700 dark:text-amber-400 bg-amber-500/10 border border-amber-500/30 rounded-md px-2 py-1">
+                                Sem parcelas lançadas
+                              </span>
+                            )}
 
-                        {paciente?.id && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => {
-                              onOpenChange(false);
-                              navigate(`/pacientes/${paciente.id}?tab=orcamentos`);
-                            }}
-                            className="h-7 text-xs gap-1 text-muted-foreground hover:text-foreground"
-                          >
-                            <ExternalLink className="h-3 w-3" />
-                            <span>Prontuário</span>
-                          </Button>
-                        )}
+                            {paciente?.id && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => {
+                                  onOpenChange(false);
+                                  navigate(`/pacientes/${paciente.id}?tab=orcamentos`);
+                                }}
+                                className="h-9 sm:h-7 text-xs gap-1 text-muted-foreground hover:text-foreground"
+                              >
+                                <ExternalLink className="h-3.5 w-3.5" />
+                                <span>Ficha</span>
+                              </Button>
+                            )}
 
-                        {onVerOrcamento && (
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => onVerOrcamento(orcamento)}
-                            className="h-7 text-xs gap-1 border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 font-semibold"
-                          >
-                            <Eye className="h-3 w-3" />
-                            <span>Ver Orçamento & Contrato</span>
-                          </Button>
-                        )}
-                      </div>
+                            {onVerOrcamento && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => onVerOrcamento(orcamento)}
+                                className="h-9 sm:h-7 text-xs gap-1 border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 font-semibold"
+                              >
+                                <Eye className="h-3.5 w-3.5" />
+                                <span>Orçamento</span>
+                              </Button>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                   </div>
                 );
