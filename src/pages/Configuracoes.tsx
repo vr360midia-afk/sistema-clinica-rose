@@ -35,6 +35,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { testarOpenAiKey } from '@/services/chatgptService';
 import { testarGeminiKey, listarModelosGemini, type GeminiModelInfo } from '@/services/geminiService';
 import ComandosWhatsappCard from '@/components/configuracoes/ComandosWhatsappCard';
+import CentralIntegridadeAuditoria from '@/components/configuracoes/CentralIntegridadeAuditoria';
 
 
 const formatCnpjCpf = (value: string) => {
@@ -54,7 +55,8 @@ const formatCnpjCpf = (value: string) => {
 
 const Configuracoes = () => {
   const [searchParams, setSearchParams] = useSearchParams();
-  const activeTab = searchParams.get('tab') || 'geral';
+  const rawTab = searchParams.get('tab') || 'geral';
+  const activeTab = rawTab === 'integridade' ? 'sistema' : rawTab;
   const { toast } = useToast();
   const { theme, setTheme } = useTheme();
   const { configuracoes, setConfiguracoes, loading, saving, saveConfiguracoes } = useConfiguracoes();
@@ -421,6 +423,10 @@ const Configuracoes = () => {
             <TabsTrigger value="apis">APIs</TabsTrigger>
             <TabsTrigger value="notificacoes">Notificações</TabsTrigger>
             <TabsTrigger value="backup">Backup</TabsTrigger>
+            <TabsTrigger value="sistema" data-testid="tab-config-sistema">
+              <Shield className="h-4 w-4 mr-1 text-primary" />
+              Sistema
+            </TabsTrigger>
           </TabsList>
 
           <TabsContent value="menus">
@@ -461,6 +467,21 @@ const Configuracoes = () => {
 
           <TabsContent value="certificado">
             <CertificadoDigitalManager />
+          </TabsContent>
+
+          <TabsContent value="sistema" className="space-y-4">
+            {activeTab === 'sistema' && (
+              <div className="space-y-3" data-testid="secao-sistema-integridade">
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <span>Configurações</span>
+                  <span>/</span>
+                  <span>Sistema</span>
+                  <span>/</span>
+                  <strong className="text-foreground">Integridade e Auditoria</strong>
+                </div>
+                <CentralIntegridadeAuditoria />
+              </div>
+            )}
           </TabsContent>
 
           <TabsContent value="agenda">

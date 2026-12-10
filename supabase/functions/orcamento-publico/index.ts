@@ -1195,11 +1195,104 @@ Deno.serve(async (req) => {
             }
           } catch (_) { }
         }
-        // Se estava aprovado sem contrato válido, usa a condição já aprovada salva no banco para recuperar contrato sem duplicar
+        // =========================================================================
+        // V4.3.2 — PORTAS ESTRITAS DE RECUPERAÇÃO IDEMPOTENTE (SEÇÃO 9)
+        // A recuperação de orçamento já aprovado sem contrato localizado NÃO pode
+        // ser executada indiscriminadamente sobre registros históricos legados.
+        // Exige todos os critérios obrigatórios; caso contrário retorna 409
+        // HUMAN_REVIEW_REQUIRED para análise humana na Central de Integridade.
+        // =========================================================================
+        const motivosRevisaoHumana: string[] = [];
+
+        // Porta 1: Proposta escolhida estruturada e válida
         const condSalva = row.condicao_escolhida || snap.condicaoEscolhida;
-        if (condSalva) {
-          condicaoEscolhida = condSalva;
+        const temPropostaValida = Boolean(
+          condSalva &&
+          typeof condSalva === "object" &&
+          (condSalva.id || condSalva.propostaV3?.id) &&
+          (Number(condSalva.valorTotal || condSalva.propostaV3?.valorFinal || 0) > 0 || Boolean(row.ocultar_valor_total))
+        );
+        if (!temPropostaValida) {
+          motivosRevisaoHumana.push("Proposta escolhida estruturada ausente ou incompleta (possível registro histórico legado).");
         }
+
+        // Porta 2: Evidência suficiente de aprovação formal
+        const temEvidenciaAprovacao = Boolean(
+          row.aprovado_em ||
+          row.data_assinatura ||
+          snap.aprovadoEm ||
+          row.snapshot_aprovacao ||
+          (temPropostaValida && Boolean(row.token_assinatura))
+        );
+        if (!temEvidenciaAprovacao) {
+          motivosRevisaoHumana.push("Evidência insuficiente da aprovação do orçamento.");
+        }
+
+        // Porta 3: Identificação inequívoca do paciente no banco
+        let pacienteConfirmado = false;
+        if (row.paciente_id) {
+          try {
+            const { data: pacRow } = await supabase
+              .from("pacientes")
+              .select("id")
+              .eq("id", row.paciente_id)
+              .maybeSingle();
+            pacienteConfirmado = Boolean(pacRow?.id);
+          } catch (_) {
+            pacienteConfirmado = false;
+          }
+        }
+        if (!pacienteConfirmado) {
+          motivosRevisaoHumana.push("Paciente não identificado de forma inequívoca na base cadastral.");
+        }
+
+        // Porta 4 & 6: Conflito documental — contrato_id já referenciado no orçamento porém ausente em documentos_clinicos
+        // (ex.: caso histórico CTR-C35AD588) ou múltiplos documentos conflitantes
+        if (existingContratoId && !exDocFound) {
+          motivosRevisaoHumana.push(`Referência contratual ${existingContratoId} existe no orçamento, mas o documento não foi localizado em documentos_clinicos.`);
+        }
+
+        // Porta 5: Verificação de versões arquivadas no Storage (nunca sobrescrever ou recriar se houver PDF arquivado)
+        if (existingContratoId) {
+          try {
+            const { data: storageList } = await supabase.storage
+              .from("documentos-pacientes")
+              .list(`contratos/${existingContratoId}`, { limit: 10 });
+            if (Array.isArray(storageList) && storageList.length > 0) {
+              motivosRevisaoHumana.push(`Arquivo(s) já localizado(s) no Storage para ${existingContratoId}; recuperação automática bloqueada para preservar versão arquivada.`);
+            }
+          } catch (_) { }
+        }
+
+        // Porta 7: Verificação de conflito/duplicidade nas obrigações financeiras já existentes
+        try {
+          const { data: txsExistentes } = await supabase
+            .from("transacoes")
+            .select("id, tipo, status, valor")
+            .eq("orcamento_id", row.id)
+            .neq("status", "cancelado");
+          const recsExist = (txsExistentes || []).filter((t: any) => t.tipo === "receita");
+          if (recsExist.length > 0) {
+            const somaRecs = Number(recsExist.reduce((s: number, t: any) => s + Number(t.valor || 0), 0).toFixed(2));
+            const totalEsperadoRec = Number((condSalva?.valorTotal ?? row.total ?? 0));
+            if (totalEsperadoRec > 0 && somaRecs > totalEsperadoRec + 0.05) {
+              motivosRevisaoHumana.push(`Obrigações financeiras existentes (R$ ${somaRecs.toFixed(2)}) excedem o valor contratado (R$ ${totalEsperadoRec.toFixed(2)}), indicando possível duplicidade prévia.`);
+            }
+          }
+        } catch (_) { }
+
+        if (motivosRevisaoHumana.length > 0) {
+          return json({
+            ok: false,
+            code: "HUMAN_REVIEW_REQUIRED",
+            error: "Recuperação automática bloqueada por segurança: este registro requer análise humana na Central de Integridade antes de emitir ou vincular contrato.",
+            motivos: motivosRevisaoHumana,
+            requerRevisaoHumana: true,
+          }, 409);
+        }
+
+        // Somente quando todas as portas foram aprovadas, utiliza a condição aprovada salva no banco
+        condicaoEscolhida = condSalva;
       }
 
       const versaoAtual = Number(row.versao || snap.versao || 1);
