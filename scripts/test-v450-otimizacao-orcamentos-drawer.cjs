@@ -166,7 +166,7 @@ function assertTest(name, cond, details = '') {
         width: Math.round(r.width),
         height: Math.round(r.height),
         pctViewport: Math.round((r.width / window.innerWidth) * 100),
-        rightEdgeDiff: Math.abs(Math.round(r.right - window.innerWidth)),
+        rightEdgeDiff: Math.abs(Math.round(r.right - document.documentElement.clientWidth)),
         hasResumoLateral: Boolean(d.querySelector('[data-testid="resumo-financeiro-lateral"]')),
         hasStepper: Boolean(d.querySelector('[data-testid="stepper-orcamento-mobile"]')),
       };
@@ -265,10 +265,10 @@ function assertTest(name, cond, details = '') {
       if (b1) b1.click();
     `);
     await sleep(400);
-    const afterBonus = await ev(`({
+    const afterBonus = await ev(`return {
       hasBonusPill: Boolean(document.querySelector('[data-testid="orcamento-item-bonus-pill-1"]')),
       resumoTot: document.querySelector('[data-testid="resumo-lateral-valor-final"]')?.textContent || '',
-    })`);
+    };`);
     assertTest(
       'Botão Bônus zera cobrança do item e atualiza resumo financeiro ao vivo',
       afterBonus.hasBonusPill && afterBonus.resumoTot.includes('30.000,00'),
@@ -278,10 +278,10 @@ function assertTest(name, cond, details = '') {
     // Aplicar desconto -10%
     await ev(`Array.from(document.querySelectorAll('[data-testid="secao-etapa-1-procedimentos"] button')).find(b => b.textContent.trim() === '-10%')?.click();`);
     await sleep(400);
-    const afterDesc = await ev(`({
+    const afterDesc = await ev(`return {
       desc: document.querySelector('[data-testid="resumo-lateral-desconto"]')?.textContent || '',
       tot: document.querySelector('[data-testid="resumo-lateral-valor-final"]')?.textContent || '',
-    })`);
+    };`);
     assertTest(
       'Desconto -10% recalcula resumo lateral em tempo real (R$ 30.000 -> R$ 27.000)',
       afterDesc.desc.includes('3.000,00') && afterDesc.tot.includes('27.000,00'),
@@ -293,10 +293,10 @@ function assertTest(name, cond, details = '') {
     await sleep(600);
     await ev(`Array.from(document.querySelectorAll('[data-testid="secao-etapa-2-pagamento"] button')).find(b => /3 sugest/i.test(b.textContent || ''))?.click();`);
     await sleep(700);
-    const etapa2Ok = await ev(`({
+    const etapa2Ok = await ev(`return {
       visible: Boolean(document.querySelector('[data-testid="secao-etapa-2-pagamento"]')),
       propostasResumo: document.querySelector('[data-testid="resumo-financeiro-lateral"]')?.textContent?.includes('Propostas (3)') || false,
-    })`);
+    };`);
     assertTest('Etapa 2 — Condições de pagamento e geração de 3 propostas sincronizadas', etapa2Ok.visible && etapa2Ok.propostasResumo, JSON.stringify(etapa2Ok));
     await saveShot('evidencia_v450_orc_DEPOIS_desktop_1440_etapa2.png');
 

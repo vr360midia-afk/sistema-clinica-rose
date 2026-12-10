@@ -49,12 +49,21 @@ export const OrcamentoItemRow: React.FC<OrcamentoItemRowProps> = ({
     }
   }, [qtdSeguro, qtdFocado]);
 
-  // Ajusta altura do nome do procedimento automaticamente para exibir nomes extensos sem cortes
+  // Ajusta altura do nome do procedimento automaticamente (inclusive ao redimensionar a tela / girar celular)
   useEffect(() => {
     const el = nomeRef.current;
     if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.max(38, el.scrollHeight)}px`;
+    const ajustarAltura = () => {
+      el.style.height = 'auto';
+      el.style.height = `${Math.max(38, el.scrollHeight)}px`;
+    };
+    ajustarAltura();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      ajustarAltura();
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
   }, [item.nome]);
 
   const handleAlterarQtdDireta = (raw: string) => {
