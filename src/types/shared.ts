@@ -76,6 +76,11 @@ export interface Consulta extends BaseEntity {
   tipo?: 'consulta' | 'retorno';
   isRetorno?: boolean;
   consultaOrigemId?: string;
+  // V4.5.0 — Vínculo clínico opcional com plano de tratamento / procedimento / etapa / sessão
+  orcamentoId?: string;
+  tratamentoProcedimentoId?: string;
+  etapaId?: string;
+  sessaoPrevistaNumero?: number;
 }
 
 export type ConfirmacaoStatus = 'pendente' | 'confirmado' | 'recusado';
@@ -157,6 +162,22 @@ export interface Prontuario extends BaseEntity {
   anexos?: string[];
   odontograma?: any;
   restauracoesPreexistentes?: AvaliacaoRestauracoesPreexistentes;
+  // V4.5.0 — Campos estruturados do Atendimento / Evolução Clínica integrada
+  orcamentoId?: string;
+  profissionalNome?: string;
+  profissionalCro?: string;
+  elementosDentarios?: string[];
+  regiao?: string;
+  tecnicas?: string;
+  materiais?: string;
+  anestesia?: string;
+  intercorrencias?: string;
+  condutas?: string;
+  orientacoes?: string;
+  proximoAtendimento?: string;
+  etapasExecutadas?: Array<Record<string, any>>;
+  sessoesVinculadasIds?: string[];
+  documentoCienciaId?: string;
 }
 
 export interface Anamnese extends BaseEntity {

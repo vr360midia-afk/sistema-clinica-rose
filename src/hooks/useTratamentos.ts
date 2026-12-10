@@ -1,11 +1,19 @@
 import { useState, useEffect, useCallback } from 'react';
 import { toast } from 'sonner';
 import { useAuth } from '@/context/AuthContext';
-import { ProcedimentoTratamento, StatusProcedimentoTratamento, SessaoTratamento } from '@/types/tratamento';
+import {
+  ProcedimentoTratamento,
+  StatusProcedimentoTratamento,
+  SessaoTratamento,
+  EtapaProcedimento,
+  TipoValorProcedimento,
+  OrigemProcedimentoClinico,
+  CondicaoLenteRestauracao,
+} from '@/types/tratamento';
 import { tratamentoService } from '@/services/tratamentoService';
 
 export function useTratamentos(pacienteId?: string) {
-  const { user } = useAuth();
+  const { user, clinicaId } = useAuth();
   const [procedimentos, setProcedimentos] = useState<ProcedimentoTratamento[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
@@ -197,12 +205,71 @@ export function useTratamentos(pacienteId?: string) {
     }
   };
 
+  const criarProcedimentoClinico = async (dados: {
+    procedimento_nome: string;
+    procedimento_id?: string | null;
+    orcamento_id?: string | null;
+    plano_titulo?: string | null;
+    origem_clinica?: OrigemProcedimentoClinico;
+    tipo_valor?: TipoValorProcedimento;
+    valor_aprovado?: number | null;
+    quantidade?: number;
+    elementos_dentarios?: string[];
+    regiao?: string | null;
+    status?: StatusProcedimentoTratamento;
+    profissional_responsavel_nome?: string | null;
+    observacoes?: string | null;
+    etapas?: EtapaProcedimento[];
+    condicao_lente_restauracao?: CondicaoLenteRestauracao | null;
+  }) => {
+    if (!user?.id || !pacienteId) throw new Error('Paciente ou profissional não identificado');
+    const created = await tratamentoService.criarProcedimentoClinico({
+      ...dados,
+      paciente_id: pacienteId,
+      clinica_id: clinicaId || user.id,
+      user_id: user.id,
+      usuario_nome: user.user_metadata?.nome || user.email?.split('@')[0] || 'Profissional',
+    });
+    await carregar(true);
+    return created;
+  };
+
+  const atualizarEtapas = async (procedimentoId: string, etapas: EtapaProcedimento[], justificativa?: string) => {
+    if (!user?.id) throw new Error('Usuário não autenticado');
+    const updated = await tratamentoService.atualizarEtapasProcedimento(
+      procedimentoId,
+      etapas,
+      user.id,
+      user.user_metadata?.nome || user.email?.split('@')[0] || 'Profissional',
+      justificativa
+    );
+    await carregar(true);
+    return updated;
+  };
+
+  const registrarSessaoAtendimento = async (
+    params: Omit<Parameters<typeof tratamentoService.registrarSessaoAtendimento>[0], 'clinica_id' | 'paciente_id' | 'usuario_id'>
+  ) => {
+    if (!user?.id || !pacienteId) throw new Error('Paciente ou profissional não identificado');
+    const sessao = await tratamentoService.registrarSessaoAtendimento({
+      ...params,
+      clinica_id: clinicaId || user.id,
+      paciente_id: pacienteId,
+      usuario_id: user.id,
+    });
+    await carregar(true);
+    return sessao;
+  };
+
   return {
     procedimentos,
     isLoading,
     isSyncing,
     recarregar: carregar,
     sincronizarOrcamento,
+    criarProcedimentoClinico,
+    atualizarEtapas,
+    registrarSessaoAtendimento,
     atualizarStatusProcedimento,
     adicionarSessao,
     reagendarSessao,

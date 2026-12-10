@@ -450,6 +450,7 @@ export const useOrcamentos = (pacienteId?: string) => {
       if (scopeId) {
         await Promise.all([
           qc.invalidateQueries({ queryKey: ['orcamentos', scopeId] }),
+          qc.invalidateQueries({ queryKey: ['tratamentos'] }),
           qc.invalidateQueries({ queryKey: ['transacoes'] }),
           qc.invalidateQueries({ queryKey: ['pacientes'] }),
         ]);

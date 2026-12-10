@@ -319,15 +319,33 @@ class SupabaseService {
         }
         return data.odontograma?.restauracoesPreexistentes;
       })(),
+      // V4.5.0 — Campos estruturados integrados em prontuarios e consultas
+      profissionalNome: data.profissional_nome || undefined,
+      profissionalCro: data.profissional_cro || undefined,
+      elementosDentarios: Array.isArray(data.elementos_dentarios) ? data.elementos_dentarios : undefined,
+      regiao: data.regiao || undefined,
+      tecnicas: data.tecnicas || undefined,
+      materiais: data.materiais || undefined,
+      anestesia: data.anestesia || undefined,
+      intercorrencias: data.intercorrencias || undefined,
+      condutas: data.condutas || undefined,
+      orientacoes: data.orientacoes || undefined,
+      proximoAtendimento: data.proximo_atendimento || undefined,
+      etapasExecutadas: Array.isArray(data.etapas_executadas) ? data.etapas_executadas : undefined,
+      sessoesVinculadasIds: Array.isArray(data.sessoes_vinculadas_ids) ? data.sessoes_vinculadas_ids : undefined,
+      documentoCienciaId: data.documento_ciencia_id || undefined,
+      tratamentoProcedimentoId: data.tratamento_procedimento_id || undefined,
+      etapaId: data.etapa_id || undefined,
+      sessaoPrevistaNumero: data.sessao_prevista_numero ?? undefined,
     };
   };
 
   // Colunas vÃ¡lidas por tabela (evita enviar campos inexistentes ao banco)
   private tableColumns: Record<string, string[]> = {
     pacientes: ['user_id','nome','email','telefone','idade','data_nascimento','endereco','cpf','rg','profissao','estado_civil','convenio','origem_lead','foto','historico_medico','alergias','medicamentos','observacoes','status','ultima_consulta','proxima_consulta','data_arquivamento','motivo_arquivamento','odontograma'],
-    consultas: ['user_id','paciente_id','paciente_nome','data','hora','tipo','status','valor','observacoes','duracao','procedimento','dentista','confirmacao_status','confirmado_em'],
+    consultas: ['user_id','paciente_id','paciente_nome','data','hora','tipo','status','valor','observacoes','duracao','procedimento','dentista','confirmacao_status','confirmado_em','orcamento_id','tratamento_procedimento_id','etapa_id','sessao_prevista_numero'],
     transacoes: ['user_id','tipo','descricao','valor','categoria','data','paciente_id','paciente_nome','status','consulta_id','metodo_pagamento','vencimento','observacoes','taxa_cartao_percentual','taxa_cartao_valor','parcelas','valor_parcela','valor_liquido','parceiro_id','parceiro_nome','valor_parceiro','orcamento_id','comprovantes','operadora_cartao','conta_financeira_id','natureza_movimento','transferencia_id','fatura_cartao_id','recebivel_cartao_id','conciliado','conciliado_em','conciliacao_id','data_liquidacao','excluido_dupla_taxa_legado'],
-    prontuarios: ['user_id','paciente_id','paciente_nome','data','queixa_principal','diagnostico','tratamento','observacoes','odontograma','imagens','assinatura','procedimentos','consulta_id','historia_doenca','exame_clinico','plano_tratamento','procedimentos_realizados','anexos'],
+    prontuarios: ['user_id','paciente_id','paciente_nome','data','queixa_principal','diagnostico','tratamento','observacoes','odontograma','imagens','assinatura','procedimentos','consulta_id','orcamento_id','historia_doenca','exame_clinico','plano_tratamento','procedimentos_realizados','anexos','profissional_nome','profissional_cro','elementos_dentarios','regiao','tecnicas','materiais','anestesia','intercorrencias','condutas','orientacoes','proximo_atendimento','etapas_executadas','sessoes_vinculadas_ids','documento_ciencia_id','restauracoes_preexistentes'],
     anamneses: ['user_id', 'paciente_id', 'data', 'queixa_principal', 'historia_medica', 'alergias', 'medicamentos', 'exame_extra_bucal', 'exame_intra_bucal', 'status_assinatura', 'assinatura_paciente', 'assinatura_doutor', 'data_assinatura', 'respostas', 'criado_em'],
     documentos_paciente: ['user_id','paciente_id','nome','tipo','url','tamanho','analise_ia','analise_dados','analise_status'],
     produtos: ['user_id','nome','categoria','quantidade','minimo','preco'],
@@ -411,6 +429,18 @@ class SupabaseService {
       analiseStatus: 'analise_status',
       confirmacaoStatus: 'confirmacao_status',
       confirmadoEm: 'confirmado_em',
+      // V4.5.0
+      profissionalNome: 'profissional_nome',
+      profissionalCro: 'profissional_cro',
+      elementosDentarios: 'elementos_dentarios',
+      proximoAtendimento: 'proximo_atendimento',
+      etapasExecutadas: 'etapas_executadas',
+      sessoesVinculadasIds: 'sessoes_vinculadas_ids',
+      documentoCienciaId: 'documento_ciencia_id',
+      restauracoesPreexistentes: 'restauracoes_preexistentes',
+      tratamentoProcedimentoId: 'tratamento_procedimento_id',
+      etapaId: 'etapa_id',
+      sessaoPrevistaNumero: 'sessao_prevista_numero',
     };
 
     // Campos do tipo Date que precisam virar ISO string

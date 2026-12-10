@@ -44,6 +44,15 @@ import { ModalNovoProcedimento, ProcedimentoItemData, FotoProcedimento } from '.
 import { ModalMarcarRealizado, DadosConclusaoProcedimento } from './ModalMarcarRealizado';
 import { ModalDetalhesProcedimento } from './ModalDetalhesProcedimento';
 import { ModalAnotacao, AnotacaoItem } from './ModalAnotacao';
+import PainelPlanosTratamentoV450 from './PainelPlanosTratamentoV450';
+import RegistrarAtendimentoModal, {
+  type DadosCienciaPosAtendimento,
+} from '@/components/prontuarios/RegistrarAtendimentoModal';
+import CentralDocumentoClinicoModal, {
+  type ReferenciasClinicasDocumento,
+} from '@/components/documentos-clinicos/CentralDocumentoClinicoModal';
+import OrientacaoPosModal from '@/components/orientacoes/OrientacaoPosModal';
+import type { ProcedimentoTratamento } from '@/types/tratamento';
 
 interface Props {
   patient: any;
@@ -103,6 +112,24 @@ export const PatientEtapasTratamento: React.FC<Props> = ({ patient, onTabChange 
   const [isModalAnotacaoOpen, setIsModalAnotacaoOpen] = useState(false);
   const [anotacaoEmEdicao, setAnotacaoEmEdicao] = useState<AnotacaoItem | null>(null);
   const [textoAnotacaoRapida, setTextoAnotacaoRapida] = useState('');
+
+  // V4.5.0: Modais integrados (Atendimento, Ciência MOD-28, Orientações)
+  const [atendimentoOpen, setAtendimentoOpen] = useState(false);
+  const [atendimentoProcAlvo, setAtendimentoProcAlvo] = useState<ProcedimentoTratamento | null>(null);
+  const [atendimentoEtapaAlvoId, setAtendimentoEtapaAlvoId] = useState<string | null>(null);
+  const [cienciaModalState, setCienciaModalState] = useState<{
+    open: boolean;
+    modeloCodigo?: string;
+    valores?: Record<string, string>;
+    refs?: ReferenciasClinicasDocumento;
+    procs?: Array<{ id: string; nome: string; dataRealizacao?: string; origem?: string }>;
+    dataIso?: string;
+  }>({ open: false });
+  const [orientacaoPosState, setOrientacaoPosState] = useState<{
+    open: boolean;
+    procs: Array<{ id: string; nome: string; dataRealizacao?: string; origem?: 'prontuario' | 'tratamento' | 'consulta' | 'manual'; origemId?: string | null }>;
+    dataIso?: string;
+  }>({ open: false, procs: [] });
 
   // Carrega dados persistidos do paciente
   useEffect(() => {
@@ -212,18 +239,27 @@ export const PatientEtapasTratamento: React.FC<Props> = ({ patient, onTabChange 
 
       let estVisual: EstadoProcedimentoVisual = 'a_realizar';
       if (p.status === 'concluido') estVisual = 'realizado';
-      else if (p.status === 'em_tratamento' || p.status === 'pausado') estVisual = 'iniciado';
+      else if (p.status === 'pre_existente') estVisual = 'pre_existente';
+      else if (
+        p.status === 'em_tratamento' ||
+        p.status === 'pausado' ||
+        p.status === 'parcialmente_realizado'
+      )
+        estVisual = 'iniciado';
       else estVisual = 'a_realizar';
 
       const item: ProcedimentoItemData = {
         id: p.id,
         nome: p.procedimento_nome,
         categoria: 'Tratamento Clínico',
-        dente: denteExtraido,
+        dente: p.elementos_dentarios?.[0] || denteExtraido,
+        dentes: p.elementos_dentarios && p.elementos_dentarios.length > 0 ? p.elementos_dentarios : undefined,
         estado: estVisual,
-        valor: p.valor_aprovado,
-        orcamentoId: p.orcamento_id,
-        orcamentoTitulo: `Orçamento #${p.orcamento_id.substring(0, 8)}`,
+        valor: p.valor_aprovado ?? undefined,
+        orcamentoId: p.orcamento_id || undefined,
+        orcamentoTitulo: p.orcamento_id
+          ? p.plano_titulo || `Orçamento #${p.orcamento_id.substring(0, 8)}`
+          : undefined,
         dataRealizado: p.data_conclusao || undefined,
         dataPrevista: p.data_inicio || undefined,
         observacoes: p.observacoes || undefined,
@@ -646,8 +682,97 @@ export const PatientEtapasTratamento: React.FC<Props> = ({ patient, onTabChange 
     return base;
   }, [filtroAtivo, selectedDentes]);
 
+  const handleGerarOrcamentoDeSelecionadosV450 = async (procs: ProcedimentoTratamento[]) => {
+    // Fluxo 1 (Ficha Clínica -> Orçamento): exclui pré-existentes/informativos e vincula ID explícito!
+    const elegiveis = procs.filter((p) => p.status !== 'pre_existente' && p.status !== 'cancelado');
+    if (elegiveis.length === 0) {
+      toast.info('Nenhum procedimento clínico elegível (pré-existentes não são incluídos automaticamente em orçamentos).');
+      return;
+    }
+    try {
+      const itens: OrcamentoItem[] = elegiveis.map((p) => ({
+        tratamento_procedimento_id: p.id,
+        nome: p.procedimento_nome,
+        procedimento: p.procedimento_nome,
+        quantidade: p.quantidade || 1,
+        valor_unitario: p.valor_aprovado ? Number(p.valor_aprovado) / Math.max(1, p.quantidade || 1) : 0,
+        valor: p.valor_aprovado ? Number(p.valor_aprovado) : 0,
+        dentes: p.elementos_dentarios || [],
+        observacoes: p.observacoes || '',
+      })) as any;
+      const total = itens.reduce((acc, it) => acc + Number((it as any).valor || 0), 0);
+      await saveOrcamento({
+        pacienteId: patient.id,
+        itens,
+        subtotal: total,
+        desconto: 0,
+        total,
+        status: 'rascunho',
+        observacoes: 'Orçamento gerado a partir do planejamento clínico (Ficha Clínica V4.5.0).',
+      } as any);
+      toast.success(
+        `Orçamento em rascunho criado com ${elegiveis.length} procedimento(s) vinculado(s) à Ficha Clínica!`
+      );
+      if (onTabChange) onTabChange('orcamentos');
+    } catch (err: any) {
+      toast.error(err?.message || 'Não foi possível criar o orçamento a partir da Ficha Clínica.');
+    }
+  };
+
   return (
     <div className="space-y-4 sm:space-y-6">
+      {/* V4.5.0 — Planos de Tratamento, Etapas, Sessões, Lentes/Restaurações e Conferência Histórica */}
+      <PainelPlanosTratamentoV450
+        patient={patient}
+        onAbrirRegistrarAtendimento={(ctx) => {
+          const procEncontrado = ctx?.procedimentoId
+            ? (procedimentosTratamento || []).find((p) => p.id === ctx.procedimentoId) || null
+            : null;
+          setAtendimentoProcAlvo(procEncontrado);
+          setAtendimentoEtapaAlvoId(ctx?.etapaId || null);
+          setAtendimentoOpen(true);
+        }}
+        onEmitirCienciaEtapaOuSessao={(ctx) => {
+          const hojeIso = new Date().toISOString().split('T')[0];
+          const descEtapa = ctx.etapa
+            ? `${ctx.procedimento.procedimento_nome} — Etapa ${ctx.etapa.ordem}: ${ctx.etapa.nome}`
+            : ctx.procedimento.procedimento_nome;
+          setCienciaModalState({
+            open: true,
+            modeloCodigo: 'MOD-28',
+            dataIso: hojeIso,
+            procs: [
+              {
+                id: ctx.procedimento.id,
+                nome: ctx.procedimento.procedimento_nome,
+                dataRealizacao: hojeIso,
+                origem: 'tratamento',
+              },
+            ],
+            valores: {
+              procedimentos_realizados: ctx.procedimento.procedimento_nome,
+              etapas_realizadas: descEtapa,
+              regiao_tratada:
+                ctx.procedimento.elementos_dentarios && ctx.procedimento.elementos_dentarios.length > 0
+                  ? `Elementos ${ctx.procedimento.elementos_dentarios.join(', ')}`
+                  : ctx.procedimento.regiao || 'Conforme plano clínico',
+              evolucao_resumida: `Registro de atendimento e ciência referente a ${descEtapa}.`,
+              intercorrencias: 'Sem intercorrências relatadas.',
+              orientacoes_fornecidas: 'Orientações clínicas e cuidados repassados ao paciente.',
+              proximo_atendimento: 'Conforme cronograma clínico acordado.',
+            },
+            refs: {
+              tratamentoProcedimentoId: ctx.procedimento.id,
+              etapaId: ctx.etapa?.id || null,
+              sessaoId: ctx.sessaoId || null,
+              orcamentoId: ctx.procedimento.orcamento_id || null,
+              modalidadeCiencia: ctx.modalidade,
+            },
+          });
+        }}
+        onGerarOrcamentoDeSelecionados={handleGerarOrcamentoDeSelecionadosV450}
+      />
+
       {/* Layout Principal: Coluna da Esquerda (Odontograma + Tabela) e Coluna da Direita (Anotações) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start">
         {/* ========================================================================= */}
@@ -1190,6 +1315,86 @@ export const PatientEtapasTratamento: React.FC<Props> = ({ patient, onTabChange 
         onSave={handleSaveAnotacao}
         anotacaoEmEdicao={anotacaoEmEdicao}
       />
+
+      {/* V4.5.0: Modais integrados de Atendimento, Ciência (MOD-28) e Orientações */}
+      {atendimentoOpen && (
+        <RegistrarAtendimentoModal
+          open={atendimentoOpen}
+          onOpenChange={setAtendimentoOpen}
+          patient={patient}
+          procedimentoPreSelecionado={atendimentoProcAlvo}
+          etapaPreSelecionadaId={atendimentoEtapaAlvoId}
+          onAbrirCienciaSessao={(dados: DadosCienciaPosAtendimento) => {
+            setCienciaModalState({
+              open: true,
+              modeloCodigo: 'MOD-28',
+              dataIso: dados.procedimentosRealizados[0]?.dataRealizacao,
+              procs: dados.procedimentosRealizados,
+              valores: dados.valoresPrePreenchidos,
+              refs: {
+                prontuarioId: dados.prontuario.id,
+                sessaoId: dados.sessaoPrincipal?.id || null,
+                tratamentoProcedimentoId: dados.tratamentoProcedimentoId || null,
+                etapaId: dados.etapaId || null,
+                orcamentoId: dados.orcamentoId || null,
+                modalidadeCiencia: dados.modalidadeCiencia,
+              },
+            });
+          }}
+          onAbrirOrientacoesPos={(dados) => {
+            setOrientacaoPosState({
+              open: true,
+              procs: dados.procedimentosRealizados.map((p) => ({
+                id: p.id,
+                nome: p.nome,
+                dataRealizacao: p.dataRealizacao,
+                origem: 'prontuario',
+                origemId: dados.prontuario.id,
+              })),
+              dataIso: dados.procedimentosRealizados[0]?.dataRealizacao,
+            });
+          }}
+          onAbrirCentralDocumentos={(dados) => {
+            setCienciaModalState({
+              open: true,
+              dataIso: dados.procedimentosRealizados[0]?.dataRealizacao,
+              procs: dados.procedimentosRealizados,
+              valores: dados.valoresPrePreenchidos,
+              refs: {
+                prontuarioId: dados.prontuario.id,
+                sessaoId: dados.sessaoPrincipal?.id || null,
+                orcamentoId: dados.orcamentoId || null,
+              },
+            });
+          }}
+          onAbrirOrcamentoComplementar={() => {
+            if (onTabChange) onTabChange('orcamentos');
+          }}
+        />
+      )}
+
+      {cienciaModalState.open && (
+        <CentralDocumentoClinicoModal
+          open={cienciaModalState.open}
+          onOpenChange={(v) => setCienciaModalState((prev) => ({ ...prev, open: v }))}
+          paciente={patient}
+          modeloPreSelecionadoCodigo={cienciaModalState.modeloCodigo}
+          valoresPrePreenchidos={cienciaModalState.valores}
+          referenciasClinicas={cienciaModalState.refs}
+          procedimentosPreSelecionados={cienciaModalState.procs}
+          dataProcedimentoInicial={cienciaModalState.dataIso}
+        />
+      )}
+
+      {orientacaoPosState.open && (
+        <OrientacaoPosModal
+          open={orientacaoPosState.open}
+          onOpenChange={(v) => setOrientacaoPosState((prev) => ({ ...prev, open: v }))}
+          paciente={patient}
+          procedimentosPreSelecionados={orientacaoPosState.procs}
+          dataProcedimentoInicial={orientacaoPosState.dataIso}
+        />
+      )}
     </div>
   );
 };

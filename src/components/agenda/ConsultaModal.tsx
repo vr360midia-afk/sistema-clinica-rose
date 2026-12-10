@@ -9,7 +9,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
 import { consultaSchema, ConsultaFormData } from '@/schemas/validations';
 import { useDentalSystem } from '@/context/DentalSystemContext';
-import { CalendarIcon, Clock, User, UserPlus, Loader2, ChevronDown, ChevronUp, SlidersHorizontal } from 'lucide-react';
+import { CalendarIcon, Clock, User, UserPlus, Loader2, ChevronDown, ChevronUp, SlidersHorizontal, Stethoscope } from 'lucide-react';
 import { format } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { useAuth } from '@/context/AuthContext';
@@ -17,6 +17,8 @@ import QuickPatientModal from './QuickPatientModal';
 import { PacienteCombobox } from '@/components/pacientes/PacienteCombobox';
 import { useDentistas } from '@/hooks/useDentistas';
 import { useProcedimentos } from '@/hooks/useProcedimentos';
+import { useTratamentos } from '@/hooks/useTratamentos';
+import RegistrarAtendimentoModal from '@/components/prontuarios/RegistrarAtendimentoModal';
 import { useBloqueios, encontrarBloqueio, toISODate } from '@/hooks/useBloqueios';
 import { Link } from 'react-router-dom';
 import { Calendar } from '@/components/ui/calendar';
@@ -63,6 +65,12 @@ const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPat
   const [periodoSelecionado, setPeriodoSelecionado] = React.useState<string | null>(null);
   const [isCalendarOpen, setIsCalendarOpen] = React.useState(false);
   const [mostrarOpcoesAdicionais, setMostrarOpcoesAdicionais] = React.useState(false);
+
+  // V4.5.0: Vínculo clínico opcional com plano / procedimento / etapa / sessão + Iniciar atendimento
+  const [vinculoProcId, setVinculoProcId] = React.useState<string>('nenhum');
+  const [vinculoEtapaId, setVinculoEtapaId] = React.useState<string>('nenhuma');
+  const [sessaoPrevistaNum, setSessaoPrevistaNum] = React.useState<string>('');
+  const [atendimentoModalOpen, setAtendimentoModalOpen] = React.useState(false);
 
 
   const horaInicialPadrao = (selectedTime || '09:00').substring(0, 5);
@@ -135,9 +143,34 @@ const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPat
       }
       setPeriodoSelecionado(null);
       setIsCalendarOpen(false);
-      setMostrarOpcoesAdicionais(false);
+      setMostrarOpcoesAdicionais(Boolean(editingConsulta?.tratamentoProcedimentoId));
+      setVinculoProcId(editingConsulta?.tratamentoProcedimentoId || 'nenhum');
+      setVinculoEtapaId(editingConsulta?.etapaId || 'nenhuma');
+      setSessaoPrevistaNum(
+        editingConsulta?.sessaoPrevistaNumero ? String(editingConsulta.sessaoPrevistaNumero) : ''
+      );
     }
   }, [isOpen, selectedDate, selectedTime, initialPatientId, editingConsulta, form]);
+
+  const pacienteSelecionadoId = form.watch('pacienteId');
+  const pacienteSelecionadoObj = React.useMemo(
+    () => pacientes.find((p) => p.id === pacienteSelecionadoId) || null,
+    [pacientes, pacienteSelecionadoId]
+  );
+  const { procedimentos: tratamentosPaciente } = useTratamentos(
+    isOpen && pacienteSelecionadoId ? pacienteSelecionadoId : undefined
+  );
+  const tratamentosAtivosPaciente = React.useMemo(
+    () =>
+      (tratamentosPaciente || []).filter(
+        (t) => t.status !== 'cancelado' && t.status !== 'pre_existente'
+      ),
+    [tratamentosPaciente]
+  );
+  const procVinculadoObj = React.useMemo(
+    () => tratamentosAtivosPaciente.find((t) => t.id === vinculoProcId) || null,
+    [tratamentosAtivosPaciente, vinculoProcId]
+  );
 
   const handleHoraInicioChange = (novoInicio: string) => {
     form.setValue('hora', novoInicio, { shouldValidate: true, shouldDirty: true });
@@ -260,6 +293,10 @@ const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPat
         observacoes: data.observacoes || '',
         valor: data.valor ?? undefined,
         confirmacaoStatus: 'pendente' as const,
+        orcamentoId: procVinculadoObj?.orcamento_id || editingConsulta?.orcamentoId || undefined,
+        tratamentoProcedimentoId: vinculoProcId !== 'nenhum' ? vinculoProcId : undefined,
+        etapaId: vinculoEtapaId !== 'nenhuma' ? vinculoEtapaId : undefined,
+        sessaoPrevistaNumero: sessaoPrevistaNum ? Number(sessaoPrevistaNum) || undefined : undefined,
       };
 
       if (editingConsulta?.id) {
@@ -725,6 +762,66 @@ const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPat
                         </Select>
                       </div>
 
+                      {tratamentosAtivosPaciente.length > 0 && (
+                        <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 p-2.5 space-y-2">
+                          <label className="text-xs font-semibold text-emerald-800 dark:text-emerald-300 block">
+                            Vínculo com plano de tratamento (opcional)
+                          </label>
+                          <Select
+                            value={vinculoProcId}
+                            onValueChange={(val) => {
+                              setVinculoProcId(val);
+                              setVinculoEtapaId('nenhuma');
+                              const chosen = tratamentosAtivosPaciente.find((t) => t.id === val);
+                              if (chosen && !form.getValues('procedimento')) {
+                                form.setValue('procedimento', chosen.procedimento_nome, { shouldDirty: true });
+                              }
+                            }}
+                          >
+                            <SelectTrigger className="h-9 text-xs bg-background" data-testid="select-consulta-vinculo-proc">
+                              <SelectValue placeholder="Sem vínculo com plano" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="nenhum" className="text-xs">Sem vínculo com plano</SelectItem>
+                              {tratamentosAtivosPaciente.map((t) => (
+                                <SelectItem key={t.id} value={t.id} className="text-xs">
+                                  {t.procedimento_nome}
+                                  {t.plano_titulo ? ` (${t.plano_titulo})` : ''}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+
+                          {procVinculadoObj && (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              {procVinculadoObj.etapas && procVinculadoObj.etapas.length > 0 && (
+                                <Select value={vinculoEtapaId} onValueChange={setVinculoEtapaId}>
+                                  <SelectTrigger className="h-8 text-xs bg-background">
+                                    <SelectValue placeholder="Etapa prevista (opcional)" />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="nenhuma" className="text-xs">Todas / etapa livre</SelectItem>
+                                    {procVinculadoObj.etapas.map((et) => (
+                                      <SelectItem key={et.id} value={et.id} className="text-xs">
+                                        {et.ordem}. {et.nome}
+                                      </SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                              )}
+                              <Input
+                                type="number"
+                                min={1}
+                                value={sessaoPrevistaNum}
+                                onChange={(e) => setSessaoPrevistaNum(e.target.value)}
+                                placeholder="Sessão nº (ex: 2)"
+                                className="h-8 text-xs bg-background"
+                              />
+                            </div>
+                          )}
+                        </div>
+                      )}
+
                       <FormField
                         control={form.control}
                         name="observacoes"
@@ -749,19 +846,50 @@ const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPat
               </div>
 
               {/* Rodapé fixo compacto */}
-              <div className="flex items-center justify-end gap-2 px-4 sm:px-5 py-3 border-t border-border/70 bg-background/95 backdrop-blur-sm shrink-0">
-                <Button type="button" variant="outline" onClick={onClose} className="h-10 sm:h-9 px-4 text-xs">
-                  Cancelar
-                </Button>
-                <Button type="submit" disabled={isLoading} className="h-10 sm:h-9 px-4 text-xs font-semibold bg-primary text-primary-foreground shadow-xs">
-                  {isLoading && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
-                  {editingConsulta ? 'Salvar alterações' : 'Agendar consulta'}
-                </Button>
+              <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-3 border-t border-border/70 bg-background/95 backdrop-blur-sm shrink-0">
+                <div>
+                  {editingConsulta?.id && pacienteSelecionadoObj && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setAtendimentoModalOpen(true)}
+                      className="h-9 text-xs border-emerald-500/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10"
+                      data-testid="btn-consulta-iniciar-atendimento"
+                    >
+                      <Stethoscope className="h-3.5 w-3.5 mr-1.5" />
+                      Iniciar atendimento
+                    </Button>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button type="button" variant="outline" onClick={onClose} className="h-10 sm:h-9 px-4 text-xs">
+                    Cancelar
+                  </Button>
+                  <Button type="submit" disabled={isLoading} className="h-10 sm:h-9 px-4 text-xs font-semibold bg-primary text-primary-foreground shadow-xs">
+                    {isLoading && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                    {editingConsulta ? 'Salvar alterações' : 'Agendar consulta'}
+                  </Button>
+                </div>
               </div>
             </form>
           </Form>
         </DialogContent>
       </Dialog>
+
+      {atendimentoModalOpen && pacienteSelecionadoObj && (
+        <RegistrarAtendimentoModal
+          open={atendimentoModalOpen}
+          onOpenChange={(v) => {
+            setAtendimentoModalOpen(v);
+            if (!v) onClose();
+          }}
+          patient={pacienteSelecionadoObj}
+          consultaVinculada={editingConsulta}
+          procedimentoPreSelecionado={procVinculadoObj}
+          etapaPreSelecionadaId={vinculoEtapaId !== 'nenhuma' ? vinculoEtapaId : null}
+        />
+      )}
 
       <QuickPatientModal
         isOpen={isQuickPatientModalOpen}

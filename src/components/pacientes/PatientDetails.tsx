@@ -59,6 +59,12 @@ import AnamneseModal from '@/components/anamnese/AnamneseModal';
 import OrientacaoPosModal from '@/components/orientacoes/OrientacaoPosModal';
 import PatientCentralDocumentosClinicos from '@/components/documentos-clinicos/PatientCentralDocumentosClinicos';
 import CentralDocumentoClinicoModal from '@/components/documentos-clinicos/CentralDocumentoClinicoModal';
+import PatientTimeline from './PatientTimeline';
+import { useDentalSystem } from '@/context/DentalSystemContext';
+import { useTratamentos } from '@/hooks/useTratamentos';
+import { useOrcamentos } from '@/hooks/useOrcamentos';
+import { useCentralDocumentosClinicos } from '@/hooks/useCentralDocumentosClinicos';
+import { calcularPendenciasClinicasPaciente } from '@/utils/integracaoClinicaEngine';
 
 interface PatientDetailsProps {
   patient: any;
@@ -232,6 +238,29 @@ const PatientDetails = ({ patient, onClose, onEdit, onSchedule, onAddProcediment
   const [anamneseClinicaOpen, setAnamneseClinicaOpen] = useState(false);
   const [orientacaoModalOpen, setOrientacaoModalOpen] = useState(false);
   const [centralClinicaModalOpen, setCentralClinicaModalOpen] = useState(false);
+  const [historicoSubTab, setHistoricoSubTab] = useState<'timeline' | 'documentos'>('timeline');
+
+  // V4.5.0: Central de Pendências Clínicas (calculada apenas quando na visão geral — zero egress extra)
+  const { anamneses, consultas } = useDentalSystem();
+  const { procedimentos: tratamentosPaciente } = useTratamentos(activeTab === 'overview' ? patient?.id : undefined);
+  const { orcamentos: orcamentosPaciente } = useOrcamentos(activeTab === 'overview' ? patient?.id : undefined);
+  const { documentos: docsCentralPaciente } = useCentralDocumentosClinicos(
+    patient?.id,
+    activeTab === 'overview' && Boolean(patient?.id)
+  );
+
+  const pendenciasClinicas = useMemo(() => {
+    if (activeTab !== 'overview' || !patient?.id) return [];
+    const temAnamnese = (anamneses || []).some((a) => a.pacienteId === patient.id);
+    const consultasPac = (consultas || []).filter((c) => c.pacienteId === patient.id);
+    return calcularPendenciasClinicasPaciente({
+      temAnamnese,
+      orcamentos: (orcamentosPaciente || []) as any,
+      procedimentos: tratamentosPaciente || [],
+      documentosCentral: docsCentralPaciente || [],
+      consultas: consultasPac as any,
+    });
+  }, [activeTab, patient?.id, anamneses, consultas, orcamentosPaciente, tratamentosPaciente, docsCentralPaciente]);
 
   const handleTabChange = (val: string, subCategoria?: 'documentos' | 'orientacoes_pos') => {
     const resolvido = resolverSecaoDeUrl(val);
@@ -444,7 +473,47 @@ const PatientDetails = ({ patient, onClose, onEdit, onSchedule, onAddProcediment
 
       {/* VISÃO GERAL — NAVEGAÇÃO PRINCIPAL POR CARTÕES (ZERO BARRA DE ABAS DUPLICADA!) */}
       {activeTab === 'overview' && (
-        <section aria-label="Módulos do paciente" data-testid="visao-geral-modulos">
+        <section aria-label="Módulos do paciente" data-testid="visao-geral-modulos" className="space-y-3">
+          {/* V4.5.0 — Central de Pendências Clínicas compacta e clicável */}
+          {pendenciasClinicas.length > 0 && (
+            <div
+              className="rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-2.5 space-y-2"
+              data-testid="central-pendencias-clinicas"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-amber-800 dark:text-amber-300">
+                  Pendências clínicas ({pendenciasClinicas.length})
+                </span>
+                <span className="text-[11px] text-muted-foreground hidden sm:inline">
+                  Clique para ir direto ao módulo
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {pendenciasClinicas.map((pend) => (
+                  <button
+                    key={pend.id}
+                    type="button"
+                    onClick={() => handleTabChange(pend.abaDestino)}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors text-left max-w-full',
+                      pend.severidade === 'alerta'
+                        ? 'border-amber-500/40 bg-amber-500/10 text-amber-900 dark:text-amber-200 hover:bg-amber-500/20'
+                        : 'border-border bg-background text-foreground hover:bg-muted'
+                    )}
+                    data-testid={`pendencia-pill-${pend.tipo}`}
+                  >
+                    <span className="truncate">{pend.titulo}</span>
+                    {pend.quantidade && pend.quantidade > 1 && (
+                      <span className="rounded-full bg-amber-500/20 px-1.5 text-[10px] font-bold shrink-0">
+                        {pend.quantidade}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div
             data-testid="grid-modulos-visao-geral"
             className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-2.5 md:gap-3.5 lg:gap-4"
@@ -617,7 +686,41 @@ const PatientDetails = ({ patient, onClose, onEdit, onSchedule, onAddProcediment
           )}
 
           {activeTab === 'clinicos' && (
-            <PatientDocumentosClinicos patient={patient} />
+            <div className="space-y-4">
+              <div className="inline-flex rounded-lg border bg-muted/40 p-1 gap-1">
+                <button
+                  type="button"
+                  onClick={() => setHistoricoSubTab('timeline')}
+                  className={cn(
+                    'px-3 py-1.5 rounded-md text-xs font-medium transition-colors',
+                    historicoSubTab === 'timeline'
+                      ? 'bg-background text-foreground shadow-2xs'
+                      : 'text-muted-foreground hover:text-foreground'
+                  )}
+                  data-testid="subtab-linha-tempo-integrada"
+                >
+                  Linha do tempo integrada
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setHistoricoSubTab('documentos')}
+                  className={cn(
+                    'px-3 py-1.5 rounded-md text-xs font-medium transition-colors',
+                    historicoSubTab === 'documentos'
+                      ? 'bg-background text-foreground shadow-2xs'
+                      : 'text-muted-foreground hover:text-foreground'
+                  )}
+                  data-testid="subtab-receitas-atestados"
+                >
+                  Receitas, atestados e contratos
+                </button>
+              </div>
+              {historicoSubTab === 'timeline' ? (
+                <PatientTimeline patient={patient} />
+              ) : (
+                <PatientDocumentosClinicos patient={patient} />
+              )}
+            </div>
           )}
         </div>
       )}

@@ -78,7 +78,17 @@ import {
   type GrupoDocumentoClinico,
   type ModeloClinicoBiblioteca,
 } from '@/utils/centralDocumentosClinicosEngine';
+import { supabase } from '@/integrations/supabase/client';
 import type { Paciente, Prontuario } from '@/types';
+
+export interface ReferenciasClinicasDocumento {
+  prontuarioId?: string | null;
+  sessaoId?: string | null;
+  tratamentoProcedimentoId?: string | null;
+  etapaId?: string | null;
+  orcamentoId?: string | null;
+  modalidadeCiencia?: 'individual_etapa' | 'consolidada_sessao' | null;
+}
 
 interface CentralDocumentoClinicoModalProps {
   open: boolean;
@@ -89,6 +99,9 @@ interface CentralDocumentoClinicoModalProps {
   procedimentosPreSelecionados?: Array<{ id: string; nome: string; dataRealizacao?: string; origem?: string }>;
   prontuarioVinculado?: Prontuario | null;
   dataProcedimentoInicial?: string;
+  modeloPreSelecionadoCodigo?: string;
+  valoresPrePreenchidos?: Record<string, string>;
+  referenciasClinicas?: ReferenciasClinicasDocumento;
   onConcluido?: (doc: DocumentoClinicoCentral) => void;
 }
 
@@ -156,6 +169,9 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
   procedimentosPreSelecionados,
   prontuarioVinculado,
   dataProcedimentoInicial,
+  modeloPreSelecionadoCodigo,
+  valoresPrePreenchidos,
+  referenciasClinicas,
   onConcluido,
 }) => {
   const { prontuarios, consultas } = useDentalSystem();
@@ -365,6 +381,7 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
       setValoresVariaveis({
         ...dadosProntuario.valoresIniciais,
         procedimentos_realizados: procsTexto,
+        ...(valoresPrePreenchidos || {}),
       });
       setRevisaoConfirmada(false);
       setFiltroGrupo(grupoInicial || 'todos');
@@ -391,6 +408,37 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
       } catch {}
     };
   }, [open, documentoInicial?.id]);
+
+  // V4.5.0: Auto-seleção contextual de modelo (ex: MOD-28 ao emitir ciência pós-atendimento ou etapa)
+  const autoSelectAplicadoRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!open) {
+      autoSelectAplicadoRef.current = null;
+      return;
+    }
+    if (documentoInicial || !modeloPreSelecionadoCodigo || modelosAtivos.length === 0) return;
+    if (autoSelectAplicadoRef.current === modeloPreSelecionadoCodigo) return;
+
+    const alvo = modelosAtivos.find(
+      (m) => m.codigoCatalogo.toUpperCase() === modeloPreSelecionadoCodigo.toUpperCase()
+    );
+    if (!alvo) return;
+
+    autoSelectAplicadoRef.current = modeloPreSelecionadoCodigo;
+    const comb = combinarModelosBiblioteca([alvo]);
+    setModelosSelecionadosIds([alvo.id]);
+    setTituloDoc(comb.tituloCombinado);
+    setModeloOriginal(comb.corpoCombinado);
+    setPersonalizacaoManualAtiva(false);
+    setTextoManualOverride(null);
+    setConflitoManual(null);
+    setBlocoDeclaracaoEditavel(comb.declaracaoCombinada);
+    setConflitosModelos(comb.conflitosDetectados);
+    if (valoresPrePreenchidos) {
+      setValoresVariaveis((prev) => ({ ...prev, ...valoresPrePreenchidos }));
+    }
+    setEtapa(2);
+  }, [open, documentoInicial, modeloPreSelecionadoCodigo, modelosAtivos, valoresPrePreenchidos]);
 
   // Valores combinados (fonte única para resolução em tempo real)
   const construirValoresCombinados = (
@@ -741,6 +789,12 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
         status: revisaoConfirmada ? 'assinatura_profissional_pendente' : 'rascunho',
         versao: documentoAtual?.versao || 1,
         documentoAnteriorId: documentoAtual?.documentoAnteriorId || null,
+        prontuarioId: referenciasClinicas?.prontuarioId ?? prontuarioVinculado?.id ?? documentoAtual?.prontuarioId ?? null,
+        sessaoId: referenciasClinicas?.sessaoId ?? documentoAtual?.sessaoId ?? null,
+        tratamentoProcedimentoId: referenciasClinicas?.tratamentoProcedimentoId ?? documentoAtual?.tratamentoProcedimentoId ?? null,
+        etapaId: referenciasClinicas?.etapaId ?? documentoAtual?.etapaId ?? null,
+        orcamentoId: referenciasClinicas?.orcamentoId ?? documentoAtual?.orcamentoId ?? null,
+        modalidadeCiencia: referenciasClinicas?.modalidadeCiencia ?? documentoAtual?.modalidadeCiencia ?? null,
       });
       setDocumentoAtual(salvo);
       if (!silencioso) toast.success(`Rascunho ${salvo.codigoDocumento} salvo com suas personalizações.`);
@@ -750,6 +804,44 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
       return null;
     } finally {
       setSalvando(false);
+    }
+  };
+
+  const sincronizarReferenciasAssinatura = async (doc: DocumentoClinicoCentral) => {
+    const sessaoId = doc.sessaoId || referenciasClinicas?.sessaoId;
+    const prontId = doc.prontuarioId || referenciasClinicas?.prontuarioId || prontuarioVinculado?.id;
+    const statusMap =
+      doc.status === 'concluido'
+        ? 'assinado'
+        : doc.status === 'recusa_registrada'
+          ? 'recusa_registrada'
+          : doc.status === 'assinatura_paciente_pendente'
+            ? 'aguardando_paciente'
+            : 'pendente';
+
+    if (sessaoId) {
+      try {
+        await (supabase as any)
+          .from('tratamento_sessoes')
+          .update({
+            documento_ciencia_id: doc.id,
+            modalidade_assinatura: doc.modalidadeCiencia || referenciasClinicas?.modalidadeCiencia || 'consolidada_sessao',
+            status_assinatura_doc: statusMap,
+          })
+          .eq('id', sessaoId);
+      } catch (e) {
+        console.warn('[CentralDoc] Falha não bloqueante ao vincular ciência na sessão:', e);
+      }
+    }
+    if (prontId) {
+      try {
+        await (supabase as any)
+          .from('prontuarios')
+          .update({ documento_ciencia_id: doc.id })
+          .eq('id', prontId);
+      } catch (e) {
+        console.warn('[CentralDoc] Falha não bloqueante ao vincular ciência no prontuário:', e);
+      }
     }
   };
 
@@ -789,6 +881,7 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
       });
       setDocumentoAtual(emitido);
       setSignatureProfOpen(false);
+      await sincronizarReferenciasAssinatura(emitido);
       onConcluido?.(emitido);
       toast.success(
         emitido.status === 'concluido'
@@ -828,6 +921,7 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
       });
       setDocumentoAtual(done);
       setPresencialOpen(false);
+      await sincronizarReferenciasAssinatura(done);
       onConcluido?.(done);
       toast.success('Assinaturas concluídas! PDF definitivo arquivado com guarda mínima de 20 anos.');
     } catch (err: any) {
@@ -847,6 +941,7 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
       const rec = await registrarRecusaSemAssinatura(documentoAtual, motivoRecusa, contextoRecusa);
       setDocumentoAtual(rec);
       setMostrarRecusa(false);
+      await sincronizarReferenciasAssinatura(rec);
       onConcluido?.(rec);
       toast.success('Recusa formal registrada sem simular assinatura do paciente.');
     } catch (err: any) {

@@ -5,6 +5,11 @@ import {
   ConfirmacaoSessao,
   HistoricoTratamento,
   StatusProcedimentoTratamento,
+  EtapaProcedimento,
+  ModeloEtapasTratamento,
+  TipoValorProcedimento,
+  OrigemProcedimentoClinico,
+  CondicaoLenteRestauracao,
 } from '@/types/tratamento';
 
 export const tratamentoService = {
@@ -392,6 +397,330 @@ export const tratamentoService = {
 
     if (error) throw error;
     return data as any;
+  },
+
+  /**
+   * V4.5.0 — Cria procedimento clínico diretamente na Ficha Clínica SEM obrigar valor financeiro,
+   * orçamento ou cadastro permanente no catálogo comercial. Jamais gera lançamento financeiro.
+   */
+  async criarProcedimentoClinico(
+    dados: {
+      paciente_id: string;
+      clinica_id: string;
+      user_id: string;
+      usuario_nome: string;
+      procedimento_nome: string;
+      procedimento_id?: string | null;
+      orcamento_id?: string | null;
+      plano_titulo?: string | null;
+      origem_clinica?: OrigemProcedimentoClinico;
+      tipo_valor?: TipoValorProcedimento;
+      valor_aprovado?: number | null;
+      quantidade?: number;
+      elementos_dentarios?: string[];
+      regiao?: string | null;
+      status?: StatusProcedimentoTratamento;
+      profissional_responsavel_nome?: string | null;
+      observacoes?: string | null;
+      etapas?: EtapaProcedimento[];
+      condicao_lente_restauracao?: CondicaoLenteRestauracao | null;
+    }
+  ): Promise<ProcedimentoTratamento> {
+    const tipoValor: TipoValorProcedimento = dados.tipo_valor || 'nao_informado';
+    const valorPersistido =
+      tipoValor === 'nao_informado'
+        ? null
+        : tipoValor === 'gratuito'
+        ? 0
+        : dados.valor_aprovado != null
+        ? Number(dados.valor_aprovado)
+        : null;
+
+    const { data, error } = await (supabase as any)
+      .from('tratamentos_procedimentos')
+      .insert({
+        user_id: dados.user_id,
+        clinica_id: dados.clinica_id,
+        paciente_id: dados.paciente_id,
+        orcamento_id: dados.orcamento_id || null,
+        plano_titulo: dados.plano_titulo || null,
+        origem_clinica: dados.origem_clinica || 'ficha_clinica',
+        tipo_valor: tipoValor,
+        procedimento_nome: dados.procedimento_nome.trim(),
+        procedimento_id: dados.procedimento_id || null,
+        quantidade: Math.max(Number(dados.quantidade || 1), 1),
+        quantidade_realizada: 0,
+        valor_aprovado: valorPersistido,
+        elementos_dentarios: dados.elementos_dentarios || [],
+        regiao: dados.regiao || null,
+        status: dados.status || 'nao_iniciado',
+        profissional_responsavel_nome: dados.profissional_responsavel_nome || dados.usuario_nome,
+        observacoes: dados.observacoes || null,
+        etapas: dados.etapas || [],
+        condicao_lente_restauracao: dados.condicao_lente_restauracao || null,
+      })
+      .select('*')
+      .single();
+
+    if (error) throw error;
+
+    await (supabase as any).from('tratamento_historico_alteracoes').insert({
+      tratamento_procedimento_id: data.id,
+      clinica_id: dados.clinica_id,
+      usuario_id: dados.user_id,
+      usuario_nome: dados.usuario_nome,
+      acao: 'PROCEDIMENTO_CLINICO_CRIADO',
+      dados_novos: {
+        procedimento_nome: data.procedimento_nome,
+        tipo_valor: tipoValor,
+        origem_clinica: data.origem_clinica,
+        elementos_dentarios: data.elementos_dentarios,
+      },
+      justificativa: 'Inclusão de procedimento clínico na Ficha Clínica (sem impacto financeiro automático)',
+    });
+
+    return { ...data, sessoes: [] } as ProcedimentoTratamento;
+  },
+
+  /**
+   * V4.5.0 — Atualiza etapas personalizadas de um procedimento preservando etapas já formalizadas.
+   */
+  async atualizarEtapasProcedimento(
+    procedimentoId: string,
+    novasEtapas: EtapaProcedimento[],
+    usuarioId: string,
+    usuarioNome: string,
+    justificativa?: string
+  ): Promise<ProcedimentoTratamento> {
+    const { data: atual, error: fetchErr } = await (supabase as any)
+      .from('tratamentos_procedimentos')
+      .select('*')
+      .eq('id', procedimentoId)
+      .single();
+
+    if (fetchErr || !atual) throw new Error('Procedimento não localizado.');
+
+    const etapasAntigas: EtapaProcedimento[] = Array.isArray(atual.etapas) ? atual.etapas : [];
+    const mapaFormalizadas = new Map(etapasAntigas.filter((e) => e.formalizada).map((e) => [e.id, e]));
+
+    // Proteção imutável: etapas já formalizadas/executadas não podem ter título/descrição reescritos retroativamente
+    const etapasSeguras = novasEtapas.map((et, idx) => {
+      const antigaFormal = mapaFormalizadas.get(et.id);
+      if (antigaFormal) {
+        return {
+          ...antigaFormal,
+          ordem: idx + 1,
+          observacoes: et.observacoes ?? antigaFormal.observacoes,
+        };
+      }
+      return { ...et, ordem: idx + 1 };
+    });
+
+    // Garante que nenhuma etapa formalizada seja apagada
+    for (const formal of mapaFormalizadas.values()) {
+      if (!etapasSeguras.some((e) => e.id === formal.id)) {
+        etapasSeguras.push(formal);
+      }
+    }
+
+    const { data, error } = await (supabase as any)
+      .from('tratamentos_procedimentos')
+      .update({
+        etapas: etapasSeguras,
+        atualizado_em: new Date().toISOString(),
+      })
+      .eq('id', procedimentoId)
+      .select('*')
+      .single();
+
+    if (error) throw error;
+
+    await (supabase as any).from('tratamento_historico_alteracoes').insert({
+      tratamento_procedimento_id: procedimentoId,
+      clinica_id: atual.clinica_id,
+      usuario_id: usuarioId,
+      usuario_nome: usuarioNome,
+      acao: 'ETAPAS_ATUALIZADAS',
+      dados_anteriores: { total_etapas: etapasAntigas.length },
+      dados_novos: { total_etapas: etapasSeguras.length },
+      justificativa: justificativa || 'Atualização das etapas personalizadas do procedimento',
+    });
+
+    return data as ProcedimentoTratamento;
+  },
+
+  /**
+   * V4.5.0 — Registra sessão clínica vinculada ao prontuário/atendimento, atualizando
+   * progresso de etapa/quantidade SEM concluir automaticamente o procedimento.
+   */
+  async registrarSessaoAtendimento(params: {
+    tratamento_procedimento_id: string;
+    clinica_id: string;
+    paciente_id: string;
+    prontuario_id?: string | null;
+    consulta_id?: string | null;
+    etapa_id?: string | null;
+    etapas_executadas?: Array<{ etapa_id: string; titulo: string; status_apos: any }>;
+    nome_objetivo: string;
+    data_realizada: string;
+    hora_realizada?: string;
+    profissional_id?: string | null;
+    profissional_nome: string;
+    profissional_cro?: string | null;
+    quantidade_realizada?: number;
+    elementos_dentarios?: string[];
+    regiao?: string | null;
+    tecnicas?: string | null;
+    materiais?: string | null;
+    anestesia?: string | null;
+    evolucao_clinica?: string | null;
+    intercorrencias?: string | null;
+    condutas?: string | null;
+    orientacoes_fornecidas?: string | null;
+    observacoes_clinicas?: string | null;
+    proximo_atendimento?: string | null;
+    concluir_procedimento?: boolean;
+    usuario_id: string;
+  }): Promise<SessaoTratamento> {
+    const { data: proc, error: pErr } = await (supabase as any)
+      .from('tratamentos_procedimentos')
+      .select('*')
+      .eq('id', params.tratamento_procedimento_id)
+      .single();
+    if (pErr || !proc) throw new Error('Procedimento de tratamento não localizado.');
+
+    const { data: existentes } = await (supabase as any)
+      .from('tratamento_sessoes')
+      .select('numero_sessao')
+      .eq('tratamento_procedimento_id', params.tratamento_procedimento_id)
+      .order('numero_sessao', { ascending: false })
+      .limit(1);
+
+    const proximoNum = (existentes?.[0]?.numero_sessao || 0) + 1;
+    const nowIso = new Date().toISOString();
+
+    const { data: sessao, error: sErr } = await (supabase as any)
+      .from('tratamento_sessoes')
+      .insert({
+        tratamento_procedimento_id: params.tratamento_procedimento_id,
+        clinica_id: params.clinica_id,
+        paciente_id: params.paciente_id,
+        prontuario_id: params.prontuario_id || null,
+        consulta_id: params.consulta_id || null,
+        etapa_id: params.etapa_id || null,
+        etapas_executadas: params.etapas_executadas || [],
+        numero_sessao: proximoNum,
+        nome_objetivo: params.nome_objetivo || `Sessão ${proximoNum} — ${proc.procedimento_nome}`,
+        quantidade_realizada: Math.max(Number(params.quantidade_realizada || 1), 0),
+        elementos_dentarios: params.elementos_dentarios || proc.elementos_dentarios || [],
+        regiao: params.regiao || proc.regiao || null,
+        data_realizada: params.data_realizada,
+        hora_realizada: params.hora_realizada || new Date().toTimeString().slice(0, 5),
+        profissional_id: params.profissional_id || params.usuario_id,
+        profissional_nome: params.profissional_nome,
+        profissional_cro: params.profissional_cro || null,
+        descricao_atos: params.evolucao_clinica || params.nome_objetivo,
+        tecnicas: params.tecnicas || null,
+        materiais: params.materiais || null,
+        anestesia: params.anestesia || null,
+        evolucao_clinica: params.evolucao_clinica || null,
+        intercorrencias: params.intercorrencias || null,
+        condutas: params.condutas || null,
+        orientacoes_fornecidas: params.orientacoes_fornecidas || null,
+        observacoes_clinicas: params.observacoes_clinicas || null,
+        proximo_atendimento: params.proximo_atendimento || null,
+        status: 'realizada',
+        status_assinatura_doc: 'documento_nao_emitido',
+        concluido_em: nowIso,
+      })
+      .select('*')
+      .single();
+
+    if (sErr) throw sErr;
+
+    // Atualiza etapas, quantidade realizada e status do procedimento SEM concluir automaticamente sem confirmação!
+    const etapasAtuais: EtapaProcedimento[] = Array.isArray(proc.etapas) ? [...proc.etapas] : [];
+    const execMap = new Map((params.etapas_executadas || []).map((e) => [e.etapa_id, e]));
+    const etapasAtualizadas = etapasAtuais.map((et) => {
+      const exec = execMap.get(et.id);
+      if (!exec) return et;
+      return {
+        ...et,
+        status: exec.status_apos || 'concluida',
+        formalizada: exec.status_apos === 'concluida' ? true : et.formalizada,
+        sessoes_ids: Array.from(new Set([...(et.sessoes_ids || []), sessao.id])),
+      };
+    });
+
+    const novaQtdReal = Math.min(
+      Math.max(Number(proc.quantidade || 1), 1),
+      Number(proc.quantidade_realizada || 0) + Math.max(Number(params.quantidade_realizada || 0), 0)
+    );
+
+    let novoStatus: StatusProcedimentoTratamento = proc.status;
+    if (params.concluir_procedimento) {
+      novoStatus = 'concluido';
+    } else if (proc.status === 'nao_iniciado') {
+      novoStatus = novaQtdReal > 0 && novaQtdReal < (proc.quantidade || 1) ? 'parcialmente_realizado' : 'em_tratamento';
+    } else if (novaQtdReal > 0 && novaQtdReal < (proc.quantidade || 1) && proc.status !== 'concluido') {
+      novoStatus = 'parcialmente_realizado';
+    }
+
+    await (supabase as any)
+      .from('tratamentos_procedimentos')
+      .update({
+        etapas: etapasAtualizadas,
+        quantidade_realizada: novaQtdReal,
+        status: novoStatus,
+        data_inicio: proc.data_inicio || params.data_realizada,
+        data_conclusao: novoStatus === 'concluido' ? params.data_realizada : proc.data_conclusao,
+        atualizado_em: nowIso,
+      })
+      .eq('id', params.tratamento_procedimento_id);
+
+    await (supabase as any).from('tratamento_historico_alteracoes').insert({
+      tratamento_procedimento_id: params.tratamento_procedimento_id,
+      sessao_id: sessao.id,
+      clinica_id: params.clinica_id,
+      usuario_id: params.usuario_id,
+      usuario_nome: params.profissional_nome,
+      acao: 'SESSAO_ATENDIMENTO_REGISTRADA',
+      dados_novos: {
+        numero_sessao: proximoNum,
+        prontuario_id: params.prontuario_id,
+        etapas_executadas: params.etapas_executadas,
+        quantidade_realizada: params.quantidade_realizada,
+        novo_status: novoStatus,
+      },
+      justificativa: `Sessão ${proximoNum} registrada em atendimento clínico`,
+    });
+
+    return sessao as SessaoTratamento;
+  },
+
+  async carregarModelosEtapas(userId: string): Promise<ModeloEtapasTratamento[]> {
+    const { data, error } = await (supabase as any)
+      .from('tratamento_modelos_etapas')
+      .select('*')
+      .eq('user_id', userId)
+      .order('nome', { ascending: true });
+    if (error) return [];
+    return (data || []) as ModeloEtapasTratamento[];
+  },
+
+  async salvarModeloEtapas(
+    userId: string,
+    nome: string,
+    categoria: string | null,
+    etapas: ModeloEtapasTratamento['etapas']
+  ): Promise<ModeloEtapasTratamento> {
+    const { data, error } = await (supabase as any)
+      .from('tratamento_modelos_etapas')
+      .insert({ user_id: userId, nome: nome.trim(), categoria, etapas })
+      .select('*')
+      .single();
+    if (error) throw error;
+    return data as ModeloEtapasTratamento;
   },
 
   /**

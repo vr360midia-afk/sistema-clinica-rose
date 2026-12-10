@@ -27,7 +27,7 @@ export interface DentalSystemContextType {
   updateTransacao: (id: string, updates: Partial<Transacao>) => Promise<void>;
   deleteTransacao: (id: string) => Promise<void>;
 
-  addProntuario: (prontuario: Omit<Prontuario, 'id' | 'criadoEm' | 'atualizadoEm'>) => Promise<void>;
+  addProntuario: (prontuario: Omit<Prontuario, 'id' | 'criadoEm' | 'atualizadoEm'>) => Promise<Prontuario>;
   updateProntuario: (id: string, updates: Partial<Prontuario>) => Promise<void>;
   deleteProntuario: (id: string) => Promise<void>;
 

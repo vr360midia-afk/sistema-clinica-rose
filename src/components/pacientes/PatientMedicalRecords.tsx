@@ -3,12 +3,17 @@ import React, { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { FileText, Plus, Calendar, Pencil, Sparkles, ClipboardCheck, BookOpen } from 'lucide-react';
+import { FileText, Plus, Calendar, Pencil, Sparkles, ClipboardCheck, BookOpen, Stethoscope, FileSignature } from 'lucide-react';
 import { useDentalSystem } from '@/context/DentalSystemContext';
 import EmptyState from '@/components/common/EmptyState';
 import ProntuarioModal from '@/components/prontuarios/ProntuarioModal';
+import RegistrarAtendimentoModal, {
+  type DadosCienciaPosAtendimento,
+} from '@/components/prontuarios/RegistrarAtendimentoModal';
 import OrientacaoPosModal from '@/components/orientacoes/OrientacaoPosModal';
-import CentralDocumentoClinicoModal from '@/components/documentos-clinicos/CentralDocumentoClinicoModal';
+import CentralDocumentoClinicoModal, {
+  type ReferenciasClinicasDocumento,
+} from '@/components/documentos-clinicos/CentralDocumentoClinicoModal';
 import type { ProcedimentoRealizadoItem } from '@/utils/orientacoesPosEngine';
 import { PatientIA } from './PatientIA';
 import { EvolucaoSorriso } from './EvolucaoSorriso';
@@ -21,10 +26,14 @@ interface PatientMedicalRecordsProps {
 const PatientMedicalRecords = ({ patient }: PatientMedicalRecordsProps) => {
   const { prontuarios } = useDentalSystem();
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [registrarAtendimentoOpen, setRegistrarAtendimentoOpen] = useState(false);
   const [prontuarioEmEdicao, setProntuarioEmEdicao] = useState<any>(null);
   const [orientacaoOpen, setOrientacaoOpen] = useState(false);
   const [centralDocOpen, setCentralDocOpen] = useState(false);
   const [centralProntuarioVinculado, setCentralProntuarioVinculado] = useState<any>(null);
+  const [centralModeloPreCodigo, setCentralModeloPreCodigo] = useState<string | undefined>(undefined);
+  const [centralValoresPre, setCentralValoresPre] = useState<Record<string, string> | undefined>(undefined);
+  const [centralRefs, setCentralRefs] = useState<ReferenciasClinicasDocumento | undefined>(undefined);
   const [orientacaoProcs, setOrientacaoProcs] = useState<ProcedimentoRealizadoItem[]>([]);
   const [orientacaoData, setOrientacaoData] = useState<string | undefined>(undefined);
   const [ultimoRegistroRealizado, setUltimoRegistroRealizado] = useState<{
@@ -34,9 +43,8 @@ const PatientMedicalRecords = ({ patient }: PatientMedicalRecordsProps) => {
   
   const patientProntuarios = prontuarios.filter(p => p.pacienteId === patient.id);
 
-  const handleNewProntuario = () => {
-    setProntuarioEmEdicao(null);
-    setIsModalOpen(true);
+  const handleRegistrarAtendimento = () => {
+    setRegistrarAtendimentoOpen(true);
   };
 
   const handleEditProntuario = (prontuario: any) => {
@@ -74,11 +82,20 @@ const PatientMedicalRecords = ({ patient }: PatientMedicalRecordsProps) => {
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center">
-        <h3 className="text-lg font-semibold">Prontuários Médicos ({patientProntuarios.length})</h3>
-        <Button onClick={handleNewProntuario} className="bg-blue-600 hover:bg-blue-700">
-          <Plus className="h-4 w-4 mr-2" />
-          Novo Prontuário
+      <div className="flex flex-wrap justify-between items-center gap-2">
+        <div>
+          <h3 className="text-lg font-semibold">Prontuário e Evolução Clínica ({patientProntuarios.length})</h3>
+          <p className="text-xs text-muted-foreground">
+            Histórico cronológico integrado ao plano de tratamento, etapas, sessões e assinaturas
+          </p>
+        </div>
+        <Button
+          onClick={handleRegistrarAtendimento}
+          className="bg-emerald-600 hover:bg-emerald-700 text-white"
+          data-testid="btn-registrar-atendimento-prontuario"
+        >
+          <Stethoscope className="h-4 w-4 mr-2" />
+          Registrar Atendimento
         </Button>
       </div>
 
@@ -129,8 +146,8 @@ const PatientMedicalRecords = ({ patient }: PatientMedicalRecordsProps) => {
           title="Nenhum prontuário encontrado"
           description="Este paciente ainda não possui prontuários médicos cadastrados"
           action={{
-            label: 'Criar Prontuário',
-            onClick: handleNewProntuario
+            label: 'Registrar Atendimento',
+            onClick: handleRegistrarAtendimento
           }}
         />
       ) : (
@@ -141,9 +158,20 @@ const PatientMedicalRecords = ({ patient }: PatientMedicalRecordsProps) => {
               <div className="flex justify-between items-start">
                 <div>
                   <CardTitle className="text-base">{prontuario.queixaPrincipal}</CardTitle>
-                  <div className="flex items-center gap-2 text-sm text-muted-foreground mt-1">
+                  <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground mt-1">
                     <Calendar className="h-4 w-4" />
                     <span>{new Date(prontuario.data).toLocaleDateString('pt-BR')}</span>
+                    {prontuario.profissionalNome && (
+                      <span className="text-xs">
+                        • {prontuario.profissionalNome}
+                        {prontuario.profissionalCro ? ` (${prontuario.profissionalCro})` : ''}
+                      </span>
+                    )}
+                    {prontuario.documentoCienciaId && (
+                      <Badge variant="outline" className="text-[10px] border-emerald-500/40 text-emerald-700 dark:text-emerald-300">
+                        Ciência vinculada
+                      </Badge>
+                    )}
                   </div>
                 </div>
                 {prontuario.diagnostico && (
@@ -240,6 +268,57 @@ const PatientMedicalRecords = ({ patient }: PatientMedicalRecordsProps) => {
                     <BookOpen className="h-3.5 w-3.5 mr-1.5 text-amber-600" />
                     TCLE / Evolução / Termos
                   </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-8 text-xs border-emerald-500/40 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-500/10"
+                    onClick={() => {
+                      const dataStr = prontuario.data
+                        ? new Date(prontuario.data).toISOString().split('T')[0]
+                        : new Date().toISOString().split('T')[0];
+                      setOrientacaoProcs(
+                        prontuario.procedimentosRealizados.map((nome, idx) => ({
+                          id: `pront_${prontuario.id}_${idx}`,
+                          nome,
+                          dataRealizacao: dataStr,
+                          origem: 'prontuario',
+                          origemId: prontuario.id,
+                        }))
+                      );
+                      setOrientacaoData(dataStr);
+                      setCentralProntuarioVinculado(prontuario);
+                      setCentralModeloPreCodigo('MOD-28');
+                      setCentralValoresPre({
+                        procedimentos_realizados: prontuario.procedimentosRealizados.join(', '),
+                        etapas_realizadas:
+                          prontuario.etapasExecutadas && prontuario.etapasExecutadas.length > 0
+                            ? prontuario.etapasExecutadas
+                                .map((e: any) => `${e.procedimentoNome || ''} (${e.etapaNome || ''})`)
+                                .join('; ')
+                            : 'Atendimento registrado em prontuário',
+                        regiao_tratada:
+                          prontuario.regiao ||
+                          (prontuario.elementosDentarios?.length
+                            ? `Elementos ${prontuario.elementosDentarios.join(', ')}`
+                            : 'Conforme prontuário'),
+                        evolucao_resumida: prontuario.historiaDoenca || prontuario.queixaPrincipal,
+                        intercorrencias: prontuario.intercorrencias || 'Sem intercorrências relatadas.',
+                        orientacoes_fornecidas:
+                          prontuario.orientacoes || 'Orientações clínicas repassadas durante o atendimento.',
+                        proximo_atendimento: prontuario.proximoAtendimento || 'Conforme acompanhamento clínico.',
+                      });
+                      setCentralRefs({
+                        prontuarioId: prontuario.id,
+                        orcamentoId: prontuario.orcamentoId || null,
+                        modalidadeCiencia: 'consolidada_sessao',
+                      });
+                      setCentralDocOpen(true);
+                    }}
+                  >
+                    <FileSignature className="h-3.5 w-3.5 mr-1.5" />
+                    Ciência do atendimento (MOD-28)
+                  </Button>
                   </div>
                 </div>
               )}
@@ -271,6 +350,38 @@ const PatientMedicalRecords = ({ patient }: PatientMedicalRecordsProps) => {
                       </div>
                     )}
                   </div>
+                </div>
+              )}
+
+              {(prontuario.elementosDentarios?.length ||
+                prontuario.tecnicas ||
+                prontuario.materiais ||
+                prontuario.anestesia ||
+                prontuario.intercorrencias ||
+                prontuario.orientacoes ||
+                prontuario.proximoAtendimento) && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 rounded-lg bg-muted/30 border p-2.5 text-xs text-muted-foreground">
+                  {prontuario.elementosDentarios && prontuario.elementosDentarios.length > 0 && (
+                    <div><strong>Elementos:</strong> {prontuario.elementosDentarios.join(', ')}</div>
+                  )}
+                  {prontuario.tecnicas && (
+                    <div><strong>Técnicas:</strong> {prontuario.tecnicas}</div>
+                  )}
+                  {prontuario.materiais && (
+                    <div><strong>Materiais:</strong> {prontuario.materiais}</div>
+                  )}
+                  {prontuario.anestesia && (
+                    <div><strong>Anestesia:</strong> {prontuario.anestesia}</div>
+                  )}
+                  {prontuario.intercorrencias && (
+                    <div className="sm:col-span-2"><strong>Intercorrências:</strong> {prontuario.intercorrencias}</div>
+                  )}
+                  {prontuario.orientacoes && (
+                    <div className="sm:col-span-2"><strong>Orientações:</strong> {prontuario.orientacoes}</div>
+                  )}
+                  {prontuario.proximoAtendimento && (
+                    <div className="sm:col-span-2"><strong>Próximo atendimento:</strong> {prontuario.proximoAtendimento}</div>
+                  )}
                 </div>
               )}
 
@@ -309,6 +420,71 @@ const PatientMedicalRecords = ({ patient }: PatientMedicalRecordsProps) => {
       <Odontograma patient={patient} />
       <EvolucaoSorriso patient={patient} />
 
+      {registrarAtendimentoOpen && (
+        <RegistrarAtendimentoModal
+          open={registrarAtendimentoOpen}
+          onOpenChange={setRegistrarAtendimentoOpen}
+          patient={patient}
+          onAbrirCienciaSessao={(dados: DadosCienciaPosAtendimento) => {
+            setOrientacaoProcs(
+              dados.procedimentosRealizados.map((p) => ({
+                id: p.id,
+                nome: p.nome,
+                dataRealizacao: p.dataRealizacao,
+                origem: 'prontuario',
+                origemId: dados.prontuario.id,
+              }))
+            );
+            setOrientacaoData(dados.procedimentosRealizados[0]?.dataRealizacao);
+            setCentralProntuarioVinculado(dados.prontuario);
+            setCentralModeloPreCodigo('MOD-28');
+            setCentralValoresPre(dados.valoresPrePreenchidos);
+            setCentralRefs({
+              prontuarioId: dados.prontuario.id,
+              sessaoId: dados.sessaoPrincipal?.id || null,
+              tratamentoProcedimentoId: dados.tratamentoProcedimentoId || null,
+              etapaId: dados.etapaId || null,
+              orcamentoId: dados.orcamentoId || null,
+              modalidadeCiencia: dados.modalidadeCiencia,
+            });
+            setCentralDocOpen(true);
+          }}
+          onAbrirOrientacoesPos={(dados) => {
+            abrirOrientacoesDeProcedimentos(
+              dados.procedimentosRealizados.map((p) => ({
+                id: p.id,
+                nome: p.nome,
+                dataRealizacao: p.dataRealizacao,
+                origem: 'prontuario',
+                origemId: dados.prontuario.id,
+              })),
+              dados.procedimentosRealizados[0]?.dataRealizacao
+            );
+          }}
+          onAbrirCentralDocumentos={(dados) => {
+            setOrientacaoProcs(
+              dados.procedimentosRealizados.map((p) => ({
+                id: p.id,
+                nome: p.nome,
+                dataRealizacao: p.dataRealizacao,
+                origem: 'prontuario',
+                origemId: dados.prontuario.id,
+              }))
+            );
+            setOrientacaoData(dados.procedimentosRealizados[0]?.dataRealizacao);
+            setCentralProntuarioVinculado(dados.prontuario);
+            setCentralModeloPreCodigo(undefined);
+            setCentralValoresPre(dados.valoresPrePreenchidos);
+            setCentralRefs({
+              prontuarioId: dados.prontuario.id,
+              sessaoId: dados.sessaoPrincipal?.id || null,
+              orcamentoId: dados.orcamentoId || null,
+            });
+            setCentralDocOpen(true);
+          }}
+        />
+      )}
+
       <ProntuarioModal
         isOpen={isModalOpen}
         onClose={() => {
@@ -335,12 +511,20 @@ const PatientMedicalRecords = ({ patient }: PatientMedicalRecordsProps) => {
           open={centralDocOpen}
           onOpenChange={(v) => {
             setCentralDocOpen(v);
-            if (!v) setCentralProntuarioVinculado(null);
+            if (!v) {
+              setCentralProntuarioVinculado(null);
+              setCentralModeloPreCodigo(undefined);
+              setCentralValoresPre(undefined);
+              setCentralRefs(undefined);
+            }
           }}
           paciente={patient}
           procedimentosPreSelecionados={orientacaoProcs}
           prontuarioVinculado={centralProntuarioVinculado}
           dataProcedimentoInicial={orientacaoData}
+          modeloPreSelecionadoCodigo={centralModeloPreCodigo}
+          valoresPrePreenchidos={centralValoresPre}
+          referenciasClinicas={centralRefs}
         />
       )}
     </div>

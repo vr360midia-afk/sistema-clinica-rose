@@ -95,6 +95,12 @@ const mapDocumento = (r: any): DocumentoClinicoCentral => ({
   compartilhadoWhatsappEm: r.compartilhado_whatsapp_em || null,
   visualizadoPacienteEm: r.visualizado_paciente_em || null,
   retencaoMinimaAte: r.retencao_minima_ate || null,
+  prontuarioId: r.prontuario_id || null,
+  sessaoId: r.sessao_id || null,
+  tratamentoProcedimentoId: r.tratamento_procedimento_id || null,
+  etapaId: r.etapa_id || null,
+  orcamentoId: r.orcamento_id || null,
+  modalidadeCiencia: r.modalidade_ciencia || null,
   historicoEventos: Array.isArray(r.historico_eventos) ? r.historico_eventos : [],
   criadoEm: r.criado_em,
   atualizadoEm: r.atualizado_em,
@@ -406,6 +412,12 @@ export function useCentralDocumentosClinicos(pacienteId?: string, enabled = true
       status?: StatusDocumentoCentral;
       versao?: number;
       documentoAnteriorId?: string | null;
+      prontuarioId?: string | null;
+      sessaoId?: string | null;
+      tratamentoProcedimentoId?: string | null;
+      etapaId?: string | null;
+      orcamentoId?: string | null;
+      modalidadeCiencia?: 'individual_etapa' | 'consolidada_sessao' | null;
     }) => {
       if (!clinicaId) throw new Error('Clínica não identificada');
       const nowIso = new Date().toISOString();
@@ -478,6 +490,12 @@ export function useCentralDocumentosClinicos(pacienteId?: string, enabled = true
           token_publico: token,
           token_expira_em: expira,
           verificacao_identidade_hash: verificacaoHash,
+          prontuario_id: params.prontuarioId || null,
+          sessao_id: params.sessaoId || null,
+          tratamento_procedimento_id: params.tratamentoProcedimentoId || null,
+          etapa_id: params.etapaId || null,
+          orcamento_id: params.orcamentoId || null,
+          modalidade_ciencia: params.modalidadeCiencia || null,
           historico_eventos: [{ tipo: 'criado_rascunho', dataHora: nowIso }],
         })
         .select('*')

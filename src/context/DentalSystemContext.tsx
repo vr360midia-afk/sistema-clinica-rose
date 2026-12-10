@@ -517,11 +517,12 @@ export const DentalSystemProvider: React.FC<{ children: React.ReactNode }> = ({ 
   };
 
   // Funções para Prontuários
-  const addProntuario = async (prontuarioData: Omit<Prontuario, 'id' | 'criadoEm' | 'atualizadoEm'>) => {
+  const addProntuario = async (prontuarioData: Omit<Prontuario, 'id' | 'criadoEm' | 'atualizadoEm'>): Promise<Prontuario> => {
     try {
       const novoProntuario = await supabaseService.saveProntuario(prontuarioData);
       setProntuarios(prev => [novoProntuario, ...prev]);
-      toast.success('Prontuário adicionado com sucesso!');
+      toast.success('Atendimento registrado no prontuário com sucesso!');
+      return novoProntuario;
     } catch (error) {
       console.error('Erro ao adicionar prontuário:', error);
       toast.error('Erro ao adicionar prontuário');

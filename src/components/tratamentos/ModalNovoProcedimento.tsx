@@ -126,15 +126,18 @@ export const ModalNovoProcedimento: React.FC<ModalNovoProcedimentoProps> = ({
   const { orcamentos, saveOrcamento } = useOrcamentos(pacienteId);
   const { dentistas } = useDentistas();
 
+  const dentistaPadraoNome =
+    dentistas.find((d) => d.ativo)?.nome || 'Dra. Rosângela Santos Pereira';
+
   const [nome, setNome] = useState('');
   const [categoria, setCategoria] = useState('Geral');
   const [dentesSelecionados, setDentesSelecionados] = useState<string[]>([]);
   const [faces, setFaces] = useState<string[]>([]);
   const [estado, setEstado] = useState<EstadoProcedimentoVisual>('a_realizar');
-  const [gerarLancamentoFinanceiro, setGerarLancamentoFinanceiro] = useState(true);
+  const [gerarLancamentoFinanceiro, setGerarLancamentoFinanceiro] = useState(false);
   const [valorUnitario, setValorUnitario] = useState<string>('');
   const [valorTotal, setValorTotal] = useState<string>('');
-  const [profissional, setProfissional] = useState('Dra. Roseane');
+  const [profissional, setProfissional] = useState(dentistaPadraoNome);
   const [orcamentoId, setOrcamentoId] = useState<string>('nenhum');
   const [dataPrevista, setDataPrevista] = useState<string>('');
   const [observacoes, setObservacoes] = useState('');
@@ -176,7 +179,7 @@ export const ModalNovoProcedimento: React.FC<ModalNovoProcedimentoProps> = ({
       setEstado(procedimentoEmEdicao.estado || 'a_realizar');
       setValorTotal(procedimentoEmEdicao.valor ? String(procedimentoEmEdicao.valor) : '');
       setValorUnitario(procedimentoEmEdicao.valorUnitario ? String(procedimentoEmEdicao.valorUnitario) : '');
-      setProfissional(procedimentoEmEdicao.profissional || 'Dra. Roseane');
+      setProfissional(procedimentoEmEdicao.profissional || dentistaPadraoNome);
       setGerarLancamentoFinanceiro(Boolean(procedimentoEmEdicao.valor || procedimentoEmEdicao.orcamentoId));
       setOrcamentoId(procedimentoEmEdicao.orcamentoId || 'nenhum');
       setDataPrevista(procedimentoEmEdicao.dataPrevista || '');
@@ -193,8 +196,8 @@ export const ModalNovoProcedimento: React.FC<ModalNovoProcedimentoProps> = ({
       }
       setDentesSelecionados(dPadrao);
       setFotos([]);
-      setProfissional('Dra. Roseane');
-      setGerarLancamentoFinanceiro(true);
+      setProfissional(dentistaPadraoNome);
+      setGerarLancamentoFinanceiro(false);
 
       if (presetTipo === 'lentes') {
         const qtd = dPadrao.length;

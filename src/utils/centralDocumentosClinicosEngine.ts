@@ -171,6 +171,12 @@ export interface DocumentoClinicoCentral {
   compartilhadoWhatsappEm?: string | null;
   visualizadoPacienteEm?: string | null;
   retencaoMinimaAte?: string | null;
+  prontuarioId?: string | null;
+  sessaoId?: string | null;
+  tratamentoProcedimentoId?: string | null;
+  etapaId?: string | null;
+  orcamentoId?: string | null;
+  modalidadeCiencia?: 'individual_etapa' | 'consolidada_sessao' | null;
   historicoEventos: Array<{ tipo: string; dataHora: string; [k: string]: any }>;
   criadoEm: string;
   atualizadoEm: string;
@@ -825,6 +831,48 @@ Plano de acompanhamento: {{plano_acompanhamento}}`,
     versao: 1,
     modeloAnteriorId: null,
     favorito: false,
+    statusRevisaoClinica: 'pendente_revisao',
+    statusRevisaoJuridica: 'pendente_revisao',
+    referenciasNormativas: REFERENCIAS_BASE_CFO,
+    isModeloInicial: true,
+    arquivado: false,
+  },
+  // ==================== F. CIÊNCIA DE ATENDIMENTO / ETAPA (V4.5.0 — MOD-28) ====================
+  {
+    codigoCatalogo: 'MOD-28',
+    grupo: 'acompanhamento_clinico',
+    categoria: 'ciencia_atendimento',
+    titulo: '28 • Registro de Atendimento e Ciência dos Procedimentos Realizados',
+    subtitulo: 'Ciência individual por etapa ou consolidada por sessão — não substitui TCLE prévio (pendente de revisão clínica e jurídica)',
+    palavrasChave: ['atendimento', 'sessão', 'etapa', 'ciência', 'procedimentos realizados', 'acompanhamento'],
+    corpoTemplate: `Data do atendimento: {{data_procedimento}}
+Modalidade de ciência: {{modalidade_atendimento}}
+Procedimentos efetivamente realizados nesta sessão: {{procedimentos_realizados}}
+Etapas executadas: {{etapas_executadas}}
+Elementos dentários / região tratada: {{regiao_tratada}}
+Informações pertinentes ao atendimento: {{informacoes_atendimento}}
+Orientações efetivamente fornecidas: {{orientacoes_fornecidas}}
+Próximo atendimento previsto: {{data_retorno}}
+
+Nota legal e ética: Este documento registra exclusivamente a ciência do atendimento e dos procedimentos efetivamente realizados nesta data. Não substitui o Termo de Consentimento Livre e Esclarecido (TCLE) obtido previamente, não implica renúncia de direitos, isenção de responsabilidade profissional, garantia automática de resultado, declaração automática de satisfação ou ausência presumida de intercorrências.`,
+    blocoDeclaracao:
+      'Declaro ciência de que compareci ao atendimento odontológico nesta data e de que foram realizados os procedimentos e etapas descritos acima, recebendo as orientações correspondentes. Esta manifestação refere-se exclusivamente a este atendimento, sem renúncia a quaisquer direitos legais.',
+    camposVariaveis: [
+      { chave: 'modalidade_atendimento', label: 'Modalidade do registro', obrigatorio: false, tipo: 'texto', placeholder: 'Ex.: Assinatura consolidada da sessão / Individual por etapa' },
+      { chave: 'procedimentos_realizados', label: 'Procedimentos efetivamente realizados', obrigatorio: true, tipo: 'textarea', origemAuto: 'procedimentos_realizados' },
+      { chave: 'etapas_executadas', label: 'Etapas executadas', obrigatorio: false, tipo: 'textarea', placeholder: 'Liste as etapas concluídas ou executadas parcialmente nesta sessão' },
+      { chave: 'regiao_tratada', label: 'Elementos dentários / região tratada', obrigatorio: true, tipo: 'texto', placeholder: 'Ex.: Elementos 13 ao 23' },
+      { chave: 'informacoes_atendimento', label: 'Informações pertinentes ao atendimento', obrigatorio: false, tipo: 'textarea', placeholder: 'Síntese objetiva do atendimento realizado' },
+      { chave: 'orientacoes_fornecidas', label: 'Orientações efetivamente fornecidas', obrigatorio: false, tipo: 'textarea', placeholder: 'Cuidados e orientações passados ao paciente nesta data' },
+    ],
+    sugestoesRevisao:
+      'Minuta V4.5.0 pendente de revisão clínica e jurídica antes de uso oficial. Em caso de recusa de assinatura pelo paciente, utilizar "Registrar recusa sem assinatura" preservando o registro clínico no prontuário.',
+    exigeAssinaturaPaciente: true,
+    permiteRecusaSemAssinatura: true,
+    bloqueiaRetroativo: false,
+    versao: 1,
+    modeloAnteriorId: null,
+    favorito: true,
     statusRevisaoClinica: 'pendente_revisao',
     statusRevisaoJuridica: 'pendente_revisao',
     referenciasNormativas: REFERENCIAS_BASE_CFO,
