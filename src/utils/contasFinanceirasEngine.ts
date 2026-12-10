@@ -286,6 +286,10 @@ export function calcularResumoContaV4(params: {
     // Cartão empresarial: compras parceladas entram na fatura, não no saldo bancário
     if (conta.tipo === 'cartao_credito_empresarial') continue;
 
+    // Parceria não monetária NUNCA gera saldo bancário fictício
+    const natureza = String(tx?.naturezaMovimento || tx?.natureza_movimento || '').toLowerCase();
+    if (natureza === 'parceria_nao_monetaria') continue;
+
     if (!ehTransacaoLiquidadaV4(tx)) continue;
     if (!ehMovimentoAposMarcoZero(tx, conta)) continue;
 

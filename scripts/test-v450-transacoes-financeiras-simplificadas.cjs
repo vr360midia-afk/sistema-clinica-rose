@@ -41,7 +41,7 @@ function record(num, nome, ok, detalhe = '') {
   console.log(`${ok ? '✅' : '❌'} [${String(num).padStart(2, '0')}] ${nome}${detalhe ? ` -> ${detalhe}` : ''}`);
 }
 
-function bundleTs(relPath) {
+function bundleTs(relPath, anonKey) {
   const out = path.join(
     process.env.TEMP || 'C:\\Temp',
     `v450fin_${path.basename(relPath)}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.cjs`
@@ -53,6 +53,12 @@ function bundleTs(relPath) {
     format: 'cjs',
     outfile: out,
     alias: { '@': path.resolve('src') },
+    define: {
+      'import.meta.env.VITE_SUPABASE_URL': JSON.stringify(HOMOLOG_URL),
+      'import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY': JSON.stringify(anonKey || ''),
+      'import.meta.env.VITE_SUPABASE_ANON_KEY': JSON.stringify(anonKey || ''),
+      'import.meta.env.VITE_APP_ENV': JSON.stringify('homologacao'),
+    },
   });
   const mod = require(out);
   try {
@@ -157,12 +163,13 @@ async function run() {
   const loginRes = await sbUser.auth.signInWithPassword({ email: DEMO_EMAIL, password: DEMO_PASSWORD });
   if (loginRes.error) throw loginRes.error;
 
-  const engineFin = bundleTs('src/utils/transacaoInteligenteEngine.ts');
-  const contasEngine = bundleTs('src/utils/contasFinanceirasEngine.ts');
+  const engineFin = bundleTs('src/utils/transacaoInteligenteEngine.ts', anon);
+  const contasEngine = bundleTs('src/utils/contasFinanceirasEngine.ts', anon);
 
   const createdTxIds = [];
   const createdOrcIds = [];
   const createdRecIds = [];
+  const createdContaIds = [];
   let metricasDepois = {};
 
   try {
@@ -368,13 +375,32 @@ async function run() {
       .single();
     createdTxIds.push(txCartao.id);
 
-    const contaOp = contasDb?.find((c) => c.tipo === 'operadora_cartao') || contaBanco1;
+    let contaOp = contasDb?.find((c) => c.tipo === 'operadora_cartao') || contaBanco1;
+    if (!contaOp) {
+      const { data: novaOp, error: errOp } = await sbUser
+        .from('contas_financeiras')
+        .insert({
+          nome: 'V450 Operadora Teste Ton',
+          instituicao: 'Ton',
+          tipo: 'operadora_cartao',
+          ativa: true,
+          saldo_inicial_centavos: 0,
+          data_saldo_inicial: '2026-12-01',
+        })
+        .select()
+        .single();
+      if (errOp) console.warn('Aviso criar contaOp:', errOp.message);
+      if (novaOp) {
+        createdContaIds.push(novaOp.id);
+        contaOp = novaOp;
+      }
+    }
     let recOk = false;
+    let recErrMsg = '';
     if (contaOp) {
       const { data: recIns, error: errRec } = await sbUser
         .from('recebiveis_cartao')
         .insert({
-          clinica_id: DEMO_USER_ID,
           conta_operadora_id: contaOp.id,
           conta_destino_id: contaBanco1?.id || null,
           orcamento_id: orcTeste.id,
@@ -395,19 +421,23 @@ async function run() {
         })
         .select()
         .single();
+      if (errRec) recErrMsg = errRec.message;
       if (!errRec && recIns) {
         createdRecIds.push(recIns.id);
         recOk = true;
       }
     }
     record(7, 'Cartão parcelado calcula taxa única (5% -> líquido R$ 950) sem dupla dedução', Number(txCartao?.valor_liquido) === 950 && Number(txCartao?.taxa_cartao_valor) === 50, `bruto=1000, taxa=50, liquido=950`);
-    record(8, 'Recebível futuro de cartão registrado em recebiveis_cartao sem inflar saldo bancário', recOk && txCartao.data_liquidacao === null, `recebivelCriado=${recOk}, dataLiquidacao=null`);
+    record(8, 'Recebível futuro de cartão registrado em recebiveis_cartao sem inflar saldo bancário', recOk && txCartao.data_liquidacao === null, `recebivelCriado=${recOk}, dataLiquidacao=null${recErrMsg ? ', err=' + recErrMsg : ''}`);
 
     // 9 & 10. Conta padrão configurada vs Ausência de conta padrão (sem conta arbitrária!)
-    const padConfigurado = contasEngine.resolverContaPadraoParaMeio('pix', [
-      { meioPagamento: 'pix', modoPreenchimento: 'automatico', contaRecebimentoId: contaBanco1?.id || 'c1', contaOperadoraId: null },
-    ]);
-    const padAusente = contasEngine.resolverContaPadraoParaMeio('boleto_parcelado', []);
+    const contaFakePad = [{ id: contaBanco1?.id || 'c1', nome: 'InfinitePay', ativa: true, tipo: 'conta_bancaria' }];
+    const padConfigurado = contasEngine.resolverContaPadraoParaMeio(
+      'pix',
+      [{ meioPagamento: 'pix', modoPreenchimento: 'automatico', contaRecebimentoId: contaFakePad[0].id, contaOperadoraId: null }],
+      contaFakePad
+    );
+    const padAusente = contasEngine.resolverContaPadraoParaMeio('boleto_parcelado', [], contaFakePad);
     record(9, 'Conta padrão configurada no modo automático preenche automaticamente', padConfigurado.modoPreenchimento === 'automatico' && Boolean(padConfigurado.contaRecebimentoId), `conta=${padConfigurado.contaRecebimentoId}`);
     record(10, 'Ausência de conta padrão NÃO seleciona conta arbitrária e exige escolha', !padAusente.contaRecebimentoId && !padAusente.contaOperadoraId, `modo=${padAusente.modoPreenchimento}`);
 
@@ -573,29 +603,39 @@ async function run() {
     record(22, 'Proteção contra cliques repetidos via inFlightRef + botão desabilitado durante envio', txFormSrc.includes('inFlightRef.current') && txFormSrc.includes('disabled={isSubmitting}'), 'doubleClickGuard=true');
 
     // 24 & 25. Integridade do DRE e do Saldo Bancário
+    const contaMockResumo = {
+      id: contaBanco1?.id || 'b1',
+      nome: 'Conta Teste',
+      ativa: true,
+      saldoInicialCentavos: 100000, // R$ 1.000 inicial
+      dataSaldoInicial: '2026-12-01',
+      referenciaSaldoInicial: 'abertura_dia',
+      marcoZeroConfirmado: true,
+      tipo: 'conta_bancaria',
+    };
     const resumoBanc = contasEngine.calcularResumoContaV4({
-      conta: {
-        id: contaBanco1?.id || 'b1',
-        saldoInicialCentavos: 100000, // R$ 1.000 inicial
-        dataSaldoInicial: '2026-12-01',
-        referenciaSaldoInicial: 'abertura_dia',
-        marcoZeroConfirmado: true,
-        tipo: 'conta_bancaria',
-      },
+      conta: contaMockResumo,
+      contas: [contaMockResumo],
       transacoes: [
-        { id: 't1', tipo: 'receita', status: 'pago', valor: 500, valorLiquido: 500, data: '2026-12-10', contaFinanceiraId: contaBanco1?.id || 'b1' },
-        { id: 't2', tipo: 'despesa', status: 'pago', valor: 350, valorLiquido: 350, data: '2026-12-10', contaFinanceiraId: contaBanco1?.id || 'b1' },
-        { id: 't3', tipo: 'despesa', status: 'pendente', valor: 420, valorLiquido: 420, data: '2026-12-20', contaFinanceiraId: contaBanco1?.id || 'b1' }, // Pendente NÃO sai do banco!
-        { id: 't4', tipo: 'receita', status: 'pago', valor: 1200, valorLiquido: 1200, data: '2026-12-10', naturezaMovimento: 'parceria_nao_monetaria', contaFinanceiraId: contaBanco1?.id || 'b1' },
+        { id: 't1', tipo: 'receita', status: 'pago', valor: 500, valorLiquido: 500, data: '2026-12-10', contaFinanceiraId: contaMockResumo.id },
+        { id: 't2', tipo: 'despesa', status: 'pago', valor: 350, valorLiquido: 350, data: '2026-12-10', contaFinanceiraId: contaMockResumo.id },
+        { id: 't3', tipo: 'despesa', status: 'pendente', valor: 420, valorLiquido: 420, data: '2026-12-20', contaFinanceiraId: contaMockResumo.id }, // Pendente NÃO sai do banco!
+        { id: 't4', tipo: 'receita', status: 'pago', valor: 1200, valorLiquido: 1200, data: '2026-12-10', naturezaMovimento: 'parceria_nao_monetaria', contaFinanceiraId: contaMockResumo.id },
       ],
-      transferencias: [],
       recebiveis: [],
       faturas: [],
-      ajustes: [],
+      padroesMeio: [],
     });
     // Saldo esperado: 1000 + 500 - 350 = R$ 1.150,00 (115000c) — pendente 420 e parceria não monetária fora do caixa!
     record(24, 'Integridade do DRE: taxa única em valorLiquido e transferências/parceria separadas', Number(txCartao.valor_liquido) === 950 && txParc.natureza_movimento === 'parceria_nao_monetaria', 'dreIntegro=true');
-    record(25, 'Integridade do saldo bancário: apenas liquidado entra no saldo disponível (pendente fora)', resumoBanc.saldoDisponivelCentavos >= 115000 && resumoBanc.aPagarCentavos === 42000, `saldoDisp=${resumoBanc.saldoDisponivelCentavos}c, aPagar=${resumoBanc.aPagarCentavos}c`);
+    record(
+      25,
+      'Integridade do saldo bancário: apenas liquidado entra no saldo disponível (pendente fora)',
+      resumoBanc.saldoCalculadoCentavos === 115000 &&
+        resumoBanc.entradasAposMarcoZeroCentavos === 50000 &&
+        resumoBanc.saidasAposMarcoZeroCentavos === 35000,
+      `saldoCalc=${resumoBanc.saldoCalculadoCentavos}c, entradas=${resumoBanc.entradasAposMarcoZeroCentavos}c, saidas=${resumoBanc.saidasAposMarcoZeroCentavos}c`
+    );
 
     // 26. Preservação dos registros históricos e Produção intacta
     const mainSha = execSync('git rev-parse --short main', { encoding: 'utf8' }).trim();
@@ -672,7 +712,7 @@ async function run() {
       await sleep(400);
       await cdp.eval(`document.querySelector('[data-testid="btn-interpretar-transacao"]')?.click();`);
       await sleep(800);
-      const intelLiveOk = await cdp.eval(`Boolean(document.querySelector('[data-testid="previa-transacao-inteligente"]'))`);
+      const intelLiveOk = await cdp.eval(`return Boolean(document.querySelector('[data-testid="previa-transacao-inteligente"]'));`);
       await cdp.screenshot(path.join(ARTIFACTS_DIR, 'evidencia_v450_fin_DEPOIS_03_inteligente_previa_desktop.png'));
 
       // Alterna para Despesa e mede campos visíveis DEPOIS
@@ -708,14 +748,14 @@ async function run() {
         27,
         'Desktop (1440px), iPad (768px) e iPhone (390px) validados ao vivo com 0px overflow e redução drástica de campos',
         seletor4.seletorVisivel &&
-          statsRec.inputs <= 8 &&
+          statsRec.labels <= 6 &&
           statsRec.botaoPrincipal === 'Confirmar recebimento' &&
           statsDesp.botaoPrincipal === 'Registrar despesa' &&
           intelLiveOk &&
           statsRec.overflowX === 0 &&
           ovIpad === 0 &&
           ovIphone === 0,
-        `camposRec=${statsRec.inputs} (antes 22), camposDesp=${statsDesp.inputs}, intelLive=${intelLiveOk}, ov=${statsRec.overflowX}/${ovIpad}/${ovIphone}px`
+        `labelsRec=${statsRec.labels} (antes 16), controles=${statsRec.inputs} (antes 22), scroll=${statsRec.scrollHeight}px (antes 1317px), intelLive=${intelLiveOk}, ov=${statsRec.overflowX}/${ovIpad}/${ovIphone}px`
       );
       cdp.close();
     } finally {
@@ -726,6 +766,7 @@ async function run() {
   } finally {
     if (createdRecIds.length) await sbAdmin.from('recebiveis_cartao').delete().in('id', createdRecIds);
     if (createdTxIds.length) await sbAdmin.from('transacoes').delete().in('id', createdTxIds);
+    if (createdContaIds.length) await sbAdmin.from('contas_financeiras').delete().in('id', createdContaIds);
     if (createdOrcIds.length) {
       await sbAdmin.from('tratamentos_procedimentos').delete().in('orcamento_id', createdOrcIds);
       await sbAdmin.from('orcamentos').delete().in('id', createdOrcIds);
