@@ -24,6 +24,7 @@ import {
   Phone,
   Clock,
   ClipboardCheck,
+  BookOpen,
 } from 'lucide-react';
 import { openWhatsApp } from '@/lib/whatsapp';
 import { cn } from '@/lib/utils';
@@ -50,6 +51,8 @@ import { ModalEnviarAnamnese } from '@/components/anamnese/ModalEnviarAnamnese';
 import AnamneseModal from '@/components/anamnese/AnamneseModal';
 import PatientOrientacoesPos from '@/components/orientacoes/PatientOrientacoesPos';
 import OrientacaoPosModal from '@/components/orientacoes/OrientacaoPosModal';
+import PatientCentralDocumentosClinicos from '@/components/documentos-clinicos/PatientCentralDocumentosClinicos';
+import CentralDocumentoClinicoModal from '@/components/documentos-clinicos/CentralDocumentoClinicoModal';
 
 interface PatientDetailsProps {
   patient: any;
@@ -125,6 +128,13 @@ const SECOES_PACIENTE: SecaoPacienteItem[] = [
     icon: <ClipboardCheck className="h-4 w-4" />,
   },
   {
+    id: 'central_clinica',
+    label: 'Central clínica',
+    labelCurto: 'Termos/TCLE',
+    descricao: 'TCLEs prévios, acompanhamento, recusa e protocolos',
+    icon: <BookOpen className="h-4 w-4" />,
+  },
+  {
     id: 'anamnesis',
     label: 'Anamneses',
     labelCurto: 'Anamneses',
@@ -184,6 +194,7 @@ const PatientDetails = ({ patient, onClose, onEdit, onSchedule, onAddProcediment
   const [anamneseLinkOpen, setAnamneseLinkOpen] = useState(false);
   const [anamneseClinicaOpen, setAnamneseClinicaOpen] = useState(false);
   const [orientacaoModalOpen, setOrientacaoModalOpen] = useState(false);
+  const [centralClinicaModalOpen, setCentralClinicaModalOpen] = useState(false);
 
   const handleTabChange = (val: string) => {
     setActiveTab(val);
@@ -243,6 +254,13 @@ const PatientDetails = ({ patient, onClose, onEdit, onSchedule, onAddProcediment
         description: 'Criar e enviar orientações pós-operatórias com assinatura',
         icon: <ClipboardCheck className="h-4 w-4 text-amber-600" />,
         onClick: () => setOrientacaoModalOpen(true),
+      },
+      {
+        id: 'central_clinica',
+        label: 'Central de Documentos Clínicos',
+        description: 'Emitir TCLEs prévios, termos de recusa, protocolos ou evolução',
+        icon: <BookOpen className="h-4 w-4 text-amber-600" />,
+        onClick: () => setCentralClinicaModalOpen(true),
       },
       {
         id: 'atestado',
@@ -487,6 +505,13 @@ const PatientDetails = ({ patient, onClose, onEdit, onSchedule, onAddProcediment
           </TabsContent>
         )}
 
+        {/* 7C. CENTRAL DE DOCUMENTOS CLÍNICOS (V4.4.0 — 23 MODELOS + 3 COMPLEMENTOS) */}
+        {activeTab === 'central_clinica' && (
+          <TabsContent value="central_clinica" className="space-y-4 mt-0">
+            <PatientCentralDocumentosClinicos paciente={patient} />
+          </TabsContent>
+        )}
+
         {/* 8. ANAMNESES */}
         {activeTab === 'anamnesis' && (
           <TabsContent value="anamnesis" className="space-y-4 mt-0">
@@ -585,6 +610,13 @@ const PatientDetails = ({ patient, onClose, onEdit, onSchedule, onAddProcediment
         <OrientacaoPosModal
           open={orientacaoModalOpen}
           onOpenChange={setOrientacaoModalOpen}
+          paciente={patient}
+        />
+      )}
+      {centralClinicaModalOpen && (
+        <CentralDocumentoClinicoModal
+          open={centralClinicaModalOpen}
+          onOpenChange={setCentralClinicaModalOpen}
           paciente={patient}
         />
       )}

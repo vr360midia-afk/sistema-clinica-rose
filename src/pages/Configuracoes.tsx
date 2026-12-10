@@ -37,6 +37,7 @@ import { testarGeminiKey, listarModelosGemini, type GeminiModelInfo } from '@/se
 import ComandosWhatsappCard from '@/components/configuracoes/ComandosWhatsappCard';
 import CentralIntegridadeAuditoria from '@/components/configuracoes/CentralIntegridadeAuditoria';
 import ModelosOrientacoesManager from '@/components/configuracoes/ModelosOrientacoesManager';
+import CentralBibliotecaModelosClinicos from '@/components/configuracoes/CentralBibliotecaModelosClinicos';
 import { BookOpen } from 'lucide-react';
 
 
@@ -444,7 +445,12 @@ const Configuracoes = () => {
           </TabsContent>
 
           <TabsContent value="orientacoes">
-            {activeTab === 'orientacoes' && <ModelosOrientacoesManager />}
+            {activeTab === 'orientacoes' && (
+              <div className="space-y-8">
+                <CentralBibliotecaModelosClinicos />
+                <ModelosOrientacoesManager />
+              </div>
+            )}
           </TabsContent>
 
           <TabsContent value="maquinas">

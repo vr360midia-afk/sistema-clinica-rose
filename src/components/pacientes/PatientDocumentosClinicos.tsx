@@ -7,9 +7,10 @@ import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { FileText, Plus, Trash2, PenTool, Printer, MessageCircle, ShieldCheck, ExternalLink, FileSignature, Link as LinkIcon, Copy, Download, Search, Loader2, ClipboardCheck } from 'lucide-react';
+import { FileText, Plus, Trash2, PenTool, Printer, MessageCircle, ShieldCheck, ExternalLink, FileSignature, Link as LinkIcon, Copy, Download, Search, Loader2, ClipboardCheck, BookOpen } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import OrientacaoPosModal from '@/components/orientacoes/OrientacaoPosModal';
+import CentralDocumentoClinicoModal from '@/components/documentos-clinicos/CentralDocumentoClinicoModal';
 import { useDocumentosClinicos, DocumentoClinico, DocumentoClinicoItem, DocumentoClinicoTipo } from '@/hooks/useDocumentosClinicos';
 import { useConfiguracoes } from '@/hooks/useConfiguracoes';
 import { useDentistas } from '@/hooks/useDentistas';
@@ -68,6 +69,7 @@ const PatientDocumentosClinicos = ({ patient }: Props) => {
   const [cfoCodigo, setCfoCodigo] = useState('');
   const [contratoModalOpen, setContratoModalOpen] = useState(false);
   const [orientacaoModalOpen, setOrientacaoModalOpen] = useState(false);
+  const [centralClinicaOpen, setCentralClinicaOpen] = useState(false);
 
   const aplicarMedicamento = (id: string) => {
     const m = medicamentos.find((x) => x.id === id);
@@ -256,6 +258,9 @@ const PatientDocumentosClinicos = ({ patient }: Props) => {
           )}
         </h3>
         <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" onClick={() => setCentralClinicaOpen(true)} data-testid="btn-central-clinica-menu-documentos">
+            <BookOpen className="h-4 w-4 mr-2 text-amber-600" /> Central Clínica (26 modelos)
+          </Button>
           <Button variant="outline" onClick={() => setOrientacaoModalOpen(true)} data-testid="btn-orientacoes-menu-documentos">
             <ClipboardCheck className="h-4 w-4 mr-2 text-amber-600" /> Orientações Pós-Proc.
           </Button>
@@ -304,6 +309,8 @@ const PatientDocumentosClinicos = ({ patient }: Props) => {
                       ? 'Contrato'
                       : (doc.tipo as string) === 'orientacao_pos_procedimento'
                       ? 'Orientações Pós-Proc.'
+                      : (doc.tipo as string) === 'documento_clinico_central'
+                      ? 'Central Clínica V4.4'
                       : 'Prescrição'}
                   </Badge>
                   {doc.tipo === 'contrato' && (doc.versao || 1) > 1 && (
@@ -364,18 +371,22 @@ const PatientDocumentosClinicos = ({ patient }: Props) => {
                   )}
                 </div>
               )}
-              {(doc.tipo as string) === 'orientacao_pos_procedimento' && (
+              {((doc.tipo as string) === 'orientacao_pos_procedimento' ||
+                (doc.tipo as string) === 'documento_clinico_central') && (
                 <div className="text-sm text-muted-foreground bg-amber-50/60 dark:bg-amber-950/20 p-2.5 rounded border border-amber-500/30">
                   <p className="font-medium text-foreground">
-                    Termo de Ciência e Recebimento das Orientações Pós-Procedimento
+                    {(doc.tipo as string) === 'documento_clinico_central'
+                      ? 'Documento Formalizado na Central Clínica (V4.4.0)'
+                      : 'Termo de Ciência e Recebimento das Orientações Pós-Procedimento'}
                   </p>
                   <p className="text-xs">
-                    Documento arquivado imutavelmente após assinaturas da profissional e do paciente.
+                    Documento arquivado imutavelmente com guarda mínima de 20 anos (Lei 13.787/2018).
                   </p>
                 </div>
               )}
               <div className="flex flex-wrap gap-2">
-                {(doc.tipo as string) === 'orientacao_pos_procedimento' ? (
+                {((doc.tipo as string) === 'orientacao_pos_procedimento' ||
+                  (doc.tipo as string) === 'documento_clinico_central') ? (
                   <Button
                     size="sm"
                     variant="outline"
@@ -433,7 +444,8 @@ const PatientDocumentosClinicos = ({ patient }: Props) => {
                     </a>
                   </Button>
                 )}
-                {(doc.tipo as string) !== 'orientacao_pos_procedimento' && (
+                {(doc.tipo as string) !== 'orientacao_pos_procedimento' &&
+                  (doc.tipo as string) !== 'documento_clinico_central' && (
                   <Button size="sm" variant="outline" onClick={() => handleWhatsApp(doc)}>
                     <MessageCircle className="h-4 w-4 mr-2" /> WhatsApp
                   </Button>
@@ -486,7 +498,8 @@ const PatientDocumentosClinicos = ({ patient }: Props) => {
                     <LinkIcon className="h-4 w-4 mr-2" /> Copiar Link
                   </Button>
                 )}
-                {(doc.tipo as string) !== 'orientacao_pos_procedimento' && (
+                {(doc.tipo as string) !== 'orientacao_pos_procedimento' &&
+                  (doc.tipo as string) !== 'documento_clinico_central' && (
                   <Button size="sm" variant="ghost" onClick={() => deleteDocumento(doc.id)}>
                     <Trash2 className="h-4 w-4 text-destructive" />
                   </Button>
@@ -666,6 +679,14 @@ const PatientDocumentosClinicos = ({ patient }: Props) => {
         <OrientacaoPosModal
           open={orientacaoModalOpen}
           onOpenChange={setOrientacaoModalOpen}
+          paciente={patient}
+        />
+      )}
+
+      {centralClinicaOpen && (
+        <CentralDocumentoClinicoModal
+          open={centralClinicaOpen}
+          onOpenChange={setCentralClinicaOpen}
           paciente={patient}
         />
       )}

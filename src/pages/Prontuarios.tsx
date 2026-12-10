@@ -6,8 +6,9 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
-import { FileText, Search, Plus, User, Calendar, Camera, ClipboardCheck } from 'lucide-react';
+import { FileText, Search, Plus, User, Calendar, Camera, ClipboardCheck, BookOpen } from 'lucide-react';
 import PatientOrientacoesPos from '@/components/orientacoes/PatientOrientacoesPos';
+import PatientCentralDocumentosClinicos from '@/components/documentos-clinicos/PatientCentralDocumentosClinicos';
 import { useDentalSystem } from '@/context/DentalSystemContext';
 import Odontogram from '@/components/prontuarios/Odontogram';
 import ProntuarioModal from '@/components/prontuarios/ProntuarioModal';
@@ -22,7 +23,7 @@ const Prontuarios = () => {
   const [selectedProntuario, setSelectedProntuario] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState<'odontograma' | 'ficha' | 'anexos' | 'orientacoes'>('odontograma');
+  const [activeTab, setActiveTab] = useState<'odontograma' | 'ficha' | 'anexos' | 'orientacoes' | 'central'>('odontograma');
 
   const handleNewProntuario = (data: any) => {
     // Modal já salva através do contexto
@@ -205,6 +206,17 @@ const Prontuarios = () => {
                         <ClipboardCheck className="h-4 w-4 inline mr-1" />
                         Orientações Pós-Proc.
                       </button>
+                      <button
+                        onClick={() => setActiveTab('central')}
+                        className={`px-4 py-3 text-sm font-medium border-b-2 ${
+                          activeTab === 'central'
+                            ? 'border-amber-600 text-amber-700 dark:text-amber-400'
+                            : 'border-transparent text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        <BookOpen className="h-4 w-4 inline mr-1" />
+                        Central Clínica
+                      </button>
                     </div>
                   </CardContent>
                 </Card>
@@ -310,6 +322,14 @@ const Prontuarios = () => {
                   <Card>
                     <CardContent className="p-4 sm:p-5">
                       <PatientOrientacoesPos paciente={selectedPatient} />
+                    </CardContent>
+                  </Card>
+                )}
+
+                {activeTab === 'central' && (
+                  <Card>
+                    <CardContent className="p-4 sm:p-5">
+                      <PatientCentralDocumentosClinicos paciente={selectedPatient} />
                     </CardContent>
                   </Card>
                 )}

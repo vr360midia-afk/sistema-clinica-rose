@@ -3,11 +3,12 @@ import React, { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { FileText, Plus, Calendar, Pencil, Sparkles, ClipboardCheck } from 'lucide-react';
+import { FileText, Plus, Calendar, Pencil, Sparkles, ClipboardCheck, BookOpen } from 'lucide-react';
 import { useDentalSystem } from '@/context/DentalSystemContext';
 import EmptyState from '@/components/common/EmptyState';
 import ProntuarioModal from '@/components/prontuarios/ProntuarioModal';
 import OrientacaoPosModal from '@/components/orientacoes/OrientacaoPosModal';
+import CentralDocumentoClinicoModal from '@/components/documentos-clinicos/CentralDocumentoClinicoModal';
 import type { ProcedimentoRealizadoItem } from '@/utils/orientacoesPosEngine';
 import { PatientIA } from './PatientIA';
 import { EvolucaoSorriso } from './EvolucaoSorriso';
@@ -22,6 +23,7 @@ const PatientMedicalRecords = ({ patient }: PatientMedicalRecordsProps) => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [prontuarioEmEdicao, setProntuarioEmEdicao] = useState<any>(null);
   const [orientacaoOpen, setOrientacaoOpen] = useState(false);
+  const [centralDocOpen, setCentralDocOpen] = useState(false);
   const [orientacaoProcs, setOrientacaoProcs] = useState<ProcedimentoRealizadoItem[]>([]);
   const [orientacaoData, setOrientacaoData] = useState<string | undefined>(undefined);
   const [ultimoRegistroRealizado, setUltimoRegistroRealizado] = useState<{
@@ -185,6 +187,7 @@ const PatientMedicalRecords = ({ patient }: PatientMedicalRecordsProps) => {
                       ))}
                     </div>
                   </div>
+                  <div className="flex flex-wrap gap-2">
                   <Button
                     type="button"
                     size="sm"
@@ -210,6 +213,31 @@ const PatientMedicalRecords = ({ patient }: PatientMedicalRecordsProps) => {
                     <ClipboardCheck className="h-3.5 w-3.5 mr-1.5" />
                     Orientações pós-procedimento
                   </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-8 text-xs"
+                    onClick={() => {
+                      const dataStr = prontuario.data
+                        ? new Date(prontuario.data).toISOString().split('T')[0]
+                        : new Date().toISOString().split('T')[0];
+                      setOrientacaoProcs(
+                        prontuario.procedimentosRealizados.map((nome, idx) => ({
+                          id: `pront_${prontuario.id}_${idx}`,
+                          nome,
+                          dataRealizacao: dataStr,
+                          origem: 'prontuario',
+                          origemId: prontuario.id,
+                        }))
+                      );
+                      setCentralDocOpen(true);
+                    }}
+                  >
+                    <BookOpen className="h-3.5 w-3.5 mr-1.5 text-amber-600" />
+                    TCLE / Evolução / Termos
+                  </Button>
+                  </div>
                 </div>
               )}
 
@@ -296,6 +324,15 @@ const PatientMedicalRecords = ({ patient }: PatientMedicalRecordsProps) => {
           paciente={patient}
           procedimentosPreSelecionados={orientacaoProcs}
           dataProcedimentoInicial={orientacaoData}
+        />
+      )}
+
+      {centralDocOpen && (
+        <CentralDocumentoClinicoModal
+          open={centralDocOpen}
+          onOpenChange={setCentralDocOpen}
+          paciente={patient}
+          procedimentosPreSelecionados={orientacaoProcs}
         />
       )}
     </div>

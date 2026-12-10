@@ -22,6 +22,7 @@ function isRotaPublicaDocumento(pathname) {
     /(?:^|\/)contrato(?:\/|$|-)/.test(p) ||
     /(?:^|\/)orcamento(?:\/|$|-)/.test(p) ||
     /(?:^|\/)orientacoes(?:\/|$|-)/.test(p) ||
+    /(?:^|\/)documento-clinico(?:\/|$|-)/.test(p) ||
     /(?:^|\/)assinar-contrato/.test(p) ||
     /(?:^|\/)assinatura-?do-?contrato/.test(p) ||
     /(?:^|\/)visualizar-orcamento/.test(p)
@@ -73,11 +74,18 @@ export async function onRequest(context) {
   const sanitizedOgUrl = `${origin}/`;
   const isDocPublico = isRotaPublicaDocumento(url.pathname);
 
-  const isOrientacaoPublica = /(?:^|\/)orientacoes(?:\/|$|-)/.test(String(url.pathname || "").toLowerCase());
-  const ogTitleDoc = isOrientacaoPublica
+  const pathLower = String(url.pathname || "").toLowerCase();
+  const isOrientacaoPublica =
+    /(?:^|\/)orientacoes(?:\/|$|-)/.test(pathLower) ||
+    /(?:^|\/)documento-clinico(?:\/|$|-)/.test(pathLower);
+  const ogTitleDoc = /(?:^|\/)documento-clinico(?:\/|$|-)/.test(pathLower)
+    ? "Documento Clínico | Dra. Rosângela"
+    : isOrientacaoPublica
     ? "Orientações Pós-Procedimento | Dra. Rosângela"
     : OG_TITLE;
-  const ogDescDoc = isOrientacaoPublica
+  const ogDescDoc = /(?:^|\/)documento-clinico(?:\/|$|-)/.test(pathLower)
+    ? "Acesse com segurança seu documento clínico preparado pela equipe da Dra. Rosângela."
+    : isOrientacaoPublica
     ? "Acesse suas orientações de cuidados e recuperação preparadas pela equipe da Dra. Rosângela."
     : OG_DESCRIPTION;
 

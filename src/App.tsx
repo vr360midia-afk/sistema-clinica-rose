@@ -31,6 +31,7 @@ const AssinarExtrato = lazy(() => import('@/pages/AssinarExtrato'));
 const AssinarContrato = lazy(() => import('@/pages/AssinarContrato'));
 const VisualizarOrcamento = lazy(() => import('@/pages/VisualizarOrcamento'));
 const VisualizarOrientacoesPos = lazy(() => import('@/pages/VisualizarOrientacoesPos'));
+const VisualizarDocumentoClinico = lazy(() => import('@/pages/VisualizarDocumentoClinico'));
 const VerificarRecibo = lazy(() => import('@/pages/VerificarRecibo'));
 const ConfirmarAtendimentoPublico = lazy(() => import('@/pages/ConfirmarAtendimentoPublico'));
 const NotFound = lazy(() => import('@/pages/NotFound'));
@@ -195,6 +196,10 @@ const PublicLinkDispatcher = () => {
     return <VisualizarOrientacoesPos />;
   }
 
+  if (slug.startsWith('documento-clinico-') || slug.startsWith('documento-clinico')) {
+    return <VisualizarDocumentoClinico />;
+  }
+
   if (slug.startsWith('assinar-extrato') || slug.startsWith('extrato-')) {
     return <AssinarExtrato />;
   }
@@ -268,6 +273,11 @@ function App() {
                   <Route path="/orientacoes/:codigo/:token" element={<VisualizarOrientacoesPos />} />
                   <Route path="/orientacoes/:codigo" element={<VisualizarOrientacoesPos />} />
                   <Route path="/orientacoes" element={<VisualizarOrientacoesPos />} />
+
+                  {/* Central de Documentos Clínicos (Público + noindex + verificação proporcional) */}
+                  <Route path="/documento-clinico/:codigo/:token" element={<VisualizarDocumentoClinico />} />
+                  <Route path="/documento-clinico/:codigo" element={<VisualizarDocumentoClinico />} />
+                  <Route path="/documento-clinico" element={<VisualizarDocumentoClinico />} />
 
                   {/* Confirmação Digital de Atendimento / Sessão */}
                   <Route path="/confirmar-sessao/:token" element={<ConfirmarAtendimentoPublico />} />
