@@ -53,10 +53,44 @@ function escolherMimeTypeSuportado(): string {
   return '';
 }
 
+export type PoliticaPrivacidadeVoz = 'clinico_estrito' | 'comercial_padrao';
+
+export interface OpcoesGravacaoAudio {
+  politicaPrivacidade?: PoliticaPrivacidadeVoz;
+}
+
+export interface DiagnosticoPrivacidadeVoz {
+  politicaPrivacidade: PoliticaPrivacidadeVoz;
+  possuiWebSpeechApi: boolean;
+  suportaProcessLocallyVerificado: boolean;
+  reconhecimentoVozNuvemBloqueado: boolean;
+  arquivosAudioApenasReproducao: boolean;
+  motivoPolitica: string;
+}
+
 function getSpeechRecognitionCtor(): any {
   if (typeof window === 'undefined') return null;
   const w = window as any;
   return w.SpeechRecognition || w.webkitSpeechRecognition || null;
+}
+
+/**
+ * Verifica se a SpeechRecognition API do navegador expõe explicitamente
+ * a propriedade W3C `processLocally` para processamento estritamente on-device.
+ * Na ausência dessa garantia técnica verificável, webkitSpeechRecognition tradicional
+ * (Chrome/Edge/Safari) pode transmitir áudio a servidores de terceiros (Google/Apple/Microsoft).
+ */
+export function verificarSuporteProcessLocallyEstrito(): boolean {
+  const Ctor = getSpeechRecognitionCtor();
+  if (!Ctor) return false;
+  try {
+    const inst = new Ctor();
+    const temProp = 'processLocally' in inst;
+    const temMetodoAvailable = typeof Ctor.available === 'function';
+    return Boolean(temProp && temMetodoAvailable);
+  } catch {
+    return false;
+  }
 }
 
 async function blobParaBase64(blob: Blob): Promise<string> {
@@ -79,7 +113,12 @@ export function formatarCronometroAudio(segundos: number): string {
   return `${String(min).padStart(2, '0')}:${String(seg).padStart(2, '0')}`;
 }
 
-export function useGravacaoAudioOrcamento(onTranscricaoAtualizada?: (texto: string) => void) {
+export function useGravacaoAudioOrcamento(
+  onTranscricaoAtualizada?: (texto: string) => void,
+  opcoes?: OpcoesGravacaoAudio
+) {
+  const politicaPrivacidade: PoliticaPrivacidadeVoz =
+    opcoes?.politicaPrivacidade || 'clinico_estrito';
   const [estado, setEstado] = useState<EstadoGravacaoAudio>('ocioso');
   const [segundos, setSegundos] = useState(0);
   const [audioCapturado, setAudioCapturado] = useState<ArquivoAudioCapturado | null>(null);
@@ -105,7 +144,29 @@ export function useGravacaoAudioOrcamento(onTranscricaoAtualizada?: (texto: stri
   const suportaPausa =
     suportaMediaRecorder && typeof MediaRecorder.prototype.pause === 'function';
 
-  const suportaDitadoNativo = Boolean(getSpeechRecognitionCtor());
+  const possuiWebSpeechApi = Boolean(getSpeechRecognitionCtor());
+  const suportaProcessLocallyVerificado = verificarSuporteProcessLocallyEstrito();
+  const reconhecimentoVozNuvemBloqueado =
+    politicaPrivacidade === 'clinico_estrito' && !suportaProcessLocallyVerificado;
+
+  // Em modo clínico estrito, só considera ditado nativo disponível se houver garantia verificada de processLocally
+  const suportaDitadoNativo =
+    politicaPrivacidade === 'clinico_estrito'
+      ? suportaProcessLocallyVerificado
+      : possuiWebSpeechApi;
+
+  const diagnosticoPrivacidade: DiagnosticoPrivacidadeVoz = {
+    politicaPrivacidade,
+    possuiWebSpeechApi,
+    suportaProcessLocallyVerificado,
+    reconhecimentoVozNuvemBloqueado,
+    arquivosAudioApenasReproducao: true,
+    motivoPolitica: reconhecimentoVozNuvemBloqueado
+      ? 'Reconhecimento de voz em nuvem (webkitSpeechRecognition) desabilitado por proteção de privacidade: sem garantia técnica de processamento 100% local neste navegador. Gravação e arquivos de áudio funcionam apenas para reprodução local em memória volátil.'
+      : suportaProcessLocallyVerificado
+        ? 'Navegador com suporte a processLocally on-device detectado.'
+        : 'Modo comercial padrão com ditado nativo do navegador.',
+  };
 
   const limparTimer = useCallback(() => {
     if (timerRef.current != null) {
@@ -153,6 +214,7 @@ export function useGravacaoAudioOrcamento(onTranscricaoAtualizada?: (texto: stri
   // Limpeza automática de memória volátil ao desmontar componente (LGPD)
   useEffect(() => {
     return () => {
+      chunksRef.current = [];
       limparTimer();
       pararReconhecimentoVoz();
       pararStream();
@@ -161,10 +223,24 @@ export function useGravacaoAudioOrcamento(onTranscricaoAtualizada?: (texto: stri
   }, [limparTimer, pararReconhecimentoVoz, pararStream, revogarAudioAnterior]);
 
   const iniciarReconhecimentoVozNativo = useCallback(() => {
+    // Trava obrigatória de privacidade (Auditoria V4.5.0):
+    // Jamais envia áudio clínico ou dados pessoais a servidores Google/Apple/Microsoft via webkitSpeechRecognition!
+    if (politicaPrivacidade === 'clinico_estrito') {
+      if (!verificarSuporteProcessLocallyEstrito()) {
+        setAvisoTranscricao(
+          'Reconhecimento de voz automático desabilitado por privacidade (este navegador pode enviar áudio a servidores externos). O áudio gravado fica apenas em memória volátil para reprodução local; digite ou cole o texto abaixo.'
+        );
+        return;
+      }
+    }
+
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) return;
     try {
       const rec = new Ctor();
+      if (politicaPrivacidade === 'clinico_estrito') {
+        rec.processLocally = true;
+      }
       rec.lang = 'pt-BR';
       rec.continuous = true;
       rec.interimResults = true;
@@ -270,6 +346,8 @@ export function useGravacaoAudioOrcamento(onTranscricaoAtualizada?: (texto: stri
 
         const realMime = recorder.mimeType || mimeType || 'audio/webm';
         const blob = new Blob(chunksRef.current, { type: realMime });
+        // Libera imediatamente os chunks brutos da memória após montar o Blob
+        chunksRef.current = [];
         const url = URL.createObjectURL(blob);
         audioUrlRef.current = url;
         const ext = realMime.includes('mp4') ? 'm4a' : realMime.includes('ogg') ? 'ogg' : 'webm';
@@ -303,9 +381,13 @@ export function useGravacaoAudioOrcamento(onTranscricaoAtualizada?: (texto: stri
         setSegundos(segundosRef.current);
       }, 1000);
 
-      // Inicia ditado nativo gratuito em paralelo quando suportado
+      // Inicia ditado somente se permitido pela política de privacidade (em clinico_estrito bloqueia nuvem!)
       if (suportaDitadoNativo) {
         iniciarReconhecimentoVozNativo();
+      } else if (politicaPrivacidade === 'clinico_estrito') {
+        setAvisoTranscricao(
+          'Gravação em memória local iniciada (sem envio externo). Reconhecimento de voz em nuvem desabilitado por privacidade — ouça a gravação após finalizar e digite/cole no campo de texto.'
+        );
       }
     } catch (err: any) {
       pararStream();
@@ -439,6 +521,9 @@ export function useGravacaoAudioOrcamento(onTranscricaoAtualizada?: (texto: stri
         duracaoSegundos: 0,
         origem: 'upload',
       });
+      setAvisoTranscricao(
+        'Arquivo carregado apenas em memória local para reprodução auditiva. Arquivos MP3/M4A/WAV não são transcritos automaticamente nem enviados a servidores externos.'
+      );
       setEstado('gravado');
     },
     [revogarAudioAnterior]
@@ -449,6 +534,12 @@ export function useGravacaoAudioOrcamento(onTranscricaoAtualizada?: (texto: stri
     texto?: string;
     motivo?: string;
   }> => {
+    if (politicaPrivacidade === 'clinico_estrito') {
+      const msg =
+        'Envio de áudio para transcrição externa bloqueado pela política de privacidade clínica. Reproduza o áudio localmente e informe o texto no campo abaixo.';
+      setAvisoTranscricao(msg);
+      return { ok: false, motivo: msg };
+    }
     if (!audioCapturado) {
       return { ok: false, motivo: 'Nenhum áudio disponível para transcrição.' };
     }
@@ -508,6 +599,8 @@ export function useGravacaoAudioOrcamento(onTranscricaoAtualizada?: (texto: stri
     suportaMediaRecorder,
     suportaPausa,
     suportaDitadoNativo,
+    reconhecimentoVozNuvemBloqueado,
+    diagnosticoPrivacidade,
     iniciarGravacao,
     pausarGravacao,
     retomarGravacao,

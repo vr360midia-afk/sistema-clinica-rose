@@ -168,6 +168,7 @@ const CORRECOES_ODONTOLOGICAS: Array<[RegExp, string]> = [
   [/\bnecessario\b/gi, 'necessário'],
   [/\bnecessarios\b/gi, 'necessários'],
   [/\bprevio\b/gi, 'prévio'],
+  [/\bprevia\b/gi, 'prévia'],
   [/\bprevios\b/gi, 'prévios'],
   [/\bfrequencia\b/gi, 'frequência'],
   [/\bausencia\b/gi, 'ausência'],
@@ -198,7 +199,6 @@ const CORRECOES_ODONTOLOGICAS: Array<[RegExp, string]> = [
   [/\bconfeccao\b/gi, 'confecção'],
   [/\bceramicas\b/gi, 'cerâmicas'],
   [/\bceramica\b/gi, 'cerâmica'],
-  [/\bausencia\b/gi, 'ausência'],
 ];
 
 function preservarCapitalizacao(original: string, substituto: string): string {
@@ -229,10 +229,10 @@ export function higienizarTextoClinico(textoBruto: string): {
     });
   }
 
-  // Limpa espaços antes de pontuação mantendo datas, decimais e medidas intactas
+  // Limpa espaços antes de pontuação mantendo datas, decimais, horários (14:30), proporções (1:100.000) e medidas intactas
   texto = texto
     .replace(/\s+([,.;:!?])/g, '$1')
-    .replace(/([;:])(?!\s|$)/g, '$1 ');
+    .replace(/([;:])(?!\s|$|\d)/g, '$1 ');
 
   return { textoCorrigido: texto, correcoesCount };
 }

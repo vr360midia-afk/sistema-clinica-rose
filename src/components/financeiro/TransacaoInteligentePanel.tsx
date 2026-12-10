@@ -56,10 +56,14 @@ export const TransacaoInteligentePanel: React.FC<TransacaoInteligentePanelProps>
   const [texto, setTexto] = useState('');
   const [resultado, setResultado] = useState<ResultadoInterpretacaoTransacao | null>(null);
 
-  // Reaproveita o hook local de gravação/ditado (ZERO envio de dados a APIs externas!)
-  const audio = useGravacaoAudioOrcamento((transcricao) => {
-    setTexto(transcricao);
-  });
+  // Política estrita de privacidade: bloqueia envio de áudio a servidores externos (webkitSpeechRecognition em nuvem).
+  // Motor de interpretação de texto opera 100% localmente no navegador.
+  const audio = useGravacaoAudioOrcamento(
+    (transcricao) => {
+      setTexto(transcricao);
+    },
+    { politicaPrivacidade: 'clinico_estrito' }
+  );
 
   const handleInterpretar = () => {
     if (!texto.trim()) {
@@ -93,10 +97,12 @@ export const TransacaoInteligentePanel: React.FC<TransacaoInteligentePanelProps>
           <Sparkles className="h-4 w-4 text-primary shrink-0" />
           <div>
             <p className="text-xs font-semibold text-foreground">
-              Preenchimento inteligente por texto ou ditado
+              Preenchimento inteligente (motor de texto local)
             </p>
             <p className="text-[11px] text-muted-foreground">
-              Processamento 100% local — nada é salvo sem sua revisão e confirmação.
+              {audio.reconhecimentoVozNuvemBloqueado
+                ? 'Reconhecimento de voz em nuvem desabilitado por privacidade. Digite ou cole o texto abaixo — nada é salvo sem sua revisão.'
+                : 'Processamento local — nada é salvo sem sua revisão e confirmação.'}
             </p>
           </div>
         </div>
@@ -119,7 +125,7 @@ export const TransacaoInteligentePanel: React.FC<TransacaoInteligentePanelProps>
             data-testid="btn-ditar-transacao"
           >
             <Mic className="h-3.5 w-3.5 text-primary" />
-            Ditar transação
+            {audio.reconhecimentoVozNuvemBloqueado ? 'Gravar áudio (reprodução local)' : 'Ditar transação'}
           </Button>
         )}
         {audio.estado === 'gravando' && (

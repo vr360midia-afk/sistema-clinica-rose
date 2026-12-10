@@ -75,11 +75,14 @@ const PreenchimentoClinicoInteligentePanel: React.FC<PreenchimentoClinicoIntelig
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Reaproveita o hook universal de áudio (Desktop, Android, iPad, Safari iOS)
-  // Política estrita de privacidade clínica: 100% local (zero envio de áudio clínico a serviços externos!)
-  const audio = useGravacaoAudioOrcamento((transcricao) => {
-    setTextoLivre(transcricao);
-  });
+  // Política estrita de privacidade clínica: bloqueia webkitSpeechRecognition em nuvem
+  // e qualquer envio externo de áudio; mantém gravação/arquivo somente em memória volátil para reprodução local.
+  const audio = useGravacaoAudioOrcamento(
+    (transcricao) => {
+      setTextoLivre(transcricao);
+    },
+    { politicaPrivacidade: 'clinico_estrito' }
+  );
 
   const handleOrganizar = () => {
     if (!textoLivre.trim()) {
@@ -194,7 +197,7 @@ const PreenchimentoClinicoInteligentePanel: React.FC<PreenchimentoClinicoIntelig
             <div className="flex items-center gap-1.5 flex-wrap">
               <span className="text-sm font-bold text-foreground">Preenchimento clínico inteligente</span>
               <Badge variant="outline" className="text-[10px] border-primary/35 text-primary">
-                Texto e Áudio
+                {audio.reconhecimentoVozNuvemBloqueado ? 'Texto local • Voz nuvem bloqueada' : 'Texto e Áudio'}
               </Badge>
               {jaAplicouUmaVez && (
                 <Badge variant="secondary" className="text-[10px]">
@@ -246,7 +249,11 @@ const PreenchimentoClinicoInteligentePanel: React.FC<PreenchimentoClinicoIntelig
                 data-testid="btn-audio-clinico-gravar"
               >
                 <Mic className="h-3.5 w-3.5 mr-1.5" />
-                {audio.suportaDitadoNativo ? 'Gravar e ditar áudio' : 'Gravar áudio'}
+                {audio.reconhecimentoVozNuvemBloqueado
+                  ? 'Gravar áudio (reprodução local)'
+                  : audio.suportaDitadoNativo
+                    ? 'Gravar e ditar (on-device)'
+                    : 'Gravar áudio'}
               </Button>
             ) : audio.estado === 'gravando' ? (
               <>
@@ -360,7 +367,7 @@ const PreenchimentoClinicoInteligentePanel: React.FC<PreenchimentoClinicoIntelig
                 const file = e.target.files?.[0];
                 if (file) {
                   audio.carregarArquivoAudio(file);
-                  toast.info('Áudio carregado em memória local (não armazenado nem enviado externamente).');
+                  toast.info('Áudio carregado em memória local apenas para reprodução (sem transcrição automática nem envio externo).');
                 }
               }}
             />

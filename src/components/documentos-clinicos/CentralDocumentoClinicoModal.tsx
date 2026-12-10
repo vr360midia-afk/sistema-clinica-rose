@@ -225,9 +225,7 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
   const textareaFullRef = useRef<HTMLTextAreaElement | null>(null);
   const camposManuaisRef = useRef<HTMLDivElement | null>(null);
 
-  // Ditado local (100% navegador, zero IA externa, zero armazenamento de áudio)
-  const [gravandoAudio, setGravandoAudio] = useState(false);
-  const recognitionRef = useRef<any>(null);
+  // Sem ditado paralelo duplicado: todo preenchimento assistido passa pelo PreenchimentoClinicoInteligentePanel auditado.
 
   // Etapa 3 — Revisão + Emitir e Assinar + Pós-emissão
   const [revisaoConfirmada, setRevisaoConfirmada] = useState(false);
@@ -401,12 +399,6 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
     setTipoAssinante('paciente');
     setParentesco('');
     setCienciaPresencial(false);
-
-    return () => {
-      try {
-        recognitionRef.current?.stop();
-      } catch {}
-    };
   }, [open, documentoInicial?.id]);
 
   // V4.5.0: Auto-seleção contextual de modelo (ex: MOD-28 ao emitir ciência pós-atendimento ou etapa)
@@ -694,47 +686,6 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
     documentoAtual?.permiteRecusaSemAssinatura ??
     modelosSelecionados.some((m) => m.permiteRecusaSemAssinatura);
   const bloqueiaRetroativo = modelosSelecionados.some((m) => m.bloqueiaRetroativo);
-
-  const alternarDitadoLocal = () => {
-    if (gravandoAudio) {
-      try {
-        recognitionRef.current?.stop();
-      } catch {}
-      setGravandoAudio(false);
-      return;
-    }
-    const Ctor = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!Ctor) {
-      toast.error('Ditado por voz não suportado neste navegador. Edite o texto diretamente.');
-      return;
-    }
-    try {
-      const rec = new Ctor();
-      rec.lang = 'pt-BR';
-      rec.continuous = true;
-      rec.interimResults = false;
-      rec.onresult = (ev: any) => {
-        let trecho = '';
-        for (let i = ev.resultIndex; i < ev.results.length; i++) {
-          if (ev.results[i].isFinal) trecho += `${ev.results[i][0].transcript.trim()}. `;
-        }
-        if (trecho) {
-          const base = personalizacaoManualAtiva && textoManualOverride !== null
-            ? textoManualOverride
-            : resolucao.textoAoVivoSemPlaceholdersBrutos;
-          handleEditarTextoManual(`${base}\n• ${trecho.trim()}`);
-        }
-      };
-      rec.onerror = () => setGravandoAudio(false);
-      rec.onend = () => setGravandoAudio(false);
-      recognitionRef.current = rec;
-      rec.start();
-      setGravandoAudio(true);
-      toast.info('Ditado local iniciado (zero envio externo, áudio não armazenado).');
-    } catch {
-      setGravandoAudio(false);
-    }
-  };
 
   const montarVariaveisParaPersistencia = (): Record<string, string> => {
     const meta: MetaEdicaoRascunho = {
@@ -1454,16 +1405,6 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
                         data-testid="central-btn-lista"
                       >
                         <List className="h-3.5 w-3.5" />
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant={gravandoAudio ? 'destructive' : 'outline'}
-                        className="h-7 px-2 text-xs"
-                        onClick={alternarDitadoLocal}
-                      >
-                        {gravandoAudio ? <MicOff className="h-3.5 w-3.5 mr-1" /> : <Mic className="h-3.5 w-3.5 mr-1" />}
-                        {gravandoAudio ? 'Parar' : 'Ditar'}
                       </Button>
                       <Button
                         type="button"
