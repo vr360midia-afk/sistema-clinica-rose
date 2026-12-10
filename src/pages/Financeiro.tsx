@@ -660,6 +660,7 @@ const Financeiro = () => {
 
           {/* 2. Vendas Comerciais (Novos Contratos Aprovados no Mês) */}
           <Card
+            data-testid="card-kpi-vendas-fechadas"
             onClick={() => {
               setModalVendasFechadasTab('contratos_fechados');
               setModalVendasFechadasOpen(true);

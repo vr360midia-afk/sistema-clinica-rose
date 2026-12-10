@@ -413,9 +413,12 @@ async function runTests() {
         }
         return false;
       `);
-      await waitFor(() => sess.client.eval(`return Boolean(document.querySelector('[data-testid="stepper-etapa-2"], [data-testid="editor-propostas-v422"]'));`), 15000, `Modal orçamento ${vp.w}px`);
-      await sess.client.eval(`document.querySelector('[data-testid="stepper-etapa-2"]')?.click();`);
-      await waitFor(() => sess.client.eval(`return Boolean(document.querySelector('[data-testid="editor-propostas-v422"]'));`), 15000, `Editor ${vp.w}px`);
+      await waitFor(() => sess.client.eval(`return Boolean(document.querySelector('[data-testid="stepper-orcamento-mobile"], [data-testid="editor-propostas-v422"]'));`), 15000, `Modal orçamento ${vp.w}px`);
+      await sess.client.eval(`
+        const btn2 = Array.from(document.querySelectorAll('[data-testid="stepper-orcamento-mobile"] button')).find(b => /2\\. Pagamento/i.test(b.textContent || ''));
+        if (btn2) btn2.click();
+      `);
+      await waitFor(() => sess.client.eval(`const el = document.querySelector('[data-testid="editor-propostas-v422"]'); return Boolean(el && el.offsetParent !== null);`), 15000, `Editor ${vp.w}px`);
       await sess.client.eval(`
         if (!document.querySelector('[data-testid="modalidade-entrada_parcelado"]')) {
           document.querySelector('[data-testid="btn-trocar-modalidade"]')?.click();

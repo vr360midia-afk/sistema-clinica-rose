@@ -1115,14 +1115,14 @@ export const OrcamentosAbertos = ({ selectedMonth, onLancarPagamento, initialVis
 
                   {/* Linha compacta de vencimento + contagem de lançamentos */}
                   <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-muted-foreground">
-                    <span className="truncate">
+                    <span className={semLancamentoVinculado ? 'leading-snug' : 'truncate'}>
                       {semLancamentoVinculado ? (
                         <span
                           data-testid="alerta-sem-lancamento-vinculado"
                           className="text-amber-700 dark:text-amber-400 font-medium inline-flex items-center gap-1"
                         >
                           <AlertTriangle className="h-3 w-3 shrink-0" />
-                          0 lançamentos vinculados — gere as parcelas antes de dar baixa
+                          <span>Sem parcelas lançadas — gere antes de baixar</span>
                         </span>
                       ) : proximoVencimentoStr ? (
                         <span className="inline-flex items-center gap-1 font-medium text-foreground/90">
@@ -1214,7 +1214,7 @@ export const OrcamentosAbertos = ({ selectedMonth, onLancarPagamento, initialVis
                               vencimento: (transacaoAlvoRecebimento.vencimento as any) || (transacaoAlvoRecebimento.data as any),
                             });
                           }}
-                          className="h-10 sm:h-8 px-3 text-xs border-emerald-500/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10 font-semibold gap-1.5 flex-1 sm:flex-initial"
+                          className="h-10 sm:h-8 px-2.5 sm:px-3 text-xs border-emerald-500/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10 font-semibold gap-1 shrink-0"
                         >
                           <MessageCircle className="h-3.5 w-3.5 shrink-0" />
                           Cobrar
@@ -1229,7 +1229,7 @@ export const OrcamentosAbertos = ({ selectedMonth, onLancarPagamento, initialVis
                             setTransacaoSelecionada(transacaoAlvoRecebimento);
                             setModalReceberOpen(true);
                           }}
-                          className="h-10 sm:h-8 px-3 text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-semibold gap-1.5 flex-1 sm:flex-initial min-w-0"
+                          className="h-10 sm:h-8 px-2.5 sm:px-3 text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-semibold gap-1 flex-1 sm:flex-initial min-w-0"
                         >
                           <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                           <span className="truncate">

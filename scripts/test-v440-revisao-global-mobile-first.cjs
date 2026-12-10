@@ -208,25 +208,34 @@ async function login(client) {
   const onLogin = await client.eval(`return location.pathname.includes('/auth') && Boolean(document.querySelector('input[type="password"]'));`);
   if (!onLogin) return;
   await client.send('Page.bringToFront');
-  await sleep(500);
+  await sleep(1000);
   await client.eval(`
-    const setNative = (el, val) => {
+    const setReactInput = (el, val) => {
       if (!el) return;
+      el.focus();
+      const tracker = el._valueTracker;
+      if (tracker) tracker.setValue('');
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
       setter.call(el, val);
       el.dispatchEvent(new Event('input', { bubbles: true }));
       el.dispatchEvent(new Event('change', { bubbles: true }));
     };
-    setNative(document.querySelector('input[type="email"]'), ${JSON.stringify(DEMO_EMAIL)});
-    setNative(document.querySelector('input[type="password"]'), ${JSON.stringify(DEMO_PASSWORD)});
+    setReactInput(document.querySelector('input[type="email"]'), ${JSON.stringify(DEMO_EMAIL)});
+    setReactInput(document.querySelector('input[type="password"]'), ${JSON.stringify(DEMO_PASSWORD)});
   `);
-  await sleep(250);
+  await sleep(300);
   await client.eval(`document.querySelector('button[type="submit"]')?.click();`);
-  await waitFor(
-    () => client.eval(`return !location.pathname.includes('/auth') && (document.body?.innerText?.length || 0) > 80;`),
-    25000,
-    'pós-login'
-  );
+  try {
+    await waitFor(
+      () => client.eval(`return !location.pathname.includes('/auth') && (document.body?.innerText?.length || 0) > 80;`),
+      25000,
+      'pós-login'
+    );
+  } catch (err) {
+    const diag = await client.eval(`return { url: location.href, emailVal: document.querySelector('input[type="email"]')?.value, passLen: document.querySelector('input[type="password"]')?.value?.length, body: (document.body?.innerText || '').slice(0, 400) };`);
+    console.error('DIAG LOGIN:', JSON.stringify(diag));
+    throw err;
+  }
   await sleep(1000);
 }
 
@@ -262,7 +271,7 @@ async function run() {
       const header = document.querySelector('[data-testid="cabecalho-paciente-compacto"]');
       const hRect = header ? header.getBoundingClientRect() : { height: 999 };
       const tablistVisivel = Array.from(document.querySelectorAll('[role="tablist"]')).some(t => t.offsetParent !== null);
-      const acoes = document.querySelectorAll('[data-testid="acoes-rapidas-paciente"] button').length;
+      const acoes = document.querySelectorAll('[data-testid="acoes-rapidas-paciente-v430"] button').length;
       const temSeletorSecoes = Boolean(document.querySelector('[data-testid="btn-seletor-secoes-mobile"]'));
       const overflowPx = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
       const bannerZ = (() => {
@@ -286,8 +295,16 @@ async function run() {
     // #02 — Novo Orçamento (iPhone 390px): 3 etapas mobile, 10 procedimentos fictícios, Ocultar valor total, zero sobreposição de cabeçalho + DEPOIS_02
     // -------------------------------------------------------------------------
     await mob.client.eval(`
-      const btnOrc = Array.from(document.querySelectorAll('[data-testid="acoes-rapidas-paciente"] button')).find(b => /or[cç]amento/i.test(b.textContent || ''));
-      if (btnOrc) btnOrc.click();
+      document.querySelector('[data-testid="acao-rapida-orcamento"]')?.click();
+    `);
+    await waitFor(
+      () => mob.client.eval(`return Boolean(Array.from(document.querySelectorAll('button')).find(b => /^novo$/i.test((b.textContent || '').trim())));`),
+      18000,
+      'botão Novo na aba Orçamentos'
+    );
+    await mob.client.eval(`
+      const btnNovo = Array.from(document.querySelectorAll('button')).find(b => /^novo$/i.test((b.textContent || '').trim()));
+      if (btnNovo) btnNovo.click();
     `);
     await waitFor(
       () => mob.client.eval(`return Boolean(document.querySelector('[data-testid="stepper-orcamento-mobile"]'));`),
@@ -311,7 +328,7 @@ async function run() {
       const toggleTxt = (toggleRow?.innerText || '').trim();
       const semMultiOp = !/multi-op/i.test(toggleTxt) && !/\\b(ativado|desativado)\\b/i.test(toggleTxt);
       const catalogoTxt = document.body.innerText || '';
-      const temProcedimentosFicticios = /10 pré-cadastrado|pré-cadastrados/i.test(catalogoTxt) && !/0 pré-cadastrado/i.test(catalogoTxt);
+      const temProcedimentosFicticios = /10 pré-cadastrado/i.test(catalogoTxt) && !/\\b0 pré-cadastrado/i.test(catalogoTxt);
       const overflowPx = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
       return {
         dlgTop: dlgRect ? Math.round(dlgRect.top) : -1,
@@ -338,29 +355,40 @@ async function run() {
 
     // #03 — Busca no catálogo + adição de item + avanço para Etapa 2 (Seletor compacto de forma de pagamento) + retorno à Etapa 1 preservando dados!
     await mob.client.eval(`
-      const inp = Array.from(document.querySelectorAll('[role="dialog"] input')).find(i => /buscar procedimento/i.test(i.placeholder || ''));
+      const trigger = Array.from(document.querySelectorAll('[role="dialog"] button')).find(b => /Digite o nome do procedimento/i.test(b.textContent || ''));
+      if (trigger) trigger.click();
+    `);
+    await sleep(300);
+    await mob.client.eval(`
+      const inp = Array.from(document.querySelectorAll('input')).find(i => /Digite o nome do procedimento|Buscar procedimento/i.test(i.placeholder || '') && i.offsetParent !== null);
       if (inp) {
+        inp.focus();
+        const tracker = inp._valueTracker;
+        if (tracker) tracker.setValue('');
         const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
         setter.call(inp, 'Clareamento');
         inp.dispatchEvent(new Event('input', { bubbles: true }));
       }
     `);
-    await sleep(350);
+    await sleep(400);
     const buscaProcOk = await mob.client.eval(`
-      const opt = Array.from(document.querySelectorAll('[role="dialog"] button')).find(b => /Clareamento Dental a Laser/i.test(b.textContent || ''));
+      const opt = Array.from(document.querySelectorAll('button, [role="option"], [cmdk-item]')).find(b => /Clareamento Dental a Laser/i.test(b.textContent || '') && b.offsetParent !== null);
       if (opt) { opt.click(); return true; }
       return false;
     `);
-    await sleep(300);
+    await sleep(350);
 
-    // Avança para Etapa 2
-    await mob.client.eval(`document.querySelector('[data-testid="stepper-etapa-2"]')?.click();`);
+    // Avança para Etapa 2 clicando no botão do stepper "2. Pagamento"
+    await mob.client.eval(`
+      const btn2 = Array.from(document.querySelectorAll('[data-testid="stepper-orcamento-mobile"] button')).find(b => /2\\. Pagamento/i.test(b.textContent || ''));
+      if (btn2) btn2.click();
+    `);
     await waitFor(
-      () => mob.client.eval(`return Boolean(document.querySelector('[data-testid="btn-trocar-modalidade"]'));`),
+      () => mob.client.eval(`const el = document.querySelector('[data-testid="btn-trocar-modalidade"]'); return Boolean(el && el.offsetParent !== null);`),
       10000,
-      'seletor compacto de formas de pagamento'
+      'seletor compacto de formas de pagamento visível'
     );
-    await sleep(450);
+    await sleep(500);
     await mob.client.screenshot(path.join(ARTIFACTS_DIR, 'evidencia_v440_DEPOIS_03_novo_orcamento_etapa2_iphone.png'));
 
     const etapa2Check = await mob.client.eval(`
@@ -378,10 +406,14 @@ async function run() {
     const listaFechouAposSelecao = await mob.client.eval(`return !document.querySelector('[data-testid="lista-modalidades-compacta"]');`);
 
     // Volta para Etapa 1 e confirma preservação do item adicionado!
-    await mob.client.eval(`document.querySelector('[data-testid="stepper-etapa-1"]')?.click();`);
-    await sleep(250);
+    await mob.client.eval(`
+      const btn1 = Array.from(document.querySelectorAll('[data-testid="stepper-orcamento-mobile"] button')).find(b => /1\\. Itens/i.test(b.textContent || ''));
+      if (btn1) btn1.click();
+    `);
+    await sleep(300);
     const preservouItem = await mob.client.eval(`
-      return Array.from(document.querySelectorAll('[role="dialog"] input')).some(i => /Clareamento Dental a Laser/i.test(i.value || ''));
+      return Array.from(document.querySelectorAll('[role="dialog"] input')).some(i => /Clareamento Dental a Laser/i.test(i.value || '')) ||
+        /Clareamento Dental a Laser/i.test(document.querySelector('[data-testid="secao-etapa-1-itens"]')?.innerText || '');
     `);
     // Fecha o modal de orçamento
     await mob.client.eval(`
@@ -401,6 +433,16 @@ async function run() {
     // #04 — Financeiro (iPhone 390px): KPIs compactos com escopo + Orçamentos Aprovados reconstruído + Checkbox 16x16 + Guarda 0 lançamentos (ORC 881fe701) + DEPOIS_04
     // -------------------------------------------------------------------------
     await mob.client.send('Page.navigate', { url: `${PREVIEW_URL}/financeiro` });
+    await waitFor(
+      () => mob.client.eval(`return Boolean(Array.from(document.querySelectorAll('[role="tab"]')).find(t => /or[cç]amentos/i.test(t.textContent || '')));`),
+      22000,
+      'aba Orçamentos no Financeiro'
+    );
+    await mob.client.eval(`
+      const tab = Array.from(document.querySelectorAll('[role="tab"]')).find(t => /or[cç]amentos/i.test(t.textContent || ''));
+      tab?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      tab?.click();
+    `);
     await waitFor(
       () => mob.client.eval(`return Boolean(document.querySelector('[data-testid="card-orcamento-aprovado-financeiro"]'));`),
       22000,
@@ -462,7 +504,8 @@ async function run() {
     await mob.client.eval(`window.scrollTo(0, 0);`);
     await sleep(300);
     const abriuFaturamento = await mob.client.eval(`
-      const card = Array.from(document.querySelectorAll('div, button')).find(el => /Vendas \\(Fechado\\)/i.test(el.textContent || '') && getComputedStyle(el).cursor === 'pointer');
+      const card = document.querySelector('[data-testid="card-kpi-vendas-fechadas"]') ||
+        Array.from(document.querySelectorAll('[title*="Total comercial"]')).find(el => /Vendas \\(fechado\\)/i.test(el.textContent || ''));
       if (card) { card.click(); return true; }
       return false;
     `);
