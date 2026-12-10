@@ -66,6 +66,14 @@ async function sha256Hex(input: string): Promise<string> {
     .join("");
 }
 
+function maskCpf(raw?: string | null): string | null {
+  const digits = String(raw || "").replace(/\D/g, "");
+  if (digits.length === 11) {
+    return `***.***.${digits.slice(6, 9)}-${digits.slice(9, 11)}`;
+  }
+  return raw ? String(raw) : null;
+}
+
 function sanitizePublicDocumento(row: any, identidadeVerificada: boolean) {
   const exigeVerificacao = Boolean(row.verificacao_identidade_hash);
   const nomePaciente = String(row.paciente_snapshot?.nome || row.paciente_nome || "Paciente");
@@ -109,6 +117,11 @@ function sanitizePublicDocumento(row: any, identidadeVerificada: boolean) {
     pacienteSnapshot: {
       nome: nomePaciente,
       primeiroNome,
+      cpfMascarado: maskCpf(row.paciente_snapshot?.cpf),
+      dataNascimento: row.paciente_snapshot?.dataNascimento || null,
+      telefone: row.paciente_snapshot?.telefone || null,
+      endereco: row.paciente_snapshot?.endereco || null,
+      email: row.paciente_snapshot?.email || null,
     },
     clinicaSnapshot: row.clinica_snapshot || {},
     procedimentosVinculados: Array.isArray(row.procedimentos_vinculados) ? row.procedimentos_vinculados : [],

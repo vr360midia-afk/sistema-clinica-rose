@@ -40,6 +40,7 @@ import {
   LABELS_STATUS_CENTRAL,
   construirUrlPublicaDocumentoCentral,
   montarMensagemWhatsAppCentral,
+  obterLabelStatusCentral,
   type DocumentoClinicoCentral,
   type GrupoDocumentoClinico,
   type StatusDocumentoCentral,
@@ -266,7 +267,7 @@ const PatientCentralDocumentosClinicos: React.FC<Props> = ({ paciente }) => {
                           {LABELS_GRUPO_DOCUMENTO[doc.grupo]}
                         </Badge>
                         <Badge className={`text-[11px] ${badgePorStatus(doc.status)}`}>
-                          {LABELS_STATUS_CENTRAL[doc.status]}
+                          {obterLabelStatusCentral(doc)}
                         </Badge>
                       </div>
                       <p className="text-sm font-medium text-foreground leading-snug">{doc.titulo}</p>
@@ -389,24 +390,31 @@ const PatientCentralDocumentosClinicos: React.FC<Props> = ({ paciente }) => {
                     </DropdownMenu>
                   </div>
 
-                  {/* Rastros reais verificáveis */}
+                  {/* Rastros reais verificáveis (datas separadas de profissional e paciente) */}
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+                    {doc.assinadoProfissionalEm && (
+                      <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
+                        <CheckCircle2 className="h-3 w-3" />
+                        Profissional assinou em {new Date(doc.assinadoProfissionalEm).toLocaleString('pt-BR')}
+                      </span>
+                    )}
                     {doc.compartilhadoWhatsappEm && (
                       <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
                         <Send className="h-3 w-3" />
-                        Compartilhado via WhatsApp em {new Date(doc.compartilhadoWhatsappEm).toLocaleString('pt-BR')}
+                        WhatsApp em {new Date(doc.compartilhadoWhatsappEm).toLocaleString('pt-BR')}
                       </span>
                     )}
                     {doc.visualizadoPacienteEm && (
                       <span className="inline-flex items-center gap-1 text-blue-700 dark:text-blue-400">
                         <Eye className="h-3 w-3" />
-                        Visualizado pelo paciente em {new Date(doc.visualizadoPacienteEm).toLocaleString('pt-BR')}
+                        Visualizado em {new Date(doc.visualizadoPacienteEm).toLocaleString('pt-BR')}
                       </span>
                     )}
                     {doc.assinadoPacienteEm && (
                       <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
                         <CheckCircle2 className="h-3 w-3" />
-                        Assinado por {doc.assinaturaPaciente?.assinanteNome}
+                        Paciente ({doc.assinaturaPaciente?.assinanteNome}) assinou em{' '}
+                        {new Date(doc.assinadoPacienteEm).toLocaleString('pt-BR')}
                       </span>
                     )}
                     {doc.status === 'recusa_registrada' && doc.recusaRegistro && (
@@ -448,7 +456,25 @@ const PatientCentralDocumentosClinicos: React.FC<Props> = ({ paciente }) => {
                           disabled={!linkPublico}
                         >
                           <MessageCircle className="h-3.5 w-3.5 mr-1.5" />
-                          WhatsApp
+                          {doc.compartilhadoWhatsappEm ? 'Reenviar WhatsApp' : 'Enviar pelo WhatsApp'}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-8 text-xs"
+                          disabled={ocupado}
+                          onClick={async () => {
+                            setOcupadoId(doc.id);
+                            try {
+                              await baixarCentralDocumentoClinicoPdf(doc);
+                            } finally {
+                              setOcupadoId(null);
+                            }
+                          }}
+                        >
+                          {ocupado ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <Download className="h-3.5 w-3.5 mr-1.5" />}
+                          PDF (Dra.)
                         </Button>
                         <Button
                           type="button"
@@ -460,7 +486,7 @@ const PatientCentralDocumentosClinicos: React.FC<Props> = ({ paciente }) => {
                             setModalOpen(true);
                           }}
                         >
-                          Assinar presencial / Opções
+                          Opções / Presencial
                         </Button>
                       </>
                     )}

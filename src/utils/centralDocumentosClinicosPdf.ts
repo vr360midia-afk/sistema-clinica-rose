@@ -2,6 +2,7 @@ import jsPDF from 'jspdf';
 import {
   LABELS_GRUPO_DOCUMENTO,
   LABELS_NIVEL_ASSINATURA,
+  parsearLinhasDocumentoClinico,
   type DocumentoClinicoCentral,
 } from '@/utils/centralDocumentosClinicosEngine';
 
@@ -108,10 +109,19 @@ export async function gerarCentralDocumentoClinicoPdf(
   pdf.text(tituloLines, pageW / 2, y, { align: 'center' });
   y += tituloLines.length * 5.8 + 3;
 
-  // Identificação comum (Paciente, Profissional, CRO, Data)
+  // Identificação comum (Paciente, Profissional, CRO, Data do procedimento, Emissão)
+  const dadosPacExtras = [
+    docData.pacienteSnapshot?.dataNascimento ? `Nasc.: ${docData.pacienteSnapshot.dataNascimento}` : '',
+    docData.pacienteSnapshot?.telefone ? `Tel.: ${docData.pacienteSnapshot.telefone}` : '',
+    docData.pacienteSnapshot?.endereco ? `End.: ${docData.pacienteSnapshot.endereco.slice(0, 52)}` : '',
+  ]
+    .filter(Boolean)
+    .join('  •  ');
+  const boxIdH = dadosPacExtras ? 27 : 22;
+
   pdf.setFillColor(253, 251, 247);
   pdf.setDrawColor(232, 222, 205);
-  pdf.roundedRect(marginX, y, contentW, 22, 2, 2, 'FD');
+  pdf.roundedRect(marginX, y, contentW, boxIdH, 2, 2, 'FD');
 
   pdf.setFont('helvetica', 'normal');
   pdf.setFontSize(8.5);
@@ -122,7 +132,7 @@ export async function gerarCentralDocumentoClinicoPdf(
   const profLinha = `Profissional: ${docData.profissionalNome}${docData.profissionalCro ? ` • ${docData.profissionalCro}` : ''}`;
   pdf.text(profLinha, marginX + 4, y + 12);
   if (docData.pacienteSnapshot?.cpf) {
-    pdf.text(`Identificação: ${docData.pacienteSnapshot.cpf}`, pageW - marginX - 4, y + 12, { align: 'right' });
+    pdf.text(`CPF: ${docData.pacienteSnapshot.cpf}`, pageW - marginX - 4, y + 12, { align: 'right' });
   }
   const extraLinha = [
     docData.dataProcedimento ? `Data do procedimento: ${formatarDataBR(docData.dataProcedimento)}` : '',
@@ -131,27 +141,33 @@ export async function gerarCentralDocumentoClinicoPdf(
     .filter(Boolean)
     .join('  |  ');
   if (extraLinha) pdf.text(extraLinha, marginX + 4, y + 18);
+  if (dadosPacExtras) {
+    pdf.setFontSize(7.6);
+    pdf.setTextColor(95, 85, 72);
+    pdf.text(dadosPacExtras, marginX + 4, y + 23.5);
+  }
 
-  y += 28;
+  y += boxIdH + 6;
 
-  // Corpo integral renderizado (zero {{...}} pendentes)
+  // Corpo integral renderizado (suporte fiel a títulos [Seção], listas • e **negrito**, zero {{...}} pendentes)
   pdf.setFont('helvetica', 'normal');
   pdf.setFontSize(9.5);
   pdf.setTextColor(38, 33, 28);
-  const paragrafos = String(docData.textoRenderizado || '').split('\n');
-  for (const par of paragrafos) {
-    const trimmed = par.trim();
-    if (!trimmed) {
+  const blocos = parsearLinhasDocumentoClinico(docData.textoRenderizado || '');
+  for (const bloco of blocos) {
+    if (bloco.tipo === 'vazia') {
       y += 2.5;
       continue;
     }
-    const isHeader = trimmed.startsWith('[') && trimmed.endsWith(']');
-    if (isHeader) {
+    const textoPlano = bloco.segmentos.map((s) => s.texto).join('');
+    const temNegritoTotal = bloco.segmentos.every((s) => s.negrito) && bloco.segmentos.length > 0;
+
+    if (bloco.tipo === 'titulo') {
       ensureSpace(9);
       pdf.setFont('helvetica', 'bold');
       pdf.setFontSize(10);
       pdf.setTextColor(120, 92, 46);
-      pdf.text(trimmed.slice(1, -1), marginX, y);
+      pdf.text(textoPlano, marginX, y);
       y += 5.5;
       pdf.setFont('helvetica', 'normal');
       pdf.setFontSize(9.5);
@@ -159,12 +175,16 @@ export async function gerarCentralDocumentoClinicoPdf(
       continue;
     }
 
-    const lines = pdf.splitTextToSize(trimmed, contentW);
+    const prefixo = bloco.tipo === 'lista' ? '• ' : '';
+    const indent = bloco.tipo === 'lista' ? 3.5 : 0;
+    pdf.setFont('helvetica', temNegritoTotal ? 'bold' : 'normal');
+    const lines = pdf.splitTextToSize(`${prefixo}${textoPlano}`, contentW - indent);
     for (const line of lines) {
       ensureSpace(5.5);
-      pdf.text(line, marginX, y);
+      pdf.text(line, marginX + indent, y);
       y += 4.8;
     }
+    pdf.setFont('helvetica', 'normal');
     y += 1.2;
   }
 

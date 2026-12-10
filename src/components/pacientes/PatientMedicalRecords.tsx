@@ -24,6 +24,7 @@ const PatientMedicalRecords = ({ patient }: PatientMedicalRecordsProps) => {
   const [prontuarioEmEdicao, setProntuarioEmEdicao] = useState<any>(null);
   const [orientacaoOpen, setOrientacaoOpen] = useState(false);
   const [centralDocOpen, setCentralDocOpen] = useState(false);
+  const [centralProntuarioVinculado, setCentralProntuarioVinculado] = useState<any>(null);
   const [orientacaoProcs, setOrientacaoProcs] = useState<ProcedimentoRealizadoItem[]>([]);
   const [orientacaoData, setOrientacaoData] = useState<string | undefined>(undefined);
   const [ultimoRegistroRealizado, setUltimoRegistroRealizado] = useState<{
@@ -231,6 +232,8 @@ const PatientMedicalRecords = ({ patient }: PatientMedicalRecordsProps) => {
                           origemId: prontuario.id,
                         }))
                       );
+                      setOrientacaoData(dataStr);
+                      setCentralProntuarioVinculado(prontuario);
                       setCentralDocOpen(true);
                     }}
                   >
@@ -330,9 +333,14 @@ const PatientMedicalRecords = ({ patient }: PatientMedicalRecordsProps) => {
       {centralDocOpen && (
         <CentralDocumentoClinicoModal
           open={centralDocOpen}
-          onOpenChange={setCentralDocOpen}
+          onOpenChange={(v) => {
+            setCentralDocOpen(v);
+            if (!v) setCentralProntuarioVinculado(null);
+          }}
           paciente={patient}
           procedimentosPreSelecionados={orientacaoProcs}
+          prontuarioVinculado={centralProntuarioVinculado}
+          dataProcedimentoInicial={orientacaoData}
         />
       )}
     </div>

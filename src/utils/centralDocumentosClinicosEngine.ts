@@ -122,8 +122,13 @@ export interface DocumentoClinicoCentral {
   pacienteSnapshot: {
     nome: string;
     cpf?: string;
+    rg?: string;
     telefone?: string;
+    email?: string;
+    endereco?: string;
     dataNascimento?: string;
+    representanteLegalNome?: string;
+    representanteLegalParentesco?: string;
   };
   exigeAssinaturaPaciente: boolean;
   permiteRecusaSemAssinatura: boolean;
@@ -183,12 +188,19 @@ export const LABELS_STATUS_CENTRAL: Record<StatusDocumentoCentral, string> = {
   rascunho: 'Rascunho',
   revisao_pendente: 'Revisão pendente',
   assinatura_profissional_pendente: 'Assinatura profissional pendente',
-  assinatura_paciente_pendente: 'Assinatura paciente pendente',
-  concluido: 'Concluído',
+  assinatura_paciente_pendente: 'Assinado pela profissional — Aguardando paciente',
+  concluido: 'Assinaturas concluídas',
   recusa_registrada: 'Recusa registrada',
   cancelado: 'Cancelado',
   substituido: 'Substituído',
 };
+
+export function obterLabelStatusCentral(doc: Pick<DocumentoClinicoCentral, 'status' | 'exigeAssinaturaPaciente'>): string {
+  if (doc.status === 'concluido' && doc.exigeAssinaturaPaciente === false) {
+    return 'Concluído (registro interno)';
+  }
+  return LABELS_STATUS_CENTRAL[doc.status] || doc.status;
+}
 
 export const LABELS_NIVEL_ASSINATURA: Record<NivelAssinaturaTecnico, string> = {
   simples_com_trilha_auditoria:
@@ -336,12 +348,9 @@ const DECLARACAO_POS_OFICIAL =
   'Declaro que recebi as orientações referentes ao atendimento e tive oportunidade de esclarecer dúvidas. Estou ciente da importância dos cuidados e retornos, e de que a recuperação varia individualmente. Comunicarei intercorrências e dificuldades. Este termo registra ciência e recebimento, não substitui consentimento prévio nem implica renúncia de direitos.';
 
 const CAMPOS_POS_BASE: CampoVariavelModelo[] = [
-  { chave: 'procedimentos_realizados', label: 'Procedimentos efetivamente realizados', obrigatorio: true, tipo: 'texto', origemAuto: 'procedimentos_realizados' },
-  { chave: 'data_procedimento', label: 'Data do procedimento', obrigatorio: true, tipo: 'data', origemAuto: 'data_procedimento' },
-  { chave: 'regiao_tratada', label: 'Elementos / região tratada', obrigatorio: true, tipo: 'texto', placeholder: 'Ex.: Região posterior inferior direita (elemento 48)' },
-  { chave: 'orientacoes_personalizadas', label: 'Orientações personalizadas adicionais (opcional)', obrigatorio: false, tipo: 'textarea', placeholder: 'Cuidados específicos individualizados para este paciente...' },
-  { chave: 'data_retorno', label: 'Data de retorno (opcional)', obrigatorio: false, tipo: 'data', origemAuto: 'data_retorno' },
-  { chave: 'telefone_clinica', label: 'Telefone / WhatsApp da clínica', obrigatorio: true, tipo: 'texto', origemAuto: 'telefone_clinica' },
+  { chave: 'procedimentos_realizados', label: 'Procedimentos efetivamente realizados', obrigatorio: true, tipo: 'texto', origemAuto: 'procedimentos_realizados', placeholder: 'Ex.: Cirurgia periodontal com intervenção óssea' },
+  { chave: 'regiao_tratada', label: 'Elementos dentários / região tratada', obrigatorio: true, tipo: 'texto', placeholder: 'Ex.: Elementos 23, 24 e 25' },
+  { chave: 'orientacoes_personalizadas', label: 'Orientações personalizadas adicionais', obrigatorio: false, tipo: 'textarea', placeholder: 'Cuidados específicos individualizados para este paciente...' },
 ];
 
 type ModeloInicialSeed = Omit<ModeloClinicoBiblioteca, 'id' | 'userId' | 'criadoEm' | 'atualizadoEm'>;
@@ -566,9 +575,9 @@ export const BIBLIOTECA_INICIAL_CENTRAL_V440: ModeloInicialSeed[] = [
     titulo: '27 • Complemento: Pós-Cirurgia Periodontal com Intervenção Óssea',
     palavrasChave: ['cirurgia periodontal', 'intervenção óssea', 'osteotomia', 'osteoplastia', 'aumento de coroa'],
     corpoEspecifico:
-      'Técnica cirúrgica efetivamente realizada e elementos: {{elementos_dentarios}} (confirmar nomenclatura clínica: osteotomia, osteoplastia ou outra técnica efetivamente realizada). Aplique os cuidados pós-gengivoplastia, individualizando higiene delicada, alimentação macia/não irritante, repouso, preservação das suturas e data de retorno. Não manipule a região; comunique piora progressiva, febre, secreção ou sangramento persistente. Sangramento intenso ou dificuldade respiratória exigem atendimento imediato.',
+      'Região / elementos dentários operados: {{elementos_dentarios}}.\nTécnica cirúrgica realizada: {{tecnica_cirurgica}}.\nAplique os cuidados pós-gengivoplastia, individualizando higiene delicada, alimentação macia/não irritante, repouso, preservação das suturas e data de retorno. Não manipule a região; comunique piora progressiva, febre, secreção ou sangramento persistente. Sangramento intenso ou dificuldade respiratória exigem atendimento imediato.',
     camposExtras: [
-      { chave: 'elementos_dentarios', label: 'Elementos dentários e técnica realizada', obrigatorio: true, tipo: 'texto', placeholder: 'Ex.: Elementos 13 ao 23 — osteoplastia estética' },
+      { chave: 'tecnica_cirurgica', label: 'Técnica cirúrgica realizada', obrigatorio: false, tipo: 'texto', placeholder: 'Ex.: Osteotomia / osteoplastia / aumento de coroa clínica' },
     ],
   }),
 
@@ -661,7 +670,6 @@ Nota ética: A ausência isolada a uma consulta não constitui abandono de trata
     blocoDeclaracao:
       'Ciente da comunicação de ausência e da disponibilidade da equipe para reagendamento e continuidade do atendimento.',
     camposVariaveis: [
-      { chave: 'data_consulta', label: 'Data da consulta com ausência', obrigatorio: true, tipo: 'data' },
       { chave: 'orientacoes_continuidade', label: 'Pendências e riscos individualizados', obrigatorio: true, tipo: 'textarea' },
       { chave: 'tentativas_contato', label: 'Registro interno de tentativas de contato', obrigatorio: true, tipo: 'textarea', placeholder: 'Ex.: WhatsApp em 10/12 às 14h30 e ligação às 16h00' },
     ],
@@ -695,11 +703,9 @@ Manifestação do(a) paciente: {{manifestacao_paciente}}`,
       'Declaro ciência das etapas clínicas concluídas, da avaliação final apresentada e dos cuidados de manutenção indicados. Este termo registra exclusivamente o encerramento das etapas acordadas, sem representar quitação irrestrita ou renúncia de direitos legais.',
     camposVariaveis: [
       { chave: 'procedimentos_realizados', label: 'Procedimentos concluídos', obrigatorio: true, tipo: 'textarea', origemAuto: 'procedimentos_realizados' },
-      { chave: 'data_conclusao', label: 'Data da conclusão', obrigatorio: true, tipo: 'data', origemAuto: 'data_emissao' },
       { chave: 'avaliacao_final', label: 'Avaliação clínica final', obrigatorio: true, tipo: 'textarea' },
       { chave: 'orientacoes_manutencao', label: 'Pendências e orientações de manutenção', obrigatorio: true, tipo: 'textarea' },
-      { chave: 'data_retorno', label: 'Próximo retorno recomendado (opcional)', obrigatorio: false, tipo: 'data', origemAuto: 'data_retorno' },
-      { chave: 'manifestacao_paciente', label: 'Manifestação do paciente (opcional)', obrigatorio: false, tipo: 'textarea' },
+      { chave: 'manifestacao_paciente', label: 'Manifestação do paciente', obrigatorio: false, tipo: 'textarea' },
     ],
     sugestoesRevisao: 'Não incluir cláusulas de quitação irrestrita nem exclusão de garantias legais.',
     exigeAssinaturaPaciente: true,
@@ -731,7 +737,6 @@ Próximo retorno sugerido: {{data_retorno}}`,
       { chave: 'tratamento', label: 'Tratamento em acompanhamento', obrigatorio: true, tipo: 'texto' },
       { chave: 'orientacoes_manutencao', label: 'Cuidados de manutenção', obrigatorio: true, tipo: 'textarea' },
       { chave: 'frequencia_retorno', label: 'Frequência individual de retorno', obrigatorio: true, tipo: 'texto', placeholder: 'Ex.: A cada 6 meses' },
-      { chave: 'data_retorno', label: 'Próximo retorno sugerido (opcional)', obrigatorio: false, tipo: 'data', origemAuto: 'data_retorno' },
     ],
     sugestoesRevisao: 'Ajustar frequência de manutenção ao risco periodontal/estético de cada paciente.',
     exigeAssinaturaPaciente: true,
@@ -763,10 +768,8 @@ Destinatário identificado: {{destinatario}}`,
       'Declaro o recebimento dos documentos clínicos acima identificados, sem renúncia a direitos.',
     camposVariaveis: [
       { chave: 'documentos_entregues', label: 'Documentos entregues', obrigatorio: true, tipo: 'textarea', placeholder: 'Liste exames, radiografias, cópias do prontuário, PDFs...' },
-      { chave: 'versoes_documentos', label: 'Versões / códigos (opcional)', obrigatorio: false, tipo: 'texto', placeholder: 'Ex.: v1, arquivo PDF assinado' },
-      { chave: 'data_entrega', label: 'Data da entrega', obrigatorio: true, tipo: 'data', origemAuto: 'data_emissao' },
       { chave: 'meio_entrega', label: 'Meio de entrega', obrigatorio: true, tipo: 'texto', placeholder: 'Ex.: Presencial impresso / WhatsApp / E-mail' },
-      { chave: 'destinatario', label: 'Destinatário identificado', obrigatorio: true, tipo: 'texto', origemAuto: 'nome_paciente' },
+      { chave: 'versoes_documentos', label: 'Versões / códigos', obrigatorio: false, tipo: 'texto', placeholder: 'Ex.: v1, arquivo PDF assinado' },
     ],
     sugestoesRevisao: 'Cumpre o direito de acesso e fornecimento de cópia ao paciente (Resolução CFO 118/2012, Art. 18, I).',
     exigeAssinaturaPaciente: true,
@@ -804,17 +807,16 @@ Plano de acompanhamento: {{plano_acompanhamento}}`,
     blocoDeclaracao:
       'Registro clínico interno de evolução e intercorrências assinado exclusivamente pela cirurgiã-dentista responsável, integrante do prontuário odontológico (guarda mínima de 20 anos — Lei 13.787/2018).',
     camposVariaveis: [
-      { chave: 'data_hora_atendimento', label: 'Data e hora do atendimento', obrigatorio: true, tipo: 'texto', placeholder: 'Ex.: 10/12/2026 às 14:30' },
       { chave: 'queixa', label: 'Queixa principal', obrigatorio: true, tipo: 'textarea' },
       { chave: 'avaliacao_clinica', label: 'Avaliação clínica', obrigatorio: true, tipo: 'textarea' },
       { chave: 'procedimentos_realizados', label: 'Procedimentos realizados', obrigatorio: true, tipo: 'textarea', origemAuto: 'procedimentos_realizados' },
-      { chave: 'regiao_tratada', label: 'Região / elementos', obrigatorio: true, tipo: 'texto' },
-      { chave: 'tecnicas_materiais', label: 'Técnicas e materiais (opcional)', obrigatorio: false, tipo: 'textarea' },
-      { chave: 'intercorrencias', label: 'Intercorrências (opcional)', obrigatorio: false, tipo: 'textarea', placeholder: 'Informe se houve intercorrência ou "Sem intercorrências"' },
+      { chave: 'regiao_tratada', label: 'Elementos dentários / região tratada', obrigatorio: true, tipo: 'texto', placeholder: 'Ex.: Elementos 23, 24 e 25' },
       { chave: 'condutas', label: 'Condutas adotadas', obrigatorio: true, tipo: 'textarea' },
-      { chave: 'orientacoes', label: 'Orientações fornecidas (opcional)', obrigatorio: false, tipo: 'textarea' },
-      { chave: 'documentos_vinculados', label: 'Prescrições e documentos vinculados (opcional)', obrigatorio: false, tipo: 'texto' },
       { chave: 'plano_acompanhamento', label: 'Plano de acompanhamento', obrigatorio: true, tipo: 'textarea' },
+      { chave: 'tecnicas_materiais', label: 'Técnicas e materiais', obrigatorio: false, tipo: 'textarea' },
+      { chave: 'intercorrencias', label: 'Intercorrências', obrigatorio: false, tipo: 'textarea', placeholder: 'Informe se houve intercorrência ou "Sem intercorrências"' },
+      { chave: 'orientacoes', label: 'Orientações fornecidas', obrigatorio: false, tipo: 'textarea' },
+      { chave: 'documentos_vinculados', label: 'Prescrições e documentos vinculados', obrigatorio: false, tipo: 'texto' },
     ],
     sugestoesRevisao: 'Registro interno cronológico obrigatório do prontuário (CFO 118/2012, Art. 17). Não exige assinatura do paciente.',
     exigeAssinaturaPaciente: false,
@@ -832,11 +834,232 @@ Plano de acompanhamento: {{plano_acompanhamento}}`,
 ];
 
 // =============================================================================
-// RESOLUÇÃO RIGOROSA DE VARIÁVEIS {{...}} (SEÇÃO E: BLOQUEAR OBRIGATÓRIOS, OCULTAR OPCIONAIS VAZIOS)
+// DEDUPLICAÇÃO GLOBAL DE CAMPOS + RESOLUÇÃO EM TEMPO REAL (6 CAMADAS V4.4.0)
+// Regra global: cada informação é preenchida APENAS UMA VEZ e reutilizada em todo o documento.
 // =============================================================================
+
+/**
+ * Chaves gerenciadas automaticamente pelo cabeçalho único ou pelos dados cadastrais
+ * (NUNCA devem aparecer duplicadas na seção de campos clínicos do modelo).
+ */
+export const CHAVES_CAMPOS_AUTOMATICOS_OU_UNICOS = new Set<string>([
+  'data_procedimento',
+  'data_retorno',
+  'data_emissao',
+  'data_conclusao',
+  'data_entrega',
+  'data_consulta',
+  'data_hora_atendimento',
+  'nome_paciente',
+  'identificacao_paciente',
+  'destinatario',
+  'nome_profissional',
+  'cro_profissional',
+  'nome_clinica',
+  'telefone_clinica',
+]);
+
+/**
+ * Deduplica e normaliza os campos clínicos exibidos no formulário.
+ * Garante compatibilidade mesmo com modelos já persistidos no banco antes da atualização.
+ */
+export function normalizarCamposClinicosModelo(
+  campos: CampoVariavelModelo[],
+  templates?: string[]
+): {
+  camposClinicos: CampoVariavelModelo[];
+  camposObrigatorios: CampoVariavelModelo[];
+  camposOpcionais: CampoVariavelModelo[];
+  usaDataRetorno: boolean;
+} {
+  const seen = new Set<string>();
+  const lista: CampoVariavelModelo[] = [];
+  const textoTodos = (templates || []).join('\n');
+  let usaDataRetorno = /\{\{\s*data_retorno\s*\}\}/.test(textoTodos);
+
+  const temRegiaoTratada = (campos || []).some((c) => c.chave === 'regiao_tratada');
+
+  for (const raw of campos || []) {
+    const chave = String(raw.chave || '').trim();
+    if (!chave) continue;
+    if (chave === 'data_retorno') {
+      usaDataRetorno = true;
+      continue;
+    }
+    if (CHAVES_CAMPOS_AUTOMATICOS_OU_UNICOS.has(chave)) {
+      continue;
+    }
+    // Unifica elementos_dentarios com regiao_tratada para evitar dois inputs sobrepostos no MOD-27
+    if (chave === 'elementos_dentarios' && temRegiaoTratada) {
+      continue;
+    }
+    if (seen.has(chave)) continue;
+    seen.add(chave);
+    const cleanLabel = raw.label.replace(/\s*\(opcional\)\s*$/i, '').trim();
+    lista.push({
+      ...raw,
+      chave,
+      label:
+        chave === 'regiao_tratada'
+          ? 'Elementos dentários / região tratada'
+          : cleanLabel,
+    });
+  }
+
+  return {
+    camposClinicos: lista,
+    camposObrigatorios: lista.filter((c) => c.obrigatorio),
+    camposOpcionais: lista.filter((c) => !c.obrigatorio),
+    usaDataRetorno,
+  };
+}
+
+/**
+ * Auditoria automatizada de duplicidade em todos os modelos da biblioteca.
+ */
+export function auditarDuplicidadeCamposBiblioteca(
+  modelos: Array<{ codigoCatalogo: string; camposVariaveis: CampoVariavelModelo[]; corpoTemplate?: string }> = BIBLIOTECA_INICIAL_CENTRAL_V440
+): {
+  totalModelosAuditados: number;
+  duplicidadesEncontradas: Array<{ codigoCatalogo: string; motivo: string }>;
+  aprovado: boolean;
+} {
+  const duplicidades: Array<{ codigoCatalogo: string; motivo: string }> = [];
+  for (const m of modelos) {
+    const chavesVistas = new Set<string>();
+    const chavesBrutas = (m.camposVariaveis || []).map((c) => c.chave);
+    for (const chave of chavesBrutas) {
+      if (chavesVistas.has(chave)) {
+        duplicidades.push({ codigoCatalogo: m.codigoCatalogo, motivo: `Chave repetida: ${chave}` });
+      }
+      chavesVistas.add(chave);
+      if (CHAVES_CAMPOS_AUTOMATICOS_OU_UNICOS.has(chave)) {
+        duplicidades.push({
+          codigoCatalogo: m.codigoCatalogo,
+          motivo: `Campo de cabeçalho/cadastro duplicado na seção clínica: ${chave}`,
+        });
+      }
+    }
+    if (chavesVistas.has('regiao_tratada') && chavesVistas.has('elementos_dentarios')) {
+      duplicidades.push({
+        codigoCatalogo: m.codigoCatalogo,
+        motivo: 'Sobreposição de campos regiao_tratada e elementos_dentarios',
+      });
+    }
+  }
+  return {
+    totalModelosAuditados: modelos.length,
+    duplicidadesEncontradas: duplicidades,
+    aprovado: duplicidades.length === 0,
+  };
+}
+
+/**
+ * Expande aliases coerentes para que uma informação preenchida UMA ÚNICA VEZ
+ * alimente automaticamente todas as variáveis correspondentes em qualquer modelo.
+ */
+export function expandirAliasesValoresDocumento(
+  valores: Record<string, string | null | undefined>
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(valores || {})) {
+    if (k.startsWith('__')) continue;
+    out[k] = String(v ?? '').trim();
+  }
+
+  const dataProc = out.data_procedimento || '';
+  if (dataProc) {
+    if (!out.data_conclusao) out.data_conclusao = dataProc;
+    if (!out.data_entrega) out.data_entrega = dataProc;
+    if (!out.data_consulta) out.data_consulta = dataProc;
+    if (!out.data_hora_atendimento) out.data_hora_atendimento = dataProc;
+  }
+
+  // Reaproveitamento bidirecional entre regiao_tratada e elementos_dentarios (MOD-27 e derivados)
+  if (out.regiao_tratada && !out.elementos_dentarios) {
+    out.elementos_dentarios = out.regiao_tratada;
+  } else if (out.elementos_dentarios && !out.regiao_tratada) {
+    out.regiao_tratada = out.elementos_dentarios;
+  }
+
+  if (out.nome_paciente && !out.destinatario) {
+    out.destinatario = out.nome_paciente;
+  }
+
+  if (out.procedimentos_realizados && !out.procedimento_proposto) {
+    out.procedimento_proposto = out.procedimentos_realizados;
+  }
+  if (out.procedimentos_realizados && !out.tratamento) {
+    out.tratamento = out.procedimentos_realizados;
+  }
+
+  return out;
+}
+
+/**
+ * Extrai dados clínicos reais de um prontuário vinculado, sem inventar informações.
+ */
+export function extrairDadosClinicosDeProntuario(prontuario?: {
+  data?: Date | string | null;
+  queixaPrincipal?: string | null;
+  exameClinico?: string | null;
+  diagnostico?: string | null;
+  planoTratamento?: string | null;
+  procedimentosRealizados?: string[] | null;
+  observacoes?: string | null;
+  restauracoesPreexistentes?: { dentesEnvolvidos?: string | null } | null;
+} | null): {
+  dataProcedimentoIso?: string;
+  valoresIniciais: Record<string, string>;
+} {
+  if (!prontuario) return { valoresIniciais: {} };
+
+  const valoresIniciais: Record<string, string> = {};
+  let dataProcedimentoIso: string | undefined;
+
+  if (prontuario.data) {
+    const dt = new Date(prontuario.data);
+    if (!Number.isNaN(dt.getTime())) {
+      dataProcedimentoIso = dt.toISOString().split('T')[0];
+      const [y, m, d] = dataProcedimentoIso.split('-');
+      const dataBr = `${d}/${m}/${y}`;
+      const horaBr = dt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+      valoresIniciais.data_procedimento = dataBr;
+      valoresIniciais.data_hora_atendimento = horaBr && horaBr !== '00:00' ? `${dataBr} às ${horaBr}` : dataBr;
+    }
+  }
+
+  if (prontuario.queixaPrincipal?.trim()) {
+    valoresIniciais.queixa = prontuario.queixaPrincipal.trim();
+  }
+  if (prontuario.exameClinico?.trim()) {
+    valoresIniciais.avaliacao_clinica = prontuario.exameClinico.trim();
+  }
+  if (prontuario.diagnostico?.trim()) {
+    valoresIniciais.diagnostico = prontuario.diagnostico.trim();
+  }
+  if (prontuario.planoTratamento?.trim()) {
+    valoresIniciais.plano_acompanhamento = prontuario.planoTratamento.trim();
+  }
+  if (Array.isArray(prontuario.procedimentosRealizados) && prontuario.procedimentosRealizados.length > 0) {
+    const lista = prontuario.procedimentosRealizados.map((p) => String(p).trim()).filter(Boolean);
+    if (lista.length > 0) {
+      valoresIniciais.procedimentos_realizados = lista.join(', ');
+    }
+  }
+  if (prontuario.observacoes?.trim()) {
+    valoresIniciais.orientacoes = prontuario.observacoes.trim();
+  }
+  if (prontuario.restauracoesPreexistentes?.dentesEnvolvidos?.trim()) {
+    valoresIniciais.regiao_tratada = prontuario.restauracoesPreexistentes.dentesEnvolvidos.trim();
+  }
+
+  return { dataProcedimentoIso, valoresIniciais };
+}
 
 export interface ResultadoResolucaoVariaveis {
   textoRenderizado: string;
+  textoAoVivoSemPlaceholdersBrutos: string;
   camposObrigatoriosFaltantes: CampoVariavelModelo[];
   variaveisNaoResolvidas: string[];
   prontoParaEmissao: boolean;
@@ -846,72 +1069,212 @@ export function resolverVariaveisDocumento(params: {
   template: string;
   camposVariaveis: CampoVariavelModelo[];
   valores: Record<string, string | null | undefined>;
+  textoPersonalizadoManual?: string | null;
 }): ResultadoResolucaoVariaveis {
+  const valoresExpandidos = expandirAliasesValoresDocumento(params.valores);
+  const { camposClinicos } = normalizarCamposClinicosModelo(params.camposVariaveis || [], [params.template]);
   const mapaObrigatorios = new Map<string, CampoVariavelModelo>();
   for (const c of params.camposVariaveis || []) {
     mapaObrigatorios.set(c.chave, c);
   }
+  for (const c of camposClinicos) {
+    mapaObrigatorios.set(c.chave, c);
+  }
 
   const faltantes: CampoVariavelModelo[] = [];
-  for (const campo of params.camposVariaveis || []) {
-    const val = String(params.valores?.[campo.chave] ?? '').trim();
+  for (const campo of camposClinicos) {
+    const val = String(valoresExpandidos[campo.chave] ?? '').trim();
     if (campo.obrigatorio && !val) {
       faltantes.push(campo);
     }
   }
 
-  // Processa linha a linha: se uma linha contiver apenas placeholders OPCIONAIS vazios, oculta a linha inteira!
+  // Processa linha a linha:
+  // - Campos preenchidos são substituídos imediatamente
+  // - Linhas com apenas opcionais vazios são ocultadas
+  // - Campos obrigatórios vazios no texto ao vivo exibem marcador legível [Preencher: Label] (ZERO {{...}} brutos!)
   const linhas = String(params.template || '').split('\n');
   const linhasRenderizadas: string[] = [];
+  const linhasAoVivo: string[] = [];
 
   for (const linha of linhas) {
     const placeholders = Array.from(linha.matchAll(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g));
     if (placeholders.length === 0) {
       linhasRenderizadas.push(linha);
+      linhasAoVivo.push(linha);
       continue;
     }
 
     let todosOpcionaisVazios = true;
     let linhaOut = linha;
+    let linhaLive = linha;
 
     for (const match of placeholders) {
       const chave = match[1];
-      const val = String(params.valores?.[chave] ?? '').trim();
+      const val = String(valoresExpandidos[chave] ?? '').trim();
       const def = mapaObrigatorios.get(chave);
       if (val) {
         todosOpcionaisVazios = false;
         linhaOut = linhaOut.replace(match[0], val);
+        linhaLive = linhaLive.replace(match[0], val);
       } else if (def && !def.obrigatorio) {
         linhaOut = linhaOut.replace(match[0], '');
+        linhaLive = linhaLive.replace(match[0], '');
       } else if (!def) {
-        // Variável opcional não listada no schema: omite se vazia
         linhaOut = linhaOut.replace(match[0], '');
+        linhaLive = linhaLive.replace(match[0], '');
       } else {
         todosOpcionaisVazios = false;
+        const rotulo = def.label.replace(/\s*\(opcional\)\s*$/i, '').trim();
+        linhaLive = linhaLive.replace(match[0], `[Preencher: ${rotulo}]`);
       }
     }
 
     if (todosOpcionaisVazios) {
-      // Oculta completamente linhas cujo único valor dinâmico era opcional vazio (ex.: "Retorno previsto: ")
       continue;
     }
 
-    // Limpa separadores pendentes no fim da linha (ex.: " — Região: ")
     const limpa = linhaOut.replace(/\s+[—\-|:]\s*$/, '').trimEnd();
     if (limpa.trim()) {
       linhasRenderizadas.push(limpa);
     }
+    const limpaLive = linhaLive.replace(/\s+[—\-|:]\s*$/, '').trimEnd();
+    if (limpaLive.trim()) {
+      linhasAoVivo.push(limpaLive);
+    }
   }
 
-  const textoRenderizado = linhasRenderizadas.join('\n').replace(/\n{3,}/g, '\n\n').trim();
-  const restantes = Array.from(textoRenderizado.matchAll(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g)).map((m) => m[1]);
+  const textoBaseAuto = linhasRenderizadas.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  const textoLiveAuto = linhasAoVivo.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+
+  // Se houver personalização manual ativa, usa-a como fonte do texto final (ainda validando zero {{...}} e obrigatórios)
+  const textoFinal =
+    typeof params.textoPersonalizadoManual === 'string' && params.textoPersonalizadoManual.trim().length > 0
+      ? params.textoPersonalizadoManual.trim()
+      : textoBaseAuto;
+
+  const restantes = Array.from(textoFinal.matchAll(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g)).map((m) => m[1]);
+  const marcadoresPendentes = Array.from(textoFinal.matchAll(/\[Preencher:\s*([^\]]+)\]/g)).map((m) => m[1]);
 
   return {
-    textoRenderizado,
+    textoRenderizado: textoFinal,
+    textoAoVivoSemPlaceholdersBrutos:
+      typeof params.textoPersonalizadoManual === 'string' && params.textoPersonalizadoManual.trim().length > 0
+        ? params.textoPersonalizadoManual
+        : textoLiveAuto,
     camposObrigatoriosFaltantes: faltantes,
-    variaveisNaoResolvidas: Array.from(new Set(restantes)),
-    prontoParaEmissao: faltantes.length === 0 && restantes.length === 0,
+    variaveisNaoResolvidas: Array.from(new Set([...restantes, ...marcadoresPendentes])),
+    prontoParaEmissao:
+      faltantes.length === 0 && restantes.length === 0 && marcadoresPendentes.length === 0 && textoFinal.length > 0,
   };
+}
+
+export interface ResultadoSincronizacaoManual {
+  textoAtualizado: string;
+  conflito: boolean;
+  conflitoInfo?: {
+    campoLabel: string;
+    valorNovo: string;
+    textoSugeridoPeloModelo: string;
+  };
+}
+
+/**
+ * Sincroniza uma alteração de campo clínico com um texto que já recebeu edições manuais da profissional.
+ * - Se conseguir atualizar cirurgicamente o trecho do campo sem tocar nas demais edições manuais, faz sem conflito.
+ * - Se a profissional reescreveu ou removeu aquele trecho, PRESERVA a edição manual e sinaliza conflito para escolha explícita.
+ */
+export function sincronizarCampoComTextoManual(params: {
+  textoManualAtual: string;
+  campoLabel: string;
+  valorAnterior: string;
+  valorNovo: string;
+  textoAutoNovo: string;
+}): ResultadoSincronizacaoManual {
+  const atual = params.textoManualAtual;
+  const anterior = params.valorAnterior.trim();
+  const novo = params.valorNovo.trim();
+  const marcador = `[Preencher: ${params.campoLabel.replace(/\s*\(opcional\)\s*$/i, '').trim()}]`;
+
+  if (anterior && atual.includes(anterior)) {
+    const substituto = novo || marcador;
+    return {
+      textoAtualizado: atual.split(anterior).join(substituto),
+      conflito: false,
+    };
+  }
+
+  if (atual.includes(marcador)) {
+    const substituto = novo || marcador;
+    return {
+      textoAtualizado: atual.split(marcador).join(substituto),
+      conflito: false,
+    };
+  }
+
+  // A profissional editou manualmente o trecho correspondente: preservar edição manual e oferecer escolha!
+  return {
+    textoAtualizado: atual,
+    conflito: true,
+    conflitoInfo: {
+      campoLabel: params.campoLabel,
+      valorNovo: novo,
+      textoSugeridoPeloModelo: params.textoAutoNovo,
+    },
+  };
+}
+
+export interface BlocoLinhaFormatada {
+  tipo: 'vazia' | 'titulo' | 'lista' | 'paragrafo';
+  segmentos: Array<{ texto: string; negrito: boolean }>;
+}
+
+/**
+ * Parser seguro para renderizar **negrito**, listas (• / -) e títulos [Seção]
+ * de forma idêntica na prévia, na página pública e no PDF (zero HTML inseguro).
+ */
+export function parsearLinhasDocumentoClinico(texto: string): BlocoLinhaFormatada[] {
+  const parseSegmentos = (str: string): Array<{ texto: string; negrito: boolean }> => {
+    const partes: Array<{ texto: string; negrito: boolean }> = [];
+    const regex = /\*\*([^*]+)\*\*/g;
+    let last = 0;
+    let m: RegExpExecArray | null;
+    while ((m = regex.exec(str)) !== null) {
+      if (m.index > last) {
+        partes.push({ texto: str.slice(last, m.index), negrito: false });
+      }
+      partes.push({ texto: m[1], negrito: true });
+      last = m.index + m[0].length;
+    }
+    if (last < str.length) {
+      partes.push({ texto: str.slice(last), negrito: false });
+    }
+    return partes.length > 0 ? partes : [{ texto: str, negrito: false }];
+  };
+
+  return String(texto || '')
+    .split('\n')
+    .map((linha) => {
+      const trimmed = linha.trim();
+      if (!trimmed) return { tipo: 'vazia' as const, segmentos: [] };
+      if (trimmed.startsWith('[') && trimmed.endsWith(']') && trimmed.length > 2) {
+        return {
+          tipo: 'titulo' as const,
+          segmentos: [{ texto: trimmed.slice(1, -1), negrito: true }],
+        };
+      }
+      if (/^(?:[•●▪]\s+|-\s+)/.test(trimmed)) {
+        const conteudo = trimmed.replace(/^(?:[•●▪]\s+|-\s+)/, '');
+        return {
+          tipo: 'lista' as const,
+          segmentos: parseSegmentos(conteudo),
+        };
+      }
+      return {
+        tipo: 'paragrafo' as const,
+        segmentos: parseSegmentos(trimmed),
+      };
+    });
 }
 
 /**
@@ -934,11 +1297,12 @@ export function combinarModelosBiblioteca(modelos: ModeloClinicoBiblioteca[]): {
     };
   }
   if (modelos.length === 1) {
+    const norm = normalizarCamposClinicosModelo(modelos[0].camposVariaveis || [], [modelos[0].corpoTemplate]);
     return {
       tituloCombinado: modelos[0].titulo,
       corpoCombinado: modelos[0].corpoTemplate,
       declaracaoCombinada: modelos[0].blocoDeclaracao,
-      camposVariaveisCombinados: modelos[0].camposVariaveis || [],
+      camposVariaveisCombinados: norm.camposClinicos,
       conflitosDetectados: [],
     };
   }
@@ -1012,11 +1376,16 @@ export function combinarModelosBiblioteca(modelos: ModeloClinicoBiblioteca[]): {
 
   const declaracoesUnicas = Array.from(new Set(modelos.map((m) => m.blocoDeclaracao.trim()).filter(Boolean)));
 
+  const normComb = normalizarCamposClinicosModelo(
+    Array.from(camposMap.values()),
+    modelos.map((m) => m.corpoTemplate)
+  );
+
   return {
     tituloCombinado: modelos.map((m) => m.titulo.replace(/^\d+\s*•\s*/, '')).join(' + '),
     corpoCombinado: secoesCorpo.join('\n\n'),
     declaracaoCombinada: declaracoesUnicas.join('\n\n'),
-    camposVariaveisCombinados: Array.from(camposMap.values()),
+    camposVariaveisCombinados: normComb.camposClinicos,
     conflitosDetectados: conflitos,
   };
 }
