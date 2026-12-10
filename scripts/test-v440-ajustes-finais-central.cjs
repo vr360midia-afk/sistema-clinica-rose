@@ -182,6 +182,23 @@ class CDPClient {
       return true;
     `);
   }
+  async clickByText(regexStr, onlyTab = false) {
+    const rect = await this.eval(`
+      const re = new RegExp(${JSON.stringify(regexStr)}, 'i');
+      const sel = ${JSON.stringify(onlyTab ? '[role="tab"]' : 'button, [role="tab"]')};
+      const el = Array.from(document.querySelectorAll(sel)).find(b => b.offsetParent !== null && re.test((b.textContent || '').trim()));
+      if (!el) return null;
+      el.scrollIntoView({ block: 'center', inline: 'center' });
+      const r = el.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2, text: el.textContent };
+    `);
+    if (!rect) return false;
+    await sleep(150);
+    await this.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: rect.x, y: rect.y, button: 'left', clickCount: 1 });
+    await sleep(60);
+    await this.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: rect.x, y: rect.y, button: 'left', clickCount: 1 });
+    return true;
+  }
   async drawSignatureAndConfirm() {
     const rect = await this.eval(`
       const canvases = Array.from(document.querySelectorAll('canvas'));
@@ -319,24 +336,38 @@ async function main() {
     })
     .eq('id', DEMO_PATIENT_ID);
 
-  // Criar prontuário fictício com "Cirurgia periodontal com intervenção óssea" em 2026-12-09
+  // Garantir prontuário fictício com "Cirurgia periodontal com intervenção óssea" em 2026-12-09 (idempotente)
   const dataAtendimentoIso = '2026-12-09';
-  const { data: prontCriado, error: prontErr } = await adminSb
+  const { data: prontExistente } = await adminSb
     .from('prontuarios')
-    .insert({
-      user_id: DEMO_USER_ID,
-      paciente_id: DEMO_PATIENT_ID,
-      data: '2026-12-09T14:30:00.000Z',
-      queixa_principal: 'Sorriso gengival e necessidade de recontorno ósseo nos elementos 23, 24 e 25 (Teste Fictício)',
-      historia_doenca: 'Avaliação periodontal prévia sem comorbidades relevantes.',
-      exame_clinico: 'Margem gengival assimétrica em elementos 23, 24 e 25 com sondagem dentro da normalidade.',
-      diagnostico: 'Erupção passiva alterada em elementos 23, 24 e 25',
-      plano_tratamento: 'Retorno em 7 dias para remoção de sutura e avaliação cicatricial.',
-      procedimentos_realizados: ['Cirurgia periodontal com intervenção óssea'],
-      observacoes: 'Osteoplastia realizada nos elementos 23, 24 e 25 sem intercorrências.',
-    })
     .select('id, data, procedimentos_realizados')
-    .single();
+    .eq('paciente_id', DEMO_PATIENT_ID)
+    .ilike('queixa_principal', '%recontorno ósseo nos elementos 23, 24 e 25%')
+    .limit(1)
+    .maybeSingle();
+
+  let prontCriado = prontExistente;
+  let prontErr = null;
+  if (!prontCriado) {
+    const ins = await adminSb
+      .from('prontuarios')
+      .insert({
+        user_id: DEMO_USER_ID,
+        paciente_id: DEMO_PATIENT_ID,
+        data: '2026-12-09T14:30:00.000Z',
+        queixa_principal: 'Sorriso gengival e necessidade de recontorno ósseo nos elementos 23, 24 e 25 (Teste Fictício)',
+        historia_doenca: 'Avaliação periodontal prévia sem comorbidades relevantes.',
+        exame_clinico: 'Margem gengival assimétrica em elementos 23, 24 e 25 com sondagem dentro da normalidade.',
+        diagnostico: 'Erupção passiva alterada em elementos 23, 24 e 25',
+        plano_tratamento: 'Retorno em 7 dias para remoção de sutura e avaliação cicatricial.',
+        procedimentos_realizados: ['Cirurgia periodontal com intervenção óssea'],
+        observacoes: 'Osteoplastia realizada nos elementos 23, 24 e 25 sem intercorrências.',
+      })
+      .select('id, data, procedimentos_realizados')
+      .single();
+    prontCriado = ins.data;
+    prontErr = ins.error;
+  }
   assert(
     4,
     'Atendimento/Prontuário fictício criado em Homologação (Cirurgia periodontal com intervenção óssea)',
@@ -373,34 +404,29 @@ async function main() {
     await cdp.send('Network.enable');
     await cdp.setViewport(1440, 960, false);
 
-    // Login na conta demo de Homologação
-    await cdp.navigate(`${PREVIEW_URL}/login`, 3500);
+    // Login na conta demo de Homologação (/auth)
+    await cdp.navigate(`${PREVIEW_URL}/auth`, 3500);
     await cdp.setReactInput('input[type="email"]', DEMO_EMAIL);
     await cdp.setReactInput('input[type="password"]', DEMO_PASSWORD);
-    await cdp.eval(`
-      const btn = Array.from(document.querySelectorAll('button')).find(b => /entrar|acessar/i.test(b.textContent || ''));
-      if (btn) btn.click();
-    `);
-    await sleep(4500);
+    await sleep(300);
+    await cdp.eval(`document.querySelector('button[type="submit"]')?.click();`);
+    await sleep(5000);
 
-    // Navegar para ficha do paciente -> Prontuários -> abrir Central a partir do prontuário recém-criado
-    await cdp.navigate(`${PREVIEW_URL}/pacientes/${DEMO_PATIENT_ID}`, 4500);
-    await cdp.eval(`
-      const btns = Array.from(document.querySelectorAll('button, [role="tab"]'));
-      const tab = btns.find(b => /prontu[aá]rio/i.test((b.textContent || '').trim()));
-      if (tab) tab.click();
-    `);
-    await sleep(2500);
+    // Navegar para ficha do paciente (/pacientes?id=...) -> Prontuários (clique real CDP em Radix Tab!) -> abrir Central
+    await cdp.navigate(`${PREVIEW_URL}/pacientes?id=${DEMO_PATIENT_ID}`, 5000);
+    await cdp.clickByText('^prontu[aá]rios$', true);
+    await sleep(3000);
 
     // Clicar em "TCLE / Evolução / Termos" no prontuário de Cirurgia periodontal com intervenção óssea
     const abriuDoProntuario = await cdp.eval(`
       const cards = Array.from(document.querySelectorAll('[class*="card"], div')).filter(d =>
+        d.offsetParent !== null &&
         (d.textContent || '').includes('Cirurgia periodontal com intervenção óssea') &&
         (d.textContent || '').includes('TCLE / Evolução / Termos')
       );
       const card = cards[cards.length - 1];
       if (!card) return false;
-      const btn = Array.from(card.querySelectorAll('button')).find(b => /TCLE \/ Evolução \/ Termos/i.test(b.textContent || ''));
+      const btn = Array.from(card.querySelectorAll('button')).find(b => (b.textContent || '').includes('TCLE / Evolução / Termos'));
       if (!btn) return false;
       btn.click();
       return true;
@@ -409,7 +435,7 @@ async function main() {
 
     // Etapa 1: buscar MOD-27 e selecionar
     await cdp.setReactInput('[data-testid="central-busca-modelo"]', 'MOD-27');
-    await sleep(500);
+    await sleep(800);
     const selMod27 = await cdp.eval(`
       const btn = document.querySelector('[data-testid="central-select-modelo-MOD-27"]');
       if (!btn) return false;
@@ -520,7 +546,7 @@ async function main() {
       document.querySelector('[data-testid="central-btn-expandir-editor"]')?.click();
     `);
     await sleep(400);
-    const telaCheiaAbriu = await cdp.eval(`Boolean(document.querySelector('[data-testid="central-editor-tela-cheia"]'))`);
+    const telaCheiaAbriu = await cdp.eval(`return Boolean(document.querySelector('[data-testid="central-editor-tela-cheia"]'));`);
     await cdp.eval(`
       const btn = Array.from(document.querySelectorAll('button')).find(b => /fechar tela cheia/i.test(b.textContent || ''));
       if (btn) btn.click();
@@ -528,7 +554,7 @@ async function main() {
     await sleep(300);
 
     // Personalizar texto manualmente com negrito e lista
-    const textoAtualAntesManual = await cdp.eval(`document.querySelector('[data-testid="central-texto-integral"]')?.value || ''`);
+    const textoAtualAntesManual = await cdp.eval(`return document.querySelector('[data-testid="central-texto-integral"]')?.value || '';`);
     const notaPersonalizada = '\n• **Cuidado exclusivo Dra. Rosângela: compressa fria externa nas primeiras 24 horas nos elementos 23, 24 e 25.**';
     await cdp.setReactInput('[data-testid="central-texto-integral"]', textoAtualAntesManual + notaPersonalizada);
     await sleep(300);
@@ -547,7 +573,7 @@ async function main() {
     // Testar botão Restaurar com confirmação (abre alerta, cancela para manter a personalização!)
     await cdp.eval(`document.querySelector('[data-testid="central-btn-restaurar-modelo"]')?.click();`);
     await sleep(300);
-    const confirmacaoRestaurarAbriu = await cdp.eval(`Boolean(document.querySelector('[data-testid="central-confirmar-restauracao"]'))`);
+    const confirmacaoRestaurarAbriu = await cdp.eval(`return Boolean(document.querySelector('[data-testid="central-confirmar-restauracao"]'));`);
     await cdp.eval(`
       const box = document.querySelector('[data-testid="central-confirmar-restauracao"]');
       const cancelar = box && Array.from(box.querySelectorAll('button')).find(b => /cancelar/i.test(b.textContent || ''));
@@ -574,13 +600,9 @@ async function main() {
     `);
     await sleep(1000);
 
-    // Ir para aba Central Clínica e reabrir o rascunho recém-salvo
-    await cdp.eval(`
-      const btns = Array.from(document.querySelectorAll('button, [role="tab"]'));
-      const tab = btns.find(b => /documentos|central/i.test((b.textContent || '').trim()));
-      if (tab) tab.click();
-    `);
-    await sleep(2200);
+    // Ir para aba Central Clínica (clique real CDP em Radix Tab!) e reabrir o rascunho recém-salvo
+    await cdp.clickByText('^central cl[ií]nica$', true);
+    await sleep(2500);
     await cdp.eval(`
       const btn = Array.from(document.querySelectorAll('button')).find(b => /revisar e assinar/i.test(b.textContent || ''));
       if (btn) btn.click();
@@ -795,10 +817,10 @@ async function main() {
     // 5. Validar responsividade iPad/Tablet (768x1024) e Desktop (1440x900)
     await cdp.setViewport(768, 1024, false);
     await sleep(800);
-    const overflowTablet = await cdp.eval(`Math.max(0, document.documentElement.scrollWidth - window.innerWidth)`);
+    const overflowTablet = await cdp.eval(`return Math.max(0, document.documentElement.scrollWidth - window.innerWidth);`);
     await cdp.setViewport(1440, 900, false);
     await sleep(600);
-    const overflowDesktop = await cdp.eval(`Math.max(0, document.documentElement.scrollWidth - window.innerWidth)`);
+    const overflowDesktop = await cdp.eval(`return Math.max(0, document.documentElement.scrollWidth - window.innerWidth);`);
     assert(
       14,
       'Responsividade multi-dispositivo (iPhone 390px, iPad 768px, Desktop 1440px)',
