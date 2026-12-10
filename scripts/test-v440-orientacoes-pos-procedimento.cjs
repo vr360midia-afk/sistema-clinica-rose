@@ -1114,11 +1114,14 @@ async function main() {
         if (opt) opt.click();
       `);
       await waitFor(
-        () => iphone.cdp.eval(`return Boolean(document.querySelector('[data-testid="patient-orientacoes-pos"]'));`),
-        15000,
-        'histórico orientações mobile'
+        () =>
+          iphone.cdp.eval(
+            `return Boolean(document.querySelector('[data-testid="card-orientacao-' + ${JSON.stringify(codDemoParaAssinarE2E)} + '"]'));`
+          ),
+        20000,
+        'cards do histórico de orientações mobile carregados'
       );
-      await sleep(900);
+      await sleep(400);
 
       const mobAdminCheck = await iphone.cdp.eval(`
         const overflow = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
