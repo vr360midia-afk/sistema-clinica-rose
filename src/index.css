@@ -128,13 +128,24 @@
     @apply min-h-[44px] sm:min-h-[40px];
   }
 
+  /* Protege rigorosamente proporções de switches e checkboxes (Radix e nativos) */
+  [role="checkbox"],
+  [role="switch"],
+  input[type="checkbox"],
+  input[type="radio"] {
+    min-height: 0 !important;
+    min-width: 0 !important;
+  }
+
   /* Melhorar espaçamento de cards */
   .card {
     @apply p-4 sm:p-6;
   }
 
-  /* Garantir que inputs sejam responsivos */
-  input, textarea, select {
+  /* Garantir que inputs textuais sejam responsivos sem deformar checkbox/radio */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+  textarea,
+  select {
     @apply w-full min-h-[44px] sm:min-h-[40px];
   }
 }

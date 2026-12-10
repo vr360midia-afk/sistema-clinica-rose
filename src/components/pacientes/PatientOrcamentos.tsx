@@ -239,6 +239,7 @@ const PatientOrcamentos = ({ patient }: Props) => {
   const [modalExcluirOpen, setModalExcluirOpen] = useState(false);
   const [orcamentoParaExcluir, setOrcamentoParaExcluir] = useState<Orcamento | null>(null);
   const [modoCriacaoModal, setModoCriacaoModal] = useState<'manual' | 'inteligente'>('manual');
+  const [etapaCriacaoMobile, setEtapaCriacaoMobile] = useState<1 | 2 | 3>(1);
   const [pendenteSubstituirInteligente, setPendenteSubstituirInteligente] =
     useState<ResultadoInterpretacaoInteligente | null>(null);
 
@@ -246,6 +247,7 @@ const PatientOrcamentos = ({ patient }: Props) => {
   useEffect(() => {
     if (!open) {
       orcamentoFormSnapshotInicialRef.current = null;
+      setEtapaCriacaoMobile(1);
       return;
     }
     const timer = window.setTimeout(() => {
@@ -3137,14 +3139,55 @@ const PatientOrcamentos = ({ patient }: Props) => {
       >
         <DialogContent
           position="center"
-          className="!w-screen sm:!w-[96vw] sm:max-w-2xl !h-[100dvh] sm:!h-auto sm:max-h-[92dvh] overflow-y-auto !rounded-none sm:rounded-2xl safe-top safe-bottom"
+          mobileFullScreen
+          className="sm:max-w-2xl"
         >
-          <DialogHeader>
-            <DialogTitle>{editingId ? 'Editar orçamento' : 'Novo orçamento'}</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4">
+          {/* Cabeçalho compacto fixo + Navegação em 3 etapas no mobile */}
+          <div className="px-4 sm:px-6 pt-3.5 pb-2.5 border-b border-border/80 bg-card shrink-0 space-y-2.5">
+            <DialogHeader className="text-left pr-9">
+              <DialogTitle className="text-base sm:text-lg font-bold">
+                {editingId ? 'Editar orçamento' : 'Novo orçamento'}
+              </DialogTitle>
+            </DialogHeader>
+
+            {/* Indicador e navegação rápida das 3 etapas no mobile (preserva todos os dados entre etapas) */}
+            <div
+              data-testid="stepper-orcamento-mobile"
+              className="grid grid-cols-3 gap-1 sm:hidden"
+            >
+              {[
+                { n: 1 as const, label: '1. Itens' },
+                { n: 2 as const, label: '2. Pagamento' },
+                { n: 3 as const, label: '3. Revisão' },
+              ].map((st) => {
+                const ativo = etapaCriacaoMobile === st.n;
+                const concluida = etapaCriacaoMobile > st.n;
+                return (
+                  <button
+                    key={st.n}
+                    type="button"
+                    data-testid={`etapa-orcamento-${st.n}`}
+                    onClick={() => setEtapaCriacaoMobile(st.n)}
+                    style={{ minHeight: '36px' }}
+                    className={`h-9 rounded-lg px-2 text-[11px] font-semibold border transition-colors truncate ${
+                      ativo
+                        ? 'bg-primary text-primary-foreground border-primary'
+                        : concluida
+                          ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                          : 'bg-muted/30 text-muted-foreground border-border/70'
+                    }`}
+                  >
+                    {st.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Área ÚNICA de rolagem principal */}
+          <div className="flex-1 overflow-y-auto overscroll-contain px-4 sm:px-6 py-3.5 space-y-4">
             {isOrcamentoInteligenteEnabled() && statusEdicao !== 'aprovado' && (
-              <div className="space-y-3">
+              <div className={`space-y-3 ${etapaCriacaoMobile === 3 ? 'hidden sm:block' : ''}`}>
                 {/* Seletor claro: Criar manualmente vs Criar por texto ou áudio (Seção 8) */}
                 <div
                   data-testid="seletor-modo-criacao-orcamento"
@@ -3256,6 +3299,8 @@ const PatientOrcamentos = ({ patient }: Props) => {
               </div>
             )}
 
+            {/* ETAPA 1 (Mobile) / Seção 1 (Desktop): Tratamento, Procedimentos e Valores */}
+            <div className={`space-y-3.5 ${etapaCriacaoMobile !== 1 ? 'hidden sm:block' : ''}`} data-testid="secao-etapa-1-procedimentos">
             <div className="space-y-1.5">
               <Label>Título</Label>
               <Input value={titulo} onChange={(e) => setTitulo(e.target.value)} maxLength={120} />
@@ -3542,246 +3587,89 @@ const PatientOrcamentos = ({ patient }: Props) => {
               ))}
             </div>
 
-            {/* Bloco de Valores: Subtotal, Desconto e Total Final com Ajuste Automático */}
-            <div className="bg-muted/30 p-3 sm:p-4 rounded-xl border border-border space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/50 pb-2.5">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                    Subtotal dos itens:
-                  </span>
-                  <span className="text-sm font-bold text-foreground">
-                    {formatMoney(subtotal)}
-                  </span>
-                </div>
-
-                {/* Seletor de Modo: Por Desconto vs Por Valor Final */}
-                <div className="flex items-center bg-background border border-border p-0.5 rounded-lg text-xs shadow-xs">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setModoCalculoValor('desconto');
-                    }}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-all ${modoCalculoValor === 'desconto'
-                      ? 'bg-primary text-primary-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground'
-                      }`}
-                  >
-                    🏷️ Por Desconto
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setModoCalculoValor('valor_final');
-                      if (!inputValorFinal || Number(inputValorFinal) === 0) {
-                        setInputValorFinal(total > 0 ? String(total) : String(subtotal));
-                      }
-                    }}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-all ${modoCalculoValor === 'valor_final'
-                      ? 'bg-primary text-primary-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground'
-                      }`}
-                  >
-                    💰 Ajustar Valor Final
-                  </button>
-                </div>
+            {/* Bloco simplificado de valores: Subtotal, Desconto (R$/%) e Valor Final editável sem botões duplicados */}
+            <div className="bg-muted/25 p-3 sm:p-3.5 rounded-xl border border-border space-y-2.5">
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-border/50">
+                <span className="text-xs font-semibold text-muted-foreground">Subtotal</span>
+                <span className="text-sm font-bold text-foreground tabular-nums">{formatMoney(subtotal)}</span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
-                {/* Campo de Desconto */}
-                <div className="space-y-1.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end">
+                <div className="space-y-1">
                   <div className="flex items-center justify-between">
-                    <Label className="text-xs flex items-center gap-1.5">
-                      <span>Desconto (R$ / %)</span>
-                      {desconto > 0 && subtotal > 0 && (
-                        <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold bg-emerald-50 dark:bg-emerald-950/60 px-1.5 py-0.2 rounded border border-emerald-200 dark:border-emerald-800">
-                          - {((desconto / subtotal) * 100).toFixed(1)}%
-                        </span>
-                      )}
-                    </Label>
+                    <Label className="text-xs text-muted-foreground">Desconto (R$ / %)</Label>
                     {desconto > 0 && (
                       <button
                         type="button"
                         onClick={() => {
                           setDesconto(0);
                           setInputValorFinal(String(subtotal));
-                          toast.info('Desconto zerado!');
                         }}
-                        className="text-[10px] text-muted-foreground hover:text-destructive underline"
+                        style={{ minHeight: 'auto' }}
+                        className="text-[11px] text-muted-foreground hover:text-destructive underline"
                       >
-                        Zerar desconto
+                        Zerar
                       </button>
                     )}
                   </div>
-                  {modoCalculoValor === 'desconto' ? (
-                    <div className="grid grid-cols-12 gap-2">
-                      <CampoMoedaBRL
-                        valueCentavos={descontoCentavos}
-                        maxCentavos={subtotalCentavos}
-                        onChangeCentavos={handleDescontoCentavosChange}
-                        wrapperClassName="col-span-7"
-                        className="h-10 text-sm font-medium focus-visible:ring-primary"
-                        data-testid="orcamento-desconto-reais"
-                      />
-                      <CampoPercentualBR
-                        valuePercentual={calcularPercentualPorValorCentavos(descontoCentavos, subtotalCentavos)}
-                        maxPercentual={100}
-                        disabled={subtotalCentavos <= 0}
-                        onChangePercentual={(perc) => {
-                          const descCent = calcularValorCentavosPorPercentual(subtotalCentavos, perc);
-                          handleDescontoCentavosChange(descCent);
-                        }}
-                        wrapperClassName="col-span-5"
-                        className="h-10 text-sm font-medium focus-visible:ring-primary"
-                        data-testid="orcamento-desconto-percentual"
-                      />
-                    </div>
-                  ) : (
-                    <div className="relative">
-                      <Input
-                        value={desconto > 0 ? formatMoney(desconto) : 'R$ 0,00 (sem desconto)'}
-                        readOnly
-                        className="h-10 text-sm font-medium bg-muted/40 cursor-pointer text-muted-foreground pr-24"
-                        onClick={() => setModoCalculoValor('desconto')}
-                        title="Calculado automaticamente a partir do Valor Final. Clique para editar o desconto diretamente."
-                      />
-                      <span className="absolute right-2.5 top-2.5 text-[10px] text-muted-foreground font-medium">
-                        (Automático)
-                      </span>
-                    </div>
-                  )}
+                  <div className="grid grid-cols-12 gap-1.5">
+                    <CampoMoedaBRL
+                      valueCentavos={descontoCentavos}
+                      maxCentavos={subtotalCentavos}
+                      onChangeCentavos={handleDescontoCentavosChange}
+                      wrapperClassName="col-span-7"
+                      className="h-10 text-sm font-medium focus-visible:ring-primary"
+                      data-testid="orcamento-desconto-reais"
+                    />
+                    <CampoPercentualBR
+                      valuePercentual={calcularPercentualPorValorCentavos(descontoCentavos, subtotalCentavos)}
+                      maxPercentual={100}
+                      disabled={subtotalCentavos <= 0}
+                      onChangePercentual={(perc) => {
+                        const descCent = calcularValorCentavosPorPercentual(subtotalCentavos, perc);
+                        handleDescontoCentavosChange(descCent);
+                      }}
+                      wrapperClassName="col-span-5"
+                      className="h-10 text-sm font-medium focus-visible:ring-primary"
+                      data-testid="orcamento-desconto-percentual"
+                    />
+                  </div>
                 </div>
 
-                {/* Campo de Total / Valor Final */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <Label className="text-xs font-semibold flex items-center gap-1">
-                      <span>Valor Final (Total)</span>
-                      {modoCalculoValor === 'valor_final' && (
-                        <span className="text-[10px] text-primary font-medium animate-pulse">
-                          (editando final)
-                        </span>
-                      )}
-                    </Label>
-                    <div className="flex items-center gap-2">
-                      {modoCalculoValor === 'desconto' && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setModoCalculoValor('valor_final');
-                            setInputValorFinal(total > 0 ? String(total) : String(subtotal));
-                          }}
-                          className="text-[11px] text-primary hover:underline font-medium flex items-center gap-0.5"
-                        >
-                          <Pencil className="h-3 w-3" /> Ajustar valor
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {modoCalculoValor === 'valor_final' ? (
-                    <div className="space-y-1">
-                      <CampoMoedaBRL
-                        valueCentavos={totalCentavos}
-                        maxCentavos={subtotalCentavos}
-                        onChangeCentavos={handleValorFinalCentavosChange}
-                        autoFocus
-                        className="h-10 text-sm font-bold text-foreground border-primary/50 focus-visible:ring-primary"
-                      />
-                      <p className="text-[10px] text-muted-foreground">
-                        💡 Digite o valor final desejado. O desconto geral é calculado automaticamente.
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="relative">
-                      <Input
-                        value={formatMoney(total)}
-                        readOnly
-                        onClick={() => {
-                          setModoCalculoValor('valor_final');
-                          setInputValorFinal(total > 0 ? String(total) : String(subtotal));
-                        }}
-                        className="h-10 text-sm font-bold text-foreground bg-background cursor-pointer hover:border-primary/50 transition-colors pr-20"
-                        title="Clique para ajustar o valor final e calcular o desconto automaticamente"
-                      />
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => {
-                          setModoCalculoValor('valor_final');
-                          setInputValorFinal(total > 0 ? String(total) : String(subtotal));
-                        }}
-                        className="absolute right-1 top-1 h-8 px-2 text-xs text-primary hover:text-primary hover:bg-primary/10 gap-1"
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                        <span className="text-[11px] font-medium">Ajustar</span>
-                      </Button>
-                    </div>
-                  )}
-                  {ocultarValorTotal && (
-                    <p className="text-[10.5px] text-primary font-medium flex items-center gap-1 mt-1">
-                      <Sparkles className="h-3 w-3 shrink-0" />
-                      <span>Total oculto ativado: o PDF e a proposta exibirão opções individuais sem soma cumulativa.</span>
-                    </p>
-                  )}
+                <div className="space-y-1">
+                  <Label className="text-xs font-semibold text-foreground">Valor final</Label>
+                  <CampoMoedaBRL
+                    valueCentavos={totalCentavos}
+                    maxCentavos={subtotalCentavos > 0 ? subtotalCentavos : undefined}
+                    onChangeCentavos={handleValorFinalCentavosChange}
+                    className="h-10 text-sm font-bold text-foreground"
+                    data-testid="orcamento-valor-final"
+                  />
                 </div>
               </div>
 
-              {/* Atalhos rápidos de negociação (descontos e arredondamentos) */}
               {subtotal > 0 && (
-                <div className="pt-2 border-t border-border/40 flex flex-wrap items-center gap-1.5">
-                  <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mr-1 flex items-center gap-1">
-                    <Calculator className="h-3 w-3 text-primary" />
-                    Atalhos rápidos:
-                  </span>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-6 text-[10px] px-2 rounded-full border-border hover:bg-emerald-50 dark:hover:bg-emerald-950/40 hover:text-emerald-700 dark:hover:text-emerald-300"
-                    onClick={() => aplicarDescontoPercentual(5)}
-                  >
-                    -5% ({formatMoney(subtotal * 0.95)})
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-6 text-[10px] px-2 rounded-full border-border hover:bg-emerald-50 dark:hover:bg-emerald-950/40 hover:text-emerald-700 dark:hover:text-emerald-300"
-                    onClick={() => aplicarDescontoPercentual(10)}
-                  >
-                    -10% ({formatMoney(subtotal * 0.9)})
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-6 text-[10px] px-2 rounded-full border-border hover:bg-emerald-50 dark:hover:bg-emerald-950/40 hover:text-emerald-700 dark:hover:text-emerald-300"
-                    onClick={() => aplicarDescontoPercentual(15)}
-                  >
-                    -15% ({formatMoney(subtotal * 0.85)})
-                  </Button>
-                  {subtotal >= 200 && subtotal % 100 !== 0 && (
-                    <Button
+                <div className="pt-1.5 border-t border-border/40 flex flex-wrap items-center gap-1.5">
+                  {[5, 10, 15].map((p) => (
+                    <button
+                      key={p}
                       type="button"
-                      variant="outline"
-                      size="sm"
-                      className="h-6 text-[10px] px-2 rounded-full border-border hover:bg-blue-50 dark:hover:bg-blue-950/40 hover:text-blue-700 dark:hover:text-blue-300"
+                      style={{ minHeight: '30px' }}
+                      onClick={() => aplicarDescontoPercentual(p)}
+                      className="px-2.5 py-1 rounded-full border border-border bg-background hover:border-primary/50 text-[11px] font-medium text-foreground transition-colors"
+                    >
+                      -{p}%
+                    </button>
+                  ))}
+                  {subtotal >= 200 && subtotal % 100 !== 0 && (
+                    <button
+                      type="button"
+                      style={{ minHeight: '30px' }}
                       onClick={() => arredondarValorFinalPara(100)}
+                      className="px-2.5 py-1 rounded-full border border-border bg-background hover:border-primary/50 text-[11px] font-medium text-foreground transition-colors"
                     >
                       Arredondar p/ {formatMoney(Math.floor(subtotal / 100) * 100)}
-                    </Button>
-                  )}
-                  {subtotal >= 1000 && subtotal % 500 !== 0 && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="h-6 text-[10px] px-2 rounded-full border-border hover:bg-blue-50 dark:hover:bg-blue-950/40 hover:text-blue-700 dark:hover:text-blue-300"
-                      onClick={() => arredondarValorFinalPara(500)}
-                    >
-                      Arredondar p/ {formatMoney(Math.floor(subtotal / 500) * 500)}
-                    </Button>
+                    </button>
                   )}
                 </div>
               )}
@@ -3792,29 +3680,31 @@ const PatientOrcamentos = ({ patient }: Props) => {
               id="toggleOcultarTotal"
               testId="toggle-ocultar-valor-total"
               infoTestId="info-ocultar-valor-total"
-              title="Ocultar valor total do orçamento"
+              title="Ocultar valor total"
               checked={ocultarValorTotal}
               onCheckedChange={setOcultarValorTotal}
               infoText="Ative quando a proposta apresentar alternativas de um mesmo tratamento (ex.: clareamento ou resina vs. porcelana). O subtotal e o total cumulativo não são somados no PDF nem no link do paciente, exibindo cada opção individualmente."
             />
+            {ocultarValorTotal && (
+              <p className="text-[11px] text-primary font-medium px-1">
+                Modo de opções alternativas de tratamento ativo: cada item será exibido individualmente.
+              </p>
+            )}
+            </div>
 
-            {/* ÁREA 2: PROPOSTAS COMERCIAIS E COMPOSIÇÃO UNIVERSAL DE PAGAMENTO */}
-            <div className="rounded-xl border border-border bg-muted/15 p-3.5 sm:p-4 space-y-3">
-              <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-2">
-                <div>
-                  <Label className="text-sm font-bold flex items-center gap-1.5 text-foreground">
-                    <Wallet className="h-4 w-4 text-primary" />
-                    2. Propostas Comerciais e Composição de Pagamento
-                  </Label>
-                  <p className="text-[11px] text-muted-foreground">
-                    Combine quantos meios de pagamento precisar (PIX, Cartão até 24x, Boleto, Dinheiro, Parceria ou Capim).
-                  </p>
-                </div>
-              </div>
+            {/* ETAPA 2 (Mobile) / Seção 2 (Desktop): Condições de pagamento */}
+            <div
+              data-testid="secao-etapa-2-pagamento"
+              className={`rounded-xl border border-border bg-muted/15 p-3 sm:p-4 space-y-3 ${etapaCriacaoMobile !== 2 ? 'hidden sm:block' : ''}`}
+            >
+              <Label className="text-xs sm:text-sm font-bold flex items-center gap-1.5 text-foreground">
+                <Wallet className="h-4 w-4 text-primary" />
+                Condições de pagamento
+              </Label>
 
               {ocultarValorTotal ? (
                 <div className="p-3 rounded-lg bg-primary/5 border border-primary/20 text-xs text-muted-foreground">
-                  Modo de <strong>opções alternativas de tratamento</strong> ativo: os procedimentos acima não são somados cumulativamente. As condições comerciais finais podem ser ajustadas após o paciente escolher a opção de tratamento desejada.
+                  Modo de <strong>opções alternativas de tratamento</strong> ativo: cada opção será exibida individualmente ao paciente.
                 </div>
               ) : (
                 <EditorPropostasComerciais
@@ -3844,6 +3734,12 @@ const PatientOrcamentos = ({ patient }: Props) => {
                 />
               )}
             </div>
+
+            {/* ETAPA 3 (Mobile) / Seção 3 (Desktop): Revisão, Parceiro e Observações */}
+            <div
+              data-testid="secao-etapa-3-revisao"
+              className={`space-y-3.5 ${etapaCriacaoMobile !== 3 ? 'hidden sm:block' : ''}`}
+            >
 
             {/* ÁREA 3: RESUMO E VALIDAÇÃO FINAL */}
             {(() => {
@@ -3991,8 +3887,49 @@ const PatientOrcamentos = ({ patient }: Props) => {
               <Label>Observações</Label>
               <Textarea value={observacoes} onChange={(e) => setObservacoes(e.target.value)} maxLength={1000} />
             </div>
+            </div>
+          </div>
 
-            <div className="flex justify-end gap-2 flex-wrap">
+          {/* Rodapé compacto fixo: navegação entre etapas no mobile + botão principal sempre acessível */}
+          <div
+            data-testid="rodape-modal-orcamento"
+            className="px-4 sm:px-6 py-3 border-t border-border/80 bg-card shrink-0 flex items-center justify-between gap-2 safe-bottom"
+          >
+            {/* Mobile: Voltar ou Cancelar */}
+            <div className="flex sm:hidden items-center gap-2 w-full">
+              {etapaCriacaoMobile > 1 ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setEtapaCriacaoMobile((e) => (e === 3 ? 2 : 1))}
+                  className="flex-1"
+                >
+                  Voltar
+                </Button>
+              ) : (
+                <Button type="button" variant="outline" onClick={() => setOpen(false)} className="flex-1">
+                  Cancelar
+                </Button>
+              )}
+
+              {etapaCriacaoMobile < 3 ? (
+                <Button
+                  type="button"
+                  data-testid="btn-proxima-etapa-orcamento"
+                  onClick={() => setEtapaCriacaoMobile((e) => (e === 1 ? 2 : 3))}
+                  className="flex-[1.5] font-semibold"
+                >
+                  {etapaCriacaoMobile === 1 ? 'Continuar: Pagamento' : 'Revisar e salvar'}
+                </Button>
+              ) : (
+                <Button type="button" onClick={handleSave} className="flex-[1.5] font-semibold">
+                  Salvar orçamento
+                </Button>
+              )}
+            </div>
+
+            {/* Desktop: ações diretas */}
+            <div className="hidden sm:flex items-center justify-end gap-2 w-full flex-wrap">
               <Button variant="outline" onClick={() => setOpen(false)}>Cancelar</Button>
               {editingId && (
                 <Button

@@ -71,11 +71,13 @@ export const calcularSaldosOrcamentos = (
     });
   });
 
-  // pool de pagamentos PAGOS sem vínculo, por paciente
+  // pool de pagamentos PAGOS verdadeiramente avulsos (SEM orcamentoId vinculado), por paciente.
+  // Transações com `orcamentoId` explícito pertencem EXCLUSIVAMENTE àquele orçamento e jamais
+  // podem transbordar para outros orçamentos do mesmo paciente (correção V4.4.0).
   const pool = new Map<string, number>();
   transPagas.forEach((t) => {
     if (!t) return;
-    if (t.orcamentoId && idsOrcamentos.has(t.orcamentoId)) return;
+    if (t.orcamentoId) return;
     const key = chavePaciente(t);
     if (!key) return;
     pool.set(key, (pool.get(key) || 0) + Number(t.valor || 0));

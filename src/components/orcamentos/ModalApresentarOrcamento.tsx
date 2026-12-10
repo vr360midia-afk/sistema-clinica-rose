@@ -1222,13 +1222,8 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
                     <div className="space-y-1">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                          {orcamento.ocultarValorTotal ? 'Proposta com Opções Alternativas' : 'Investimento Total do Tratamento'}
+                          {orcamento.ocultarValorTotal ? 'Opções Alternativas de Tratamento' : 'Investimento Total do Tratamento'}
                         </span>
-                        {orcamento.ocultarValorTotal && (
-                          <Badge variant="outline" className="text-[10px] bg-primary/10 text-primary border-primary/20 font-medium">
-                            Multi-Opções do Mesmo Protocolo
-                          </Badge>
-                        )}
                         {!orcamento.ocultarValorTotal && desconto > 0 && (
                           <Badge variant="outline" className="text-[10px] bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20 font-medium">
                             Condição Especial Aplicada
@@ -1237,13 +1232,10 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
                       </div>
 
                       {orcamento.ocultarValorTotal ? (
-                        <div className="space-y-1 py-1">
-                          <span className="text-xl sm:text-2xl font-bold text-primary tracking-tight">
-                            Valores Discriminados por Opção
+                        <div className="py-0.5">
+                          <span className="text-lg sm:text-xl font-bold text-primary tracking-tight">
+                            Valores discriminados por opção
                           </span>
-                          <p className="text-xs text-muted-foreground">
-                            Total cumulativo oculto para que o paciente decida e selecione uma das opções alternativas planejadas.
-                          </p>
                         </div>
                       ) : (
                         <>

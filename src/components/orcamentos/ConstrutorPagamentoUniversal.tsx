@@ -182,6 +182,7 @@ export const ConstrutorPagamentoUniversal: React.FC<ConstrutorPagamentoUniversal
 
   const [cronogramaAberto, setCronogramaAberto] = useState<Record<string, boolean>>({});
   const [avancadasAberto, setAvancadasAberto] = useState(false);
+  const [seletorModalidadeAberto, setSeletorModalidadeAberto] = useState(false);
 
   const modoLeituraEfetivo = somenteLeitura || Boolean(proposta.aprovada);
   const modalidadeAtiva = useMemo(() => detectarModalidadeAtiva(proposta), [proposta]);
@@ -517,33 +518,65 @@ export const ConstrutorPagamentoUniversal: React.FC<ConstrutorPagamentoUniversal
 
   return (
     <div className="space-y-3.5" data-testid="construtor-pagamento-v422">
-      {/* BLOCO 2: Como o paciente vai pagar? (1 clique configura a modalidade) */}
+      {/* BLOCO 2: Seletor compacto de forma de pagamento (substitui grade permanente de 9 botões) */}
       {mostrarModelosRapidos && !modoLeituraEfetivo && (
-        <div className="space-y-2" data-testid="seletor-modalidade-pagamento">
+        <div className="space-y-1.5" data-testid="seletor-modalidade-pagamento">
           <Label className="text-xs font-semibold text-foreground">
-            Como o paciente vai pagar?
+            Forma de pagamento
           </Label>
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-            {MODALIDADES_PRINCIPAIS.map((mod) => {
-              const ativo = modalidadeAtiva === mod.id;
-              return (
+          {(() => {
+            const atual = MODALIDADES_PRINCIPAIS.find((m) => m.id === modalidadeAtiva) || MODALIDADES_PRINCIPAIS[0];
+            return (
+              <div className="space-y-2">
                 <button
-                  key={mod.id}
                   type="button"
-                  data-testid={`modalidade-${mod.id}`}
-                  onClick={() => handleSelecionarModalidade(mod.id)}
-                  className={`flex items-center gap-2 rounded-lg border px-2.5 py-2.5 text-left text-xs font-medium transition-all min-h-[40px] ${
-                    ativo
-                      ? 'border-primary bg-primary/12 text-primary font-semibold shadow-sm'
-                      : 'border-border bg-background hover:border-primary/40 hover:bg-muted/40 text-foreground'
-                  }`}
+                  data-testid="btn-trocar-modalidade"
+                  aria-expanded={seletorModalidadeAberto}
+                  onClick={() => setSeletorModalidadeAberto((v) => !v)}
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-border bg-background hover:border-primary/50 flex items-center justify-between gap-2 text-xs sm:text-sm font-semibold text-foreground transition-colors"
                 >
-                  <span className="shrink-0 opacity-85">{mod.icon}</span>
-                  <span className="truncate">{mod.label}</span>
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span className="text-primary shrink-0">{atual.icon}</span>
+                    <span className="truncate">{atual.label}</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground shrink-0">
+                    <span>{seletorModalidadeAberto ? 'Fechar' : 'Alterar'}</span>
+                    {seletorModalidadeAberto ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                  </span>
                 </button>
-              );
-            })}
-          </div>
+
+                {seletorModalidadeAberto && (
+                  <div
+                    data-testid="lista-modalidades-compacta"
+                    className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 p-2 rounded-xl border border-border bg-muted/25 animate-in fade-in duration-150"
+                  >
+                    {MODALIDADES_PRINCIPAIS.map((mod) => {
+                      const ativo = modalidadeAtiva === mod.id;
+                      return (
+                        <button
+                          key={mod.id}
+                          type="button"
+                          data-testid={`modalidade-${mod.id}`}
+                          onClick={() => {
+                            handleSelecionarModalidade(mod.id);
+                            setSeletorModalidadeAberto(false);
+                          }}
+                          className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-left text-xs font-medium transition-all min-h-[40px] ${
+                            ativo
+                              ? 'border-primary bg-primary/12 text-primary font-semibold'
+                              : 'border-border/80 bg-background hover:border-primary/40 text-foreground'
+                          }`}
+                        >
+                          <span className="shrink-0 opacity-85">{mod.icon}</span>
+                          <span className="truncate">{mod.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </div>
       )}
 

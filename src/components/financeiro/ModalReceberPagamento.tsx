@@ -734,7 +734,7 @@ export const ModalReceberPagamento = ({
   return (
     <>
       <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="max-w-xl p-0 overflow-hidden border shadow-2xl flex flex-col max-h-[92vh]">
+      <DialogContent mobileFullScreen className="max-w-xl p-0 overflow-hidden border shadow-2xl">
         {/* Header Compacto */}
         <div
           className={`${

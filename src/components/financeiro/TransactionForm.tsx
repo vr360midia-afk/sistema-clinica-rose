@@ -763,7 +763,7 @@ const TransactionForm = ({ isOpen, onClose, onSave, transacao, pacienteId, tipoI
   return (
     <>
       <Dialog open={isOpen} onOpenChange={onClose}>
-        <DialogContent className="max-w-lg sm:max-w-xl">
+        <DialogContent mobileFullScreen className="max-w-lg sm:max-w-xl overflow-y-auto">
           <DialogHeader>
             <DialogTitle>
               {isEdit

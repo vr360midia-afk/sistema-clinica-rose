@@ -1514,6 +1514,40 @@ Deno.serve(async (req) => {
         }, 400);
       }
 
+      // Regra de integridade financeira (Seção 5): aprovação pública pelo paciente NUNCA confirma recebimento
+      // efetivo de dinheiro sem evidência/confirmação financeira autorizada pela clínica.
+      if (condicaoEscolhida?.propostaV3 && Array.isArray(condicaoEscolhida.propostaV3.formas)) {
+        const formasNorm = condicaoEscolhida.propostaV3.formas.map((f: any) => {
+          const sit = String(f?.situacao || "").toLowerCase();
+          if ((sit === "recebido" || sit === "parcialmente_recebido") && f?.confirmadoFinanceiramente !== true) {
+            return {
+              ...f,
+              situacao: "a_vencer",
+              valorRecebido: 0,
+              valorRecebidoCentavos: 0,
+              dataRecebimento: null,
+              parcelas: Array.isArray(f.parcelas)
+                ? f.parcelas.map((p: any) =>
+                    String(p?.situacao || "").toLowerCase() === "recebido" && p?.confirmadoFinanceiramente !== true
+                      ? { ...p, situacao: "a_vencer", valorRecebido: 0, valorRecebidoCentavos: 0, dataRecebimento: null }
+                      : p
+                  )
+                : f.parcelas,
+            };
+          }
+          return f;
+        });
+        const houveNormalizacao = formasNorm.some((f: any, idx: number) => f !== condicaoEscolhida.propostaV3.formas[idx]);
+        condicaoEscolhida = {
+          ...condicaoEscolhida,
+          ...(houveNormalizacao ? { resumoContratual: undefined } : {}),
+          propostaV3: {
+            ...condicaoEscolhida.propostaV3,
+            formas: formasNorm,
+          },
+        };
+      }
+
       // 2. Busca dados contratuais complementares do paciente EXCLUSIVAMENTE por UUID confiável com checagem de mesma clínica (LGPD)
       // NUNCA vincula paciente por nome!
       let pacienteDados: any = { id: row.paciente_id, nome: row.paciente_nome || snap.pacienteNome || "Paciente" };

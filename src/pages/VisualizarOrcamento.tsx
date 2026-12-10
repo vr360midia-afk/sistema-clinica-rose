@@ -170,7 +170,7 @@ export default function VisualizarOrcamento() {
         if (!error && data?.ok && (data.snapshot || data.id)) {
           return true;
         }
-      } catch (_) {}
+      } catch (_) { }
     }
     return false;
   };
@@ -243,7 +243,7 @@ export default function VisualizarOrcamento() {
                 };
               }
             }
-          } catch (_) {}
+          } catch (_) { }
         }
 
         setOrcamento(orcLoaded);
@@ -362,10 +362,10 @@ export default function VisualizarOrcamento() {
       const linkLocalAbsoluto =
         contratoIdFinal && contratoTokenFinal
           ? construirUrlPublicaContrato({
-              pacienteNome: orcamento.pacienteNome,
-              identificador: contratoIdFinal,
-              token: contratoTokenFinal,
-            })
+            pacienteNome: orcamento.pacienteNome,
+            identificador: contratoIdFinal,
+            token: contratoTokenFinal,
+          })
           : null;
 
       setOrcamento((prev) =>
@@ -515,10 +515,10 @@ export default function VisualizarOrcamento() {
         setOrcamento((prev) =>
           prev
             ? {
-                ...prev,
-                status: 'ajuste_solicitado',
-                solicitacoesAjuste: [...(prev.solicitacoesAjuste || []), res.solicitacao!],
-              }
+              ...prev,
+              status: 'ajuste_solicitado',
+              solicitacoesAjuste: [...(prev.solicitacoesAjuste || []), res.solicitacao!],
+            }
             : null
         );
         setModalAjusteOpen(false);

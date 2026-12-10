@@ -30,6 +30,8 @@ import {
   History,
   MessageCircle,
   Copy,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { formatMoney } from '@/utils/exportCsv';
@@ -85,6 +87,7 @@ export const ModalResumoVendasFechadas: React.FC<ModalResumoVendasFechadasProps>
   const [busca, setBusca] = useState('');
   const [abaVisao, setAbaVisao] = useState<'parcelas_mes' | 'contratos_fechados'>(initialTab);
   const [filtroStatus, setFiltroStatus] = useState<'todos' | 'quitados' | 'pendentes'>('todos');
+  const [resumoExpandido, setResumoExpandido] = useState(false);
 
   // Modal de Baixa Rápida / Recebimento Integrado
   const [modalReceberOpen, setModalReceberOpen] = useState(false);
@@ -149,17 +152,30 @@ export const ModalResumoVendasFechadas: React.FC<ModalResumoVendasFechadasProps>
   };
 
   const abrirRecebimento = (item: any) => {
+    const txPendenteReal =
+      item.transacaoPendente ||
+      (Array.isArray(item.transacoes)
+        ? item.transacoes.find((t: any) => !ehTransacaoPaga(t) && ehTransacaoPendente(t))
+        : null);
+
+    if (!txPendenteReal) {
+      toast.error('Nenhuma obrigação financeira pendente encontrada para este item', {
+        description: 'Gere ou sincronize os lançamentos financeiros do orçamento antes de registrar a baixa.',
+      });
+      return;
+    }
+
     const pId = item.paciente?.id || item.orcamento?.pacienteId || item.pacienteId;
     const orcId = item.orcamento?.id || item.orcamentoId || item.id;
-    const val = Number(item.valorPendenteMes ?? item.saldo?.saldo ?? item.valorParcelaMes ?? 0);
-    const desc = item.orcamento?.titulo ? `Parcela - ${item.orcamento.titulo}` : 'Recebimento de Parcela';
+    const val = Number(txPendenteReal.valor ?? item.valorPendenteMes ?? 0);
+    const desc = txPendenteReal.descricao || (item.orcamento?.titulo ? `Parcela - ${item.orcamento.titulo}` : 'Recebimento de Parcela');
 
     setRecebimentoPrefill({
       pacienteId: pId,
       orcamentoId: orcId,
       valor: val,
       descricao: desc,
-      transacao: item.transacaoPendente || null,
+      transacao: txPendenteReal,
     });
     setModalReceberOpen(true);
   };
@@ -452,136 +468,146 @@ export const ModalResumoVendasFechadas: React.FC<ModalResumoVendasFechadasProps>
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-4xl max-h-[90vh] flex flex-col p-0 gap-0 overflow-hidden">
-        {/* Header */}
-        <DialogHeader className="p-5 pb-3 border-b border-border/60 bg-muted/20">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div className="space-y-1">
-              <DialogTitle className="text-xl font-bold flex items-center gap-2">
-                <span className="p-1.5 rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-400">
-                  <TrendingUp className="h-5 w-5" />
-                </span>
-                <span>Faturamento & Parcelas do Mês</span>
-                <Badge variant="outline" className="border-amber-500/40 text-amber-700 dark:text-amber-300 font-semibold text-xs ml-1">
+      <DialogContent position="center" mobileFullScreen className="sm:max-w-4xl">
+        {/* Cabeçalho compacto fixo (ocupa pouco espaço vertical no mobile) */}
+        <div className="px-4 sm:px-5 pt-3.5 pb-2.5 border-b border-border/70 bg-card shrink-0 space-y-2.5">
+          <div className="flex items-center justify-between gap-2 pr-9">
+            <div className="min-w-0">
+              <DialogTitle className="text-base sm:text-lg font-bold flex items-center gap-2 truncate">
+                <TrendingUp className="h-4 w-4 text-amber-600 shrink-0" />
+                <span className="truncate">Faturamento mensal</span>
+                <Badge variant="outline" className="border-amber-500/40 text-amber-700 dark:text-amber-300 font-semibold text-[10px] shrink-0">
                   {mesFormatado}
                 </Badge>
               </DialogTitle>
-              <DialogDescription className="text-xs text-muted-foreground">
-                Contabilização justa por competência: contabiliza apenas a parcela do mês vigente de cada paciente, sem inflar com o valor total de orçamentos parcelados.
-              </DialogDescription>
-            </div>
-
-            {/* Alternador de Visão no Topo */}
-            <div className="flex items-center gap-1 bg-muted p-1 rounded-lg border border-border/60 shrink-0 self-start sm:self-center">
-              <Button
-                variant={abaVisao === 'parcelas_mes' ? 'default' : 'ghost'}
-                size="sm"
-                onClick={() => setAbaVisao('parcelas_mes')}
-                className="h-7 text-xs font-semibold px-2.5"
-              >
-                Parcelas do Mês ({parcelasDoMesItens.length})
-              </Button>
-              <Button
-                variant={abaVisao === 'contratos_fechados' ? 'default' : 'ghost'}
-                size="sm"
-                onClick={() => setAbaVisao('contratos_fechados')}
-                className="h-7 text-xs font-semibold px-2.5"
-              >
-                Novos Contratos ({contratosFechadosItens.length})
-              </Button>
             </div>
           </div>
 
-          {/* Cards Rápidos de Indicadores do Mês */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3">
-            <Card className="border-amber-500/30 bg-amber-500/5">
-              <CardContent className="p-3">
-                <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 uppercase tracking-wider block">
-                  {abaVisao === 'parcelas_mes' ? 'Parcelas do Mês Vigente' : 'Novos Contratos do Mês'}
-                </span>
-                <p className="text-xl font-black text-amber-600 dark:text-amber-400">
-                  {formatMoney(abaVisao === 'parcelas_mes' ? totaisParcelasMes.total : totaisContratos.total)}
-                </p>
-                <p className="text-[10px] text-muted-foreground">
-                  {abaVisao === 'parcelas_mes' 
-                    ? `${totaisParcelasMes.quantidade} paciente(s) com parcelas no mês`
-                    : `${totaisContratos.quantidade} novo(s) contrato(s) aprovado(s)`}
-                </p>
-              </CardContent>
-            </Card>
-
-            <Card className="border-emerald-500/30 bg-emerald-500/5">
-              <CardContent className="p-3">
-                <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 uppercase tracking-wider block">
-                  Já Recebido no Caixa
-                </span>
-                <p className="text-xl font-black text-emerald-600 dark:text-emerald-400">
-                  {formatMoney(totaisParcelasMes.pago)}
-                </p>
-                <p className="text-[10px] text-emerald-700 dark:text-emerald-300 font-medium">
-                  Parcelas já quitadas no mês
-                </p>
-              </CardContent>
-            </Card>
-
-            <Card className="border-blue-500/30 bg-blue-500/5">
-              <CardContent className="p-3">
-                <span className="text-[11px] font-semibold text-blue-700 dark:text-blue-300 uppercase tracking-wider block">
-                  A Receber no Mês
-                </span>
-                <p className="text-xl font-black text-blue-600 dark:text-blue-400">
-                  {formatMoney(totaisParcelasMes.pendente)}
-                </p>
-                <p className="text-[10px] text-muted-foreground">
-                  Parcelas com vencimento no mês
-                </p>
-              </CardContent>
-            </Card>
-          </div>
-        </DialogHeader>
-
-        {/* Barra de Filtro e Busca */}
-        <div className="px-5 py-3 border-b border-border/50 bg-background/50 flex flex-col sm:flex-row items-center justify-between gap-2.5">
-          <div className="relative w-full sm:w-72">
-            <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              placeholder={abaVisao === 'parcelas_mes' ? "Buscar paciente, descrição ou contrato..." : "Buscar novo contrato..."}
-              value={busca}
-              onChange={(e) => setBusca(e.target.value)}
-              className="h-8 pl-8 text-xs"
-            />
+          {/* Alternador compacto de visão */}
+          <div className="grid grid-cols-2 gap-1 bg-muted p-1 rounded-xl border border-border/60">
+            <button
+              type="button"
+              style={{ minHeight: '36px' }}
+              onClick={() => setAbaVisao('parcelas_mes')}
+              className={`h-9 rounded-lg text-xs font-semibold transition-colors truncate px-2 ${
+                abaVisao === 'parcelas_mes'
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              Parcelas ({parcelasDoMesItens.length})
+            </button>
+            <button
+              type="button"
+              style={{ minHeight: '36px' }}
+              onClick={() => setAbaVisao('contratos_fechados')}
+              className={`h-9 rounded-lg text-xs font-semibold transition-colors truncate px-2 ${
+                abaVisao === 'contratos_fechados'
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              Contratos ({contratosFechadosItens.length})
+            </button>
           </div>
 
-          <div className="flex items-center gap-1.5 w-full sm:w-auto">
-            <Button
-              variant={filtroStatus === 'todos' ? 'default' : 'outline'}
-              size="sm"
-              onClick={() => setFiltroStatus('todos')}
-              className="h-7 text-xs px-2.5"
+          {/* Resumo compacto recolhível dos indicadores do mês (evita ocupar 60% da tela no iPhone) */}
+          <div className="rounded-xl border border-border/70 bg-muted/25 overflow-hidden">
+            <button
+              type="button"
+              data-testid="btn-toggle-resumo-faturamento"
+              aria-expanded={resumoExpandido}
+              onClick={() => setResumoExpandido((v) => !v)}
+              style={{ minHeight: '40px' }}
+              className="w-full px-3 py-2 flex items-center justify-between gap-2 text-xs"
             >
-              Todos ({itensExibicao.length})
-            </Button>
-            <Button
-              variant={filtroStatus === 'quitados' ? 'default' : 'outline'}
-              size="sm"
-              onClick={() => setFiltroStatus('quitados')}
-              className="h-7 text-xs px-2.5"
+              <div className="flex items-center gap-3 min-w-0 flex-wrap">
+                <span className="text-muted-foreground">
+                  {abaVisao === 'parcelas_mes' ? 'Mês:' : 'Contratos:'}{' '}
+                  <strong className="text-foreground tabular-nums">
+                    {formatMoney(abaVisao === 'parcelas_mes' ? totaisParcelasMes.total : totaisContratos.total)}
+                  </strong>
+                </span>
+                <span className="text-emerald-600 dark:text-emerald-400 font-semibold tabular-nums">
+                  Caixa: {formatMoney(totaisParcelasMes.pago)}
+                </span>
+                <span className="text-amber-600 dark:text-amber-400 font-semibold tabular-nums">
+                  A receber: {formatMoney(totaisParcelasMes.pendente)}
+                </span>
+              </div>
+              <span className="text-[11px] text-muted-foreground inline-flex items-center gap-0.5 shrink-0">
+                {resumoExpandido ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+              </span>
+            </button>
+
+            {resumoExpandido && (
+              <div
+                data-testid="detalhes-resumo-faturamento"
+                className="grid grid-cols-1 sm:grid-cols-3 gap-2 px-3 pb-3 pt-1 border-t border-border/50 text-xs animate-in fade-in duration-150"
+              >
+                <div className="p-2.5 rounded-lg border border-amber-500/25 bg-amber-500/5">
+                  <span className="text-[10px] font-semibold text-amber-700 dark:text-amber-300 uppercase block">
+                    {abaVisao === 'parcelas_mes' ? 'Parcelas do mês (competência)' : 'Contratos fechados no mês'}
+                  </span>
+                  <p className="text-base font-black text-amber-600 dark:text-amber-400 tabular-nums">
+                    {formatMoney(abaVisao === 'parcelas_mes' ? totaisParcelasMes.total : totaisContratos.total)}
+                  </p>
+                  <p className="text-[10px] text-muted-foreground">
+                    {abaVisao === 'parcelas_mes'
+                      ? `${totaisParcelasMes.quantidade} paciente(s) com vencimento/baixa no mês`
+                      : `${totaisContratos.quantidade} orçamento(s) aprovado(s) no mês`}
+                  </p>
+                </div>
+
+                <div className="p-2.5 rounded-lg border border-emerald-500/25 bg-emerald-500/5">
+                  <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 uppercase block">
+                    Recebido no caixa (mês)
+                  </span>
+                  <p className="text-base font-black text-emerald-600 dark:text-emerald-400 tabular-nums">
+                    {formatMoney(totaisParcelasMes.pago)}
+                  </p>
+                  <p className="text-[10px] text-muted-foreground">Regime de caixa: receitas quitadas no mês</p>
+                </div>
+
+                <div className="p-2.5 rounded-lg border border-blue-500/25 bg-blue-500/5">
+                  <span className="text-[10px] font-semibold text-blue-700 dark:text-blue-300 uppercase block">
+                    A receber no mês
+                  </span>
+                  <p className="text-base font-black text-blue-600 dark:text-blue-400 tabular-nums">
+                    {formatMoney(totaisParcelasMes.pendente)}
+                  </p>
+                  <p className="text-[10px] text-muted-foreground">Parcelas pendentes com vencimento no mês</p>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Barra compacta de busca + filtro em linha única */}
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1 min-w-0">
+              <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+              <Input
+                placeholder="Buscar paciente ou contrato..."
+                value={busca}
+                onChange={(e) => setBusca(e.target.value)}
+                className="h-9 pl-8 text-xs"
+              />
+            </div>
+            <select
+              aria-label="Filtrar por status"
+              value={filtroStatus}
+              onChange={(e) => setFiltroStatus(e.target.value as any)}
+              className="!w-auto h-9 min-h-0 rounded-lg border border-input bg-background px-2.5 text-xs font-medium text-foreground shrink-0"
             >
-              Quitados
-            </Button>
-            <Button
-              variant={filtroStatus === 'pendentes' ? 'default' : 'outline'}
-              size="sm"
-              onClick={() => setFiltroStatus('pendentes')}
-              className="h-7 text-xs px-2.5"
-            >
-              A Receber
-            </Button>
+              <option value="todos">Todos ({itensExibicao.length})</option>
+              <option value="quitados">Quitados</option>
+              <option value="pendentes">A receber</option>
+            </select>
           </div>
         </div>
 
-        {/* Lista de Itens com Rolagem */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-3">
+        {/* Lista de Itens — Área ÚNICA de rolagem principal */}
+        <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-2.5">
           {itensExibicao.length === 0 ? (
             <div className="text-center py-12 text-muted-foreground">
               <FileCheck2 className="h-12 w-12 mx-auto stroke-1 opacity-40 mb-3" />
@@ -881,38 +907,30 @@ export const ModalResumoVendasFechadas: React.FC<ModalResumoVendasFechadasProps>
           )}
         </div>
 
-        {/* Rodapé com Navegação para a aba Orçamentos & Parcelas */}
-        <div className="p-4 border-t border-border/60 bg-muted/20 flex flex-col sm:flex-row items-center justify-between gap-3">
-          <p className="text-xs text-muted-foreground text-center sm:text-left">
-            Para gerenciar todas as cobranças e conciliações detalhadas, acesse a aba{' '}
-            <strong className="text-foreground">Orçamentos & Parcelas</strong>.
-          </p>
-
-          <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
-            {onIrParaAbaOrcamentos && (
-              <Button
-                variant="default"
-                size="sm"
-                onClick={() => {
-                  onOpenChange(false);
-                  onIrParaAbaOrcamentos();
-                }}
-                className="h-8 text-xs gap-1.5 bg-amber-600 hover:bg-amber-700 text-white font-semibold"
-              >
-                <span>Acessar Orçamentos & Parcelas</span>
-                <ArrowRight className="h-3.5 w-3.5" />
-              </Button>
-            )}
-
+        {/* Rodapé enxuto e compacto */}
+        <div className="px-4 sm:px-5 py-2.5 border-t border-border/60 bg-card shrink-0 flex items-center justify-end gap-2 safe-bottom">
+          {onIrParaAbaOrcamentos && (
             <Button
-              variant="outline"
+              variant="default"
               size="sm"
-              onClick={() => onOpenChange(false)}
-              className="h-8 text-xs"
+              onClick={() => {
+                onOpenChange(false);
+                onIrParaAbaOrcamentos();
+              }}
+              className="flex-1 sm:flex-none text-xs gap-1.5 bg-amber-600 hover:bg-amber-700 text-white font-semibold"
             >
-              Fechar
+              <span>Orçamentos & Parcelas</span>
+              <ArrowRight className="h-3.5 w-3.5" />
             </Button>
-          </div>
+          )}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => onOpenChange(false)}
+            className="text-xs shrink-0"
+          >
+            Fechar
+          </Button>
         </div>
       </DialogContent>
 

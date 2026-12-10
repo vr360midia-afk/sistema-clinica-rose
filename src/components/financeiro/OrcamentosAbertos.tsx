@@ -32,6 +32,9 @@ import {
   User,
   TrendingUp,
   Search,
+  MoreHorizontal,
+  RefreshCw,
+  Loader2,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Input } from '@/components/ui/input';
@@ -56,6 +59,9 @@ import { ModalEditarRegistroFinanceiro } from './ModalEditarRegistroFinanceiro';
 import { isRegistroFicticioTeste } from '@/utils/financeiroExclusao';
 import { Transacao } from '@/types/shared';
 import { toast } from 'sonner';
+import { MobileBottomSheet, type MobileSheetAction } from '@/components/mobile/MobileDesignSystem';
+import { planejarSincronizacaoFinanceiraIdempotente } from '@/utils/sincronizacaoFinanceira';
+import { carregarConfiguracoesMaquinasSync } from '@/hooks/useMaquinasCartao';
 
 interface Props {
   selectedMonth?: string;
@@ -65,7 +71,7 @@ interface Props {
 
 export const OrcamentosAbertos = ({ selectedMonth, onLancarPagamento, initialVisao = 'aprovados' }: Props) => {
   const { orcamentos, loading, reload: reloadOrcamentos, updateStatus } = useOrcamentos();
-  const { transacoes, pacientes, reloadTransacoes } = useDentalSystem();
+  const { transacoes, pacientes, reloadTransacoes, addTransacao } = useDentalSystem();
   const { configuracoes } = useConfiguracoes();
   const { configContrato } = useConfiguracoesContrato();
   const navigate = useNavigate();
@@ -218,6 +224,83 @@ export const OrcamentosAbertos = ({ selectedMonth, onLancarPagamento, initialVis
   const [modalConciliarOpen, setModalConciliarOpen] = useState(false);
   const [orcamentoParaEditar, setOrcamentoParaEditar] = useState<Orcamento | null>(null);
   const [modalEditarOpen, setModalEditarOpen] = useState(false);
+
+  // V4.4.0: Menu secundário MobileBottomSheet, modo lote compacto e geração explícita de obrigações
+  const [menuAcoesItem, setMenuAcoesItem] = useState<{
+    orcamento: Orcamento;
+    saldo: { total: number; pago: number; saldo: number; percentual: number };
+    isQuitado: boolean;
+    isOrfao: boolean;
+    transacoesVinculadas: Transacao[];
+  } | null>(null);
+  const [mostrarAcoesLote, setMostrarAcoesLote] = useState(false);
+  const [gerandoLancamentosId, setGerandoLancamentosId] = useState<string | null>(null);
+
+  const handleGerarLancamentosOrcamento = async (orc: Orcamento, saldoRestante: number) => {
+    try {
+      setGerandoLancamentosId(orc.id);
+      const configMaquinas = carregarConfiguracoesMaquinasSync(null);
+      const opPadrao =
+        configMaquinas.operadoras.find((o) => o.id === configMaquinas.operadoraPadraoId) ||
+        configMaquinas.operadoras[0];
+
+      const pacienteRef = pacientes.find((p) => p.id === orc.pacienteId);
+      const propostaAprovada =
+        (orc as any)?.condicaoEscolhida?.propostaV3 ||
+        (orc as any)?.condicao_escolhida?.propostaV3 ||
+        null;
+
+      const planoSync = planejarSincronizacaoFinanceiraIdempotente({
+        orcamento: {
+          ...orc,
+          status: 'aprovado',
+          pacienteNome: pacienteRef?.nome || orc.pacienteNome,
+        },
+        propostaAprovada,
+        transacoesExistentes: transacoes || [],
+        contratoId: (orc as any).contratoId || null,
+        operadoras: configMaquinas.operadoras,
+        operadoraPadrao: opPadrao,
+      });
+
+      if (planoSync.inserir.length > 0) {
+        for (const ins of planoSync.inserir) {
+          await addTransacao(ins.payloadTransacao);
+        }
+        toast.success(`${planoSync.inserir.length} lançamento(s) gerado(s) com segurança!`, {
+          description: 'Agora você pode acompanhar e dar baixa em cada parcela vinculada.',
+        });
+      } else if (saldoRestante > 0.009) {
+        const hojeIso = new Date().toISOString().split('T')[0];
+        await addTransacao({
+          tipo: 'receita',
+          categoria: 'Tratamento Odontológico',
+          descricao: `Saldo a receber - ${orc.titulo || 'Tratamento'}`,
+          valor: Number(saldoRestante.toFixed(2)),
+          data: new Date(`${hojeIso}T12:00:00`),
+          vencimento: new Date(`${hojeIso}T12:00:00`),
+          status: 'pendente',
+          metodoPagamento: 'pix',
+          pacienteId: orc.pacienteId || undefined,
+          pacienteNome: pacienteRef?.nome || orc.pacienteNome || undefined,
+          orcamentoId: orc.id,
+          observacoes: 'Obrigação gerada explicitamente a partir de orçamento aprovado sem parcelas vinculadas.',
+        } as any);
+        toast.success('Lançamento pendente gerado para o saldo restante!');
+      } else {
+        toast.info('Este orçamento já não possui saldo pendente para gerar lançamentos.');
+      }
+
+      await Promise.all([reloadTransacoes(), reloadOrcamentos()]);
+    } catch (err: any) {
+      console.error('Erro ao gerar lançamentos do orçamento:', err);
+      toast.error('Não foi possível gerar os lançamentos financeiros.', {
+        description: err?.message || 'Tente novamente.',
+      });
+    } finally {
+      setGerandoLancamentosId(null);
+    }
+  };
 
   // Nome formatado do mês selecionado
   const mesFormatado = useMemo(() => {
@@ -412,20 +495,20 @@ export const OrcamentosAbertos = ({ selectedMonth, onLancarPagamento, initialVis
   return (
     <>
       {/* Seletor Principal de Visão: Contratos Aprovados vs Esperando Aprovação (Pipeline) */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
-        <div className="inline-flex p-1 rounded-xl bg-muted/60 border border-border/50 text-xs font-semibold shadow-xs">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-3">
+        <div className="grid grid-cols-2 sm:inline-flex p-1 rounded-xl bg-muted/60 border border-border/50 text-xs font-semibold shadow-xs w-full sm:w-auto">
           <button
             type="button"
             onClick={() => setVisaoModo('aprovados')}
-            className={`px-3 py-1.5 rounded-lg flex items-center gap-2 transition-all ${
+            className={`min-h-[40px] sm:min-h-[34px] px-2.5 sm:px-3 py-1.5 rounded-lg flex items-center justify-center gap-1.5 transition-all min-w-0 ${
               visaoModo === 'aprovados'
                 ? 'bg-background text-foreground shadow-xs font-bold'
                 : 'text-muted-foreground hover:text-foreground'
             }`}
           >
-            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-            <span>Contratos Aprovados & Caixa</span>
-            <Badge variant="secondary" className="text-[10px] py-0 px-1.5 h-4 font-bold">
+            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+            <span className="truncate">Aprovados</span>
+            <Badge variant="secondary" className="text-[10px] py-0 px-1.5 h-4 font-bold shrink-0">
               {todosAprovados.length}
             </Badge>
           </button>
@@ -433,23 +516,23 @@ export const OrcamentosAbertos = ({ selectedMonth, onLancarPagamento, initialVis
           <button
             type="button"
             onClick={() => setVisaoModo('aguardando')}
-            className={`px-3 py-1.5 rounded-lg flex items-center gap-2 transition-all ${
+            className={`min-h-[40px] sm:min-h-[34px] px-2.5 sm:px-3 py-1.5 rounded-lg flex items-center justify-center gap-1.5 transition-all min-w-0 ${
               visaoModo === 'aguardando'
                 ? 'bg-indigo-600 text-white shadow-xs font-bold'
                 : 'text-muted-foreground hover:text-foreground'
             }`}
           >
-            <Target className="h-4 w-4" />
-            <span>Esperando Aprovação (Previsibilidade)</span>
-            <Badge className={`text-[10px] py-0 px-1.5 h-4 font-bold ${
+            <Target className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Aguardando</span>
+            <Badge className={`text-[10px] py-0 px-1.5 h-4 font-bold shrink-0 ${
               visaoModo === 'aguardando' ? 'bg-indigo-500/30 text-white border-indigo-300/40' : 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300'
             }`}>
-              {orcamentosAguardando.length} • {formatMoney(totalPrevisaoAguardando)}
+              {orcamentosAguardando.length}
             </Badge>
           </button>
         </div>
 
-        <div className="text-xs text-muted-foreground">
+        <div className="text-xs text-muted-foreground hidden sm:block">
           {visaoModo === 'aprovados' ? (
             <span>{qtdAtivosMes} contrato(s) ativo(s) neste mês</span>
           ) : (
@@ -729,144 +812,115 @@ export const OrcamentosAbertos = ({ selectedMonth, onLancarPagamento, initialVis
           </CardContent>
         </Card>
       ) : (
-        <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="flex flex-wrap items-center justify-between gap-2 text-base">
-            <span className="flex items-center gap-2 font-bold text-foreground">
-              <FileText className="h-5 w-5 text-primary" />
-              Orçamentos Aprovados & Integração Financeira
-            </span>
-            <div className="flex flex-wrap items-center gap-3 text-xs sm:text-sm font-normal">
-              <span className="text-muted-foreground">
-                Vendas (Fechado): <strong className="text-amber-600 font-bold">{formatMoney(totalVendasAprovadas)}</strong>
-              </span>
-              <span className="text-muted-foreground">
-                Recebido no Caixa: <strong className="text-emerald-600 font-bold">{formatMoney(totalRecebido)}</strong>
-              </span>
-              <span className="text-muted-foreground">
-                A Receber / Cartão: <strong className="text-orange-600 font-bold">{formatMoney(totalAberto)}</strong>
-              </span>
+        <Card className="overflow-hidden">
+        <CardHeader className="p-3.5 sm:p-5 pb-3 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="min-w-0">
+              <CardTitle className="flex items-center gap-2 text-sm sm:text-base font-bold text-foreground">
+                <FileText className="h-4 w-4 text-primary shrink-0" />
+                <span className="truncate">Orçamentos Aprovados</span>
+              </CardTitle>
+              <CardDescription className="text-[11px] sm:text-xs mt-0.5">
+                Carteira de contratos aprovados e parcelas vinculadas.
+              </CardDescription>
             </div>
-          </CardTitle>
-          <CardDescription className="text-xs">
-            Acompanhe o saldo recebido no caixa e as parcelas em aberto de cada plano de tratamento.
-          </CardDescription>
 
-          {/* Seletor de visualização mensal vs com saldo vs histórico completo */}
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/40 mt-1">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Button
-                type="button"
-                variant={filtroAba === 'ativos_mes' ? 'default' : 'outline'}
-                size="sm"
-                onClick={() => setFiltroAba('ativos_mes')}
-                className="h-7 text-xs font-semibold px-2.5 gap-1.5"
-              >
-                <Filter className="h-3.5 w-3.5" />
-                Ativos {mesFormatado ? `em ${mesFormatado}` : 'no Mês'} ({qtdAtivosMes})
-              </Button>
-
-              <Button
-                type="button"
-                variant={filtroAba === 'em_aberto' ? 'default' : 'outline'}
-                size="sm"
-                onClick={() => setFiltroAba('em_aberto')}
-                className="h-7 text-xs font-semibold px-2.5 gap-1.5"
-              >
-                <Clock className="h-3.5 w-3.5 text-amber-500" />
-                Apenas com Saldo a Receber ({qtdEmAberto})
-              </Button>
-
-              <Button
-                type="button"
-                variant={filtroAba === 'todos' ? 'default' : 'outline'}
-                size="sm"
-                onClick={() => setFiltroAba('todos')}
-                className="h-7 text-xs font-semibold px-2.5 gap-1.5"
-              >
-                Histórico Completo ({todosAprovados.length})
-              </Button>
-
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setVisaoModo('aguardando')}
-                className="h-7 text-xs font-semibold px-2.5 gap-1.5 border-indigo-500/30 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/10"
-                title="Ver orçamentos que estão aguardando aprovação do paciente e o valor total previsto"
-              >
-                <Target className="h-3.5 w-3.5 text-indigo-500" />
-                Esperando Aprovação ({orcamentosAguardando.length})
-                {totalPrevisaoAguardando > 0 && (
-                  <span className="font-bold text-indigo-600 dark:text-indigo-400">
-                    • {formatMoney(totalPrevisaoAguardando)}
-                  </span>
-                )}
-              </Button>
+            {/* Resumo compacto em 3 colunas (sem sobreposição ou quebra feia) */}
+            <div className="grid grid-cols-3 gap-1.5 sm:gap-3 text-left sm:text-right">
+              <div className="rounded-lg bg-muted/40 px-2 py-1.5 sm:bg-transparent sm:p-0">
+                <span className="text-[10px] text-muted-foreground block leading-tight">Contratado</span>
+                <strong className="text-xs sm:text-sm text-foreground font-bold tabular-nums">{formatMoney(totalVendasAprovadas)}</strong>
+              </div>
+              <div className="rounded-lg bg-emerald-500/5 px-2 py-1.5 sm:bg-transparent sm:p-0">
+                <span className="text-[10px] text-muted-foreground block leading-tight">Recebido</span>
+                <strong className="text-xs sm:text-sm text-emerald-600 dark:text-emerald-400 font-bold tabular-nums">{formatMoney(totalRecebido)}</strong>
+              </div>
+              <div className="rounded-lg bg-amber-500/5 px-2 py-1.5 sm:bg-transparent sm:p-0">
+                <span className="text-[10px] text-muted-foreground block leading-tight">Saldo</span>
+                <strong className="text-xs sm:text-sm text-amber-600 dark:text-amber-400 font-bold tabular-nums">{formatMoney(totalAberto)}</strong>
+              </div>
             </div>
           </div>
 
-          {/* Banner explicativo quando orçamentos quitados em outros meses estão ocultos */}
+          {/* Seletor compacto de filtro + botão discreto de seleção em lote */}
+          <div className="flex items-center gap-2 pt-2 border-t border-border/40">
+            <div className="flex-1 min-w-0 flex items-center gap-1.5">
+              <Filter className="h-3.5 w-3.5 text-muted-foreground shrink-0 hidden sm:block" />
+              <select
+                data-testid="select-filtro-orcamentos-aprovados"
+                aria-label="Filtrar orçamentos aprovados"
+                value={filtroAba}
+                onChange={(e) => setFiltroAba(e.target.value as 'ativos_mes' | 'em_aberto' | 'todos')}
+                className="h-10 sm:h-8 w-full sm:w-auto sm:min-w-[240px] rounded-lg border border-input bg-background px-2.5 text-xs font-semibold text-foreground"
+              >
+                <option value="ativos_mes">
+                  Ativos {mesFormatado ? `em ${mesFormatado}` : 'no mês'} ({qtdAtivosMes})
+                </option>
+                <option value="em_aberto">
+                  Com saldo a receber ({qtdEmAberto})
+                </option>
+                <option value="todos">
+                  Histórico completo ({todosAprovados.length})
+                </option>
+              </select>
+            </div>
+
+            {aprovados.length > 0 && (
+              <Button
+                type="button"
+                variant={mostrarAcoesLote || selecionadosIds.size > 0 ? 'secondary' : 'outline'}
+                size="sm"
+                data-testid="btn-toggle-lote-orcamentos"
+                onClick={() => setMostrarAcoesLote((v) => !v)}
+                className="h-10 sm:h-8 px-2.5 text-xs font-semibold gap-1.5 shrink-0"
+              >
+                <CheckSquare className="h-3.5 w-3.5" />
+                <span className="hidden xs:inline">Lote</span>
+                {selecionadosIds.size > 0 && (
+                  <Badge variant="default" className="h-4 px-1.5 text-[10px]">
+                    {selecionadosIds.size}
+                  </Badge>
+                )}
+              </Button>
+            )}
+          </div>
+
+          {/* Banner compacto quando há quitados ocultos */}
           {filtroAba === 'ativos_mes' && qtdOcultosOutrosMeses > 0 && (
-            <div className="p-2.5 rounded-lg border border-border/60 bg-muted/40 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 mt-2">
-              <div className="flex items-center gap-2 text-muted-foreground">
-                <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-                <span>
-                  <strong className="text-foreground">{qtdOcultosOutrosMeses}</strong> orçamento(s) já 100% quitado(s) em outros meses foram ocultados automaticamente para manter sua visão de {mesFormatado || 'mês'} focada.
-                </span>
-              </div>
-              <Button
+            <div className="px-2.5 py-2 rounded-lg border border-border/60 bg-muted/40 text-[11px] flex items-center justify-between gap-2">
+              <span className="text-muted-foreground truncate">
+                <strong className="text-foreground">{qtdOcultosOutrosMeses}</strong> quitado(s) em outros meses ocultos.
+              </span>
+              <button
                 type="button"
-                variant="ghost"
-                size="sm"
                 onClick={() => setFiltroAba('todos')}
-                className="h-6 text-xs text-primary hover:underline px-1.5 self-start sm:self-auto font-medium"
+                className="text-primary font-semibold whitespace-nowrap hover:underline"
               >
-                Ver Histórico Completo
-              </Button>
+                Ver todos
+              </button>
             </div>
           )}
 
-          {filtroAba === 'todos' && qtdOcultosOutrosMeses > 0 && (
-            <div className="p-2.5 rounded-lg border border-amber-500/30 bg-amber-500/5 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 mt-2">
-              <div className="flex items-center gap-2 text-amber-700 dark:text-amber-400">
-                <Clock className="h-4 w-4 shrink-0" />
-                <span>
-                  Exibindo histórico completo, incluindo <strong>{qtdOcultosOutrosMeses}</strong> orçamento(s) já quitado(s) em períodos anteriores.
-                </span>
-              </div>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setFiltroAba('ativos_mes')}
-                className="h-6 text-xs text-amber-700 dark:text-amber-400 hover:underline px-1.5 self-start sm:self-auto font-medium"
-              >
-                Ocultar Quitados de Outros Meses
-              </Button>
-            </div>
-          )}
-
-          {/* Barra de Ações em Lote e Filtros de Limpeza */}
-          {aprovados.length > 0 && (
-            <div className="pt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border/40 mt-2">
-              <div className="flex flex-wrap items-center gap-2 text-xs">
+          {/* Barra compacta de ações em lote (somente quando ativada ou com itens selecionados) */}
+          {aprovados.length > 0 && (mostrarAcoesLote || selecionadosIds.size > 0) && (
+            <div className="pt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border/40">
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
                   onClick={toggleSelecionarTodos}
-                  className="h-7 text-xs gap-1.5 font-medium"
+                  className="h-8 text-xs gap-1 font-medium px-2.5"
                 >
                   {selecionadosIds.size === aprovados.length ? (
                     <>
                       <CheckSquare className="h-3.5 w-3.5 text-primary" />
-                      Desmarcar Todos
+                      Desmarcar
                     </>
                   ) : (
                     <>
                       <Square className="h-3.5 w-3.5 text-muted-foreground" />
-                      Selecionar Todos ({aprovados.length})
+                      Todos ({aprovados.length})
                     </>
                   )}
                 </Button>
@@ -876,39 +930,31 @@ export const OrcamentosAbertos = ({ selectedMonth, onLancarPagamento, initialVis
                   variant="outline"
                   size="sm"
                   onClick={selecionarApenasFicticios}
-                  className="h-7 text-xs gap-1.5 text-amber-700 dark:text-amber-400 border-amber-300 dark:border-amber-800 hover:bg-amber-50 dark:hover:bg-amber-950/30 font-medium"
+                  className="h-8 text-xs gap-1 text-amber-700 dark:text-amber-400 border-amber-300 dark:border-amber-800 px-2.5"
                 >
                   <AlertCircle className="h-3.5 w-3.5 text-amber-600" />
-                  Selecionar Testes de Homologação
+                  Testes
                 </Button>
-
-                {selecionadosIds.size > 0 && (
-                  <span className="text-xs text-muted-foreground font-medium pl-1">
-                    {selecionadosIds.size} selecionado(s) · {formatMoney(totalValorSelecionados)}
-                  </span>
-                )}
               </div>
 
               {selecionadosIds.size > 0 && (
-                <div className="flex items-center gap-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="destructive"
-                    onClick={() => setModalLoteOpen(true)}
-                    className="h-7 text-xs gap-1.5 shadow-sm font-semibold"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    Excluir / Cancelar em Lote ({selecionadosIds.size})
-                  </Button>
-                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  onClick={() => setModalLoteOpen(true)}
+                  className="h-8 text-xs gap-1.5 font-semibold"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Excluir ({selecionadosIds.size}) · {formatMoney(totalValorSelecionados)}
+                </Button>
               )}
             </div>
           )}
         </CardHeader>
-        <CardContent className="space-y-3">
+        <CardContent className="p-3 sm:p-5 pt-0 space-y-3">
           {aprovados.length === 0 ? (
-            <p className="text-xs text-muted-foreground py-4 text-center">
+            <p className="text-xs text-muted-foreground py-6 text-center">
               Nenhum orçamento aprovado encontrado para este período.
             </p>
           ) : (
@@ -920,7 +966,6 @@ export const OrcamentosAbertos = ({ selectedMonth, onLancarPagamento, initialVis
               quitadoEmOutroMes,
               transacoesVinculadas,
               isPacienteOutroMes,
-              isFechadoNesteMes,
               mesFechamento,
               mesQuitacao,
               parcelaDoMes,
@@ -928,332 +973,307 @@ export const OrcamentosAbertos = ({ selectedMonth, onLancarPagamento, initialVis
             }) => {
               const isExpanded = expandedId === orcamento.id;
               const isSelected = selecionadosIds.has(orcamento.id);
-              const isTeste = isRegistroFicticioTeste(orcamento);
               const isOrfao = !orcamento.pacienteId || !pacientes.some((p) => p.id === orcamento.pacienteId);
+
+              // V4.4.0 GUARDA CRÍTICA DE INTEGRIDADE FINANCEIRA:
+              // Identificar obrigações REAIS pendentes vinculadas a este orçamento.
+              // NUNCA permitir baixar parcela inexistente quando transacoesVinculadas === 0!
+              const transacoesPendentes = transacoesVinculadas
+                .filter((t) => !ehTransacaoPaga(t) && t.status !== 'cancelado')
+                .sort((a, b) => {
+                  const da = new Date((a.vencimento as any) || a.data || 0).getTime();
+                  const db = new Date((b.vencimento as any) || b.data || 0).getTime();
+                  return da - db;
+                });
+
+              const transacaoPendenteDoMes = selectedMonth
+                ? transacoesPendentes.find((t) =>
+                    isDataNoMesString((t.vencimento as any) || t.data, selectedMonth)
+                  )
+                : null;
+              const transacaoAlvoRecebimento = transacaoPendenteDoMes || transacoesPendentes[0] || null;
+              const semLancamentoVinculado = !isQuitado && transacoesVinculadas.length === 0;
+              const saldoSemObrigacaoPendente =
+                !isQuitado && transacoesVinculadas.length > 0 && !transacaoAlvoRecebimento;
+
+              const proximoVencimentoStr = (() => {
+                if (transacaoAlvoRecebimento) {
+                  const dtRaw = (transacaoAlvoRecebimento.vencimento as any) || transacaoAlvoRecebimento.data;
+                  const dtBr = dtRaw ? new Date(dtRaw).toLocaleDateString('pt-BR') : null;
+                  return dtBr
+                    ? `Próx. venc.: ${dtBr} (${formatMoney(Number(transacaoAlvoRecebimento.valor || 0))})`
+                    : `Parcela em aberto: ${formatMoney(Number(transacaoAlvoRecebimento.valor || 0))}`;
+                }
+                if (proximasParcelas && proximasParcelas.length > 0) {
+                  return `Próx. venc.: ${proximasParcelas[0].dataBr} (${formatMoney(proximasParcelas[0].valor)})`;
+                }
+                if (parcelaDoMes?.vencimento) {
+                  return `Vencimento: ${parcelaDoMes.vencimento}`;
+                }
+                return null;
+              })();
 
               return (
                 <div
                   key={orcamento.id}
-                  className={`rounded-xl border p-4 space-y-3 transition-all relative ${
+                  data-testid="card-orcamento-aprovado-financeiro"
+                  data-orcamento-id={orcamento.id}
+                  className={`rounded-xl border p-3 sm:p-4 space-y-2.5 transition-all bg-card ${
                     isSelected
-                      ? 'ring-2 ring-primary/60 bg-primary/[0.02] border-primary/40'
+                      ? 'ring-2 ring-primary/60 border-primary/40 bg-primary/[0.02]'
                       : isQuitado
-                        ? 'bg-card border-border/60'
-                        : isPacienteOutroMes
-                          ? 'bg-gradient-to-r from-purple-500/[0.03] to-transparent border-purple-500/30'
-                          : 'bg-gradient-to-r from-amber-500/[0.03] to-transparent border-amber-500/30'
+                        ? 'border-border/70'
+                        : semLancamentoVinculado
+                          ? 'border-amber-500/40 bg-amber-500/[0.02]'
+                          : 'border-border/90'
                   }`}
                 >
+                  {/* Cabeçalho limpo: Checkbox quadrado 16x16 + Paciente + Tratamento + Status */}
                   <div
-                    className="flex flex-wrap items-start justify-between gap-2 cursor-pointer"
+                    className="flex items-start gap-2.5 cursor-pointer"
                     onClick={() => setExpandedId(isExpanded ? null : orcamento.id)}
                   >
-                    {/* Checkbox de seleção individual */}
                     <div
-                      className="pt-1 pr-1 shrink-0"
+                      className="pt-0.5 shrink-0 flex items-center"
                       onClick={(e) => {
                         e.stopPropagation();
-                        toggleSelecionado(orcamento.id);
                       }}
                     >
                       <Checkbox
+                        data-testid={`checkbox-orcamento-${orcamento.id.slice(0, 8)}`}
                         checked={isSelected}
                         onCheckedChange={() => toggleSelecionado(orcamento.id)}
+                        className="h-4 w-4 shrink-0"
                         aria-label={`Selecionar orçamento ${orcamento.titulo}`}
                       />
                     </div>
 
                     <div className="min-w-0 flex-1">
-                      <div className="font-bold text-sm sm:text-base truncate pr-2 flex items-center gap-2 text-foreground flex-wrap">
-                        {orcamento.titulo}
-                        {isPacienteOutroMes && (
-                          <Badge className="bg-purple-500/15 text-purple-700 dark:text-purple-300 border border-purple-500/30 text-[10px] font-semibold gap-1">
-                            <History className="h-3 w-3" /> Paciente de Outro Mês (Fechado em {mesFechamento})
-                          </Badge>
-                        )}
-                        {isFechadoNesteMes && (
-                          <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 text-[10px] font-semibold gap-1">
-                            <Sparkles className="h-3 w-3" /> Novo Contrato deste Mês
-                          </Badge>
-                        )}
-                        {isTeste && (
-                          <Badge variant="outline" className="text-[10px] h-4 text-amber-700 dark:text-amber-400 border-amber-300 dark:border-amber-800">
-                            Homologação/Teste
-                          </Badge>
-                        )}
-                        {isOrfao && (
-                          <Badge variant="outline" className="text-[10px] h-4 text-amber-600 border-amber-500/40 bg-amber-500/10 gap-1 font-semibold">
-                            <AlertTriangle className="h-3 w-3" /> Pendente de Conciliação
-                          </Badge>
-                        )}
-                        {isExpanded ? (
-                          <ChevronUp className="h-4 w-4 text-muted-foreground" />
-                        ) : (
-                          <ChevronDown className="h-4 w-4 text-muted-foreground" />
-                        )}
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="font-bold text-sm text-foreground truncate">
+                          {orcamento.pacienteNome || 'Paciente não vinculado'}
+                        </p>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {isQuitado ? (
+                            <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 text-[10px] font-semibold px-2 py-0.5">
+                              Quitado
+                            </Badge>
+                          ) : semLancamentoVinculado ? (
+                            <Badge
+                              data-testid="badge-sem-lancamento"
+                              className="bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/30 text-[10px] font-semibold px-2 py-0.5"
+                            >
+                              Sem lançamento
+                            </Badge>
+                          ) : (
+                            <Badge className="bg-blue-500/12 text-blue-700 dark:text-blue-300 border-blue-500/25 text-[10px] font-semibold px-2 py-0.5">
+                              {saldo.percentual.toFixed(0)}% pago
+                            </Badge>
+                          )}
+                          {isExpanded ? (
+                            <ChevronUp className="h-4 w-4 text-muted-foreground" />
+                          ) : (
+                            <ChevronDown className="h-4 w-4 text-muted-foreground" />
+                          )}
+                        </div>
                       </div>
-                      <div className="text-xs text-muted-foreground truncate flex items-center gap-2 mt-0.5">
-                        <span>Paciente: <strong className="text-foreground">{orcamento.pacienteNome || 'Sem paciente'}</strong></span>
-                        {isPacienteOutroMes && (
-                          <span className="text-[11px] text-purple-600 dark:text-purple-400 font-medium">
-                            • Origem: Fechado em {mesFechamento}
-                          </span>
-                        )}
-                      </div>
-                    </div>
 
-                    <div className="text-right flex-shrink-0 space-y-0.5">
-                      {isQuitado ? (
-                        <div className="flex flex-col items-end gap-1">
-                          <Badge className="bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-400 font-semibold gap-1 text-xs">
-                            <CheckCircle2 className="h-3 w-3" /> Quitado no Caixa {quitadoNoMesSelecionado && mesFormatado ? `(em ${mesFormatado})` : ''}
-                          </Badge>
-                          {quitadoEmOutroMes && (
-                            <Badge variant="outline" className="text-[10px] text-muted-foreground border-border/80">
-                              Quitado em {mesQuitacao}
-                            </Badge>
-                          )}
-                        </div>
-                      ) : (
-                        <div>
-                          {parcelaDoMes && parcelaDoMes.pagoNoMes > 0 && (
-                            <div className="text-xs text-emerald-600 font-bold flex items-center justify-end gap-1">
-                              <CheckCircle2 className="h-3 w-3" /> Parcela do Mês: {formatMoney(parcelaDoMes.pagoNoMes)} (Paga)
-                            </div>
-                          )}
-                          {parcelaDoMes && parcelaDoMes.aVencerNoMes > 0 && (
-                            <div className="text-xs text-amber-600 dark:text-amber-400 font-bold flex items-center justify-end gap-1">
-                              <Clock className="h-3 w-3" /> Parcela Prevista: {formatMoney(parcelaDoMes.aVencerNoMes)} {parcelaDoMes.vencimento ? `(${parcelaDoMes.vencimento})` : ''}
-                            </div>
-                          )}
-                          {(!parcelaDoMes || parcelaDoMes.valor === 0) && (
-                            <Badge className="bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-400 font-semibold gap-1 text-xs">
-                              <Clock className="h-3 w-3" /> Falta {formatMoney(saldo.saldo)}
-                            </Badge>
-                          )}
-                        </div>
-                      )}
-                      <div className="text-xs text-muted-foreground mt-0.5 font-medium">
-                        Tratamento: <strong className="text-foreground">{formatMoney(saldo.total)}</strong> · Pago no Total: <span className="text-emerald-600 font-bold">{formatMoney(saldo.pago)}</span> ({saldo.percentual.toFixed(0)}%)
-                      </div>
+                      <p className="text-xs text-muted-foreground line-clamp-1 mt-0.5">
+                        {orcamento.titulo || 'Plano de Tratamento'}
+                        {isPacienteOutroMes && mesFechamento ? ` · Fechado em ${mesFechamento}` : ''}
+                        {quitadoEmOutroMes && mesQuitacao ? ` · Quitado em ${mesQuitacao}` : ''}
+                        {quitadoNoMesSelecionado && mesFormatado ? ` · Quitado em ${mesFormatado}` : ''}
+                      </p>
                     </div>
                   </div>
 
-                  <Progress value={saldo.percentual} className="h-2.5 bg-muted" />
-
-                  {proximasParcelas && proximasParcelas.length > 0 && (
-                    <div className="p-2 rounded-lg bg-muted/40 border border-border/50 text-[11px] flex flex-wrap items-center justify-between gap-1 text-muted-foreground">
-                      <span className="flex items-center gap-1.5 font-medium text-foreground">
-                        <Calendar className="h-3.5 w-3.5 text-primary" />
-                        Expectativa de Parcelamento Futuro: <strong>{proximasParcelas.length} parcela(s) restante(s)</strong>
-                      </span>
-                      <span>
-                        Próxima Parcela: <strong className="text-foreground">{formatMoney(proximasParcelas[0].valor)}</strong> em <strong>{proximasParcelas[0].dataBr}</strong> ({proximasParcelas[0].metodo})
+                  {/* Métricas essenciais em 3 colunas limpas */}
+                  <div className="grid grid-cols-3 gap-2 rounded-lg bg-muted/35 p-2 text-left">
+                    <div className="min-w-0">
+                      <span className="text-[10px] text-muted-foreground block">Contratado</span>
+                      <span className="text-xs sm:text-sm font-bold text-foreground tabular-nums block truncate">
+                        {formatMoney(saldo.total)}
                       </span>
                     </div>
-                  )}
+                    <div className="min-w-0">
+                      <span className="text-[10px] text-muted-foreground block">Recebido</span>
+                      <span className="text-xs sm:text-sm font-bold text-emerald-600 dark:text-emerald-400 tabular-nums block truncate">
+                        {formatMoney(saldo.pago)}
+                      </span>
+                    </div>
+                    <div className="min-w-0">
+                      <span className="text-[10px] text-muted-foreground block">Restante</span>
+                      <span className={`text-xs sm:text-sm font-bold tabular-nums block truncate ${
+                        saldo.saldo > 0.009 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'
+                      }`}>
+                        {formatMoney(saldo.saldo)}
+                      </span>
+                    </div>
+                  </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-border/40">
-                    <span className="text-[11px] text-muted-foreground">
-                      {transacoesVinculadas.length} parcela(s)/lançamento(s) vinculados
+                  <Progress value={saldo.percentual} className="h-1.5 bg-muted" />
+
+                  {/* Linha compacta de vencimento + contagem de lançamentos */}
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-muted-foreground">
+                    <span className="truncate">
+                      {semLancamentoVinculado ? (
+                        <span
+                          data-testid="alerta-sem-lancamento-vinculado"
+                          className="text-amber-700 dark:text-amber-400 font-medium inline-flex items-center gap-1"
+                        >
+                          <AlertTriangle className="h-3 w-3 shrink-0" />
+                          0 lançamentos vinculados — gere as parcelas antes de dar baixa
+                        </span>
+                      ) : proximoVencimentoStr ? (
+                        <span className="inline-flex items-center gap-1 font-medium text-foreground/90">
+                          <Calendar className="h-3 w-3 text-primary shrink-0" />
+                          {proximoVencimentoStr}
+                        </span>
+                      ) : (
+                        <span>{transacoesVinculadas.length} lançamento(s) vinculado(s)</span>
+                      )}
                     </span>
+                    {!semLancamentoVinculado && (
+                      <span className="shrink-0">
+                        {transacoesVinculadas.length} parcela(s)
+                      </span>
+                    )}
+                  </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5 ml-auto">
-                      {/* Botão de Conciliação se estiver Órfão */}
-                      {isOrfao && (
+                  {/* Ações principais enxutas + menu secundário ⋯ */}
+                  <div className="flex items-center gap-2 pt-2 border-t border-border/50">
+                    {isOrfao && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-10 sm:h-8 text-xs text-amber-700 dark:text-amber-400 border-amber-400/60 bg-amber-500/10 gap-1 font-semibold flex-1 sm:flex-initial"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setOrcamentoParaConciliar(orcamento);
+                          setModalConciliarOpen(true);
+                        }}
+                      >
+                        <Handshake className="h-3.5 w-3.5 shrink-0" />
+                        Conciliar
+                      </Button>
+                    )}
+
+                    {!isQuitado && semLancamentoVinculado && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        data-testid="btn-gerar-lancamentos-orcamento"
+                        disabled={gerandoLancamentosId === orcamento.id}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleGerarLancamentosOrcamento(orcamento, saldo.saldo);
+                        }}
+                        className="h-10 sm:h-8 text-xs font-semibold gap-1.5 border-amber-500/50 text-amber-800 dark:text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 flex-1 sm:flex-initial"
+                      >
+                        {gerandoLancamentosId === orcamento.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                        ) : (
+                          <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+                        )}
+                        Gerar lançamentos
+                      </Button>
+                    )}
+
+                    {!isQuitado && saldoSemObrigacaoPendente && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        data-testid="btn-gerar-saldo-restante"
+                        disabled={gerandoLancamentosId === orcamento.id}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleGerarLancamentosOrcamento(orcamento, saldo.saldo);
+                        }}
+                        className="h-10 sm:h-8 text-xs font-semibold gap-1.5 border-amber-500/50 text-amber-800 dark:text-amber-300 bg-amber-500/10 flex-1 sm:flex-initial"
+                      >
+                        {gerandoLancamentosId === orcamento.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                        ) : (
+                          <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+                        )}
+                        Gerar saldo ({formatMoney(saldo.saldo)})
+                      </Button>
+                    )}
+
+                    {!isQuitado && transacaoAlvoRecebimento && (
+                      <>
                         <Button
                           size="sm"
                           variant="outline"
-                          className="h-8 text-xs text-amber-700 dark:text-amber-400 border-amber-400 dark:border-amber-700 bg-amber-500/10 hover:bg-amber-500/20 gap-1 font-semibold"
                           onClick={(e) => {
                             e.stopPropagation();
-                            setOrcamentoParaConciliar(orcamento);
-                            setModalConciliarOpen(true);
+                            cobrarWhatsApp({
+                              pacienteId: orcamento.pacienteId || transacaoAlvoRecebimento.pacienteId,
+                              valor: Number(transacaoAlvoRecebimento.valor || 0),
+                              descricao: transacaoAlvoRecebimento.descricao || `Parcela - ${orcamento.titulo}`,
+                              vencimento: (transacaoAlvoRecebimento.vencimento as any) || (transacaoAlvoRecebimento.data as any),
+                            });
                           }}
-                          title="Vincular este orçamento órfão à ficha de um paciente cadastrado"
+                          className="h-10 sm:h-8 px-3 text-xs border-emerald-500/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10 font-semibold gap-1.5 flex-1 sm:flex-initial"
                         >
-                          <Handshake className="h-3.5 w-3.5" />
-                          Conciliar Paciente
+                          <MessageCircle className="h-3.5 w-3.5 shrink-0" />
+                          Cobrar
                         </Button>
-                      )}
 
-                      {!isQuitado && (
-                        <>
-                          {parcelaDoMes.aVencerNoMes > 0 ? (
-                            <>
-                              <Button
-                                size="sm"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  cobrarWhatsApp({
-                                    pacienteId: orcamento.pacienteId,
-                                    valor: parcelaDoMes.aVencerNoMes,
-                                    descricao: `Parcela (${mesFormatado}) - ${orcamento.titulo}`,
-                                    vencimento: parcelaDoMes.vencimento,
-                                  });
-                                }}
-                                className="h-8 text-xs bg-[#25D366] hover:bg-[#20ba5a] text-white font-medium gap-1.5 shadow-sm"
-                                title="Cobrar parcela do mês pelo WhatsApp com chave PIX e valor"
-                              >
-                                <MessageCircle className="h-3.5 w-3.5 fill-white" />
-                                Cobrar Parcela
-                              </Button>
+                        <Button
+                          size="sm"
+                          data-testid="btn-receber-parcela-real"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDadosRecebimentoAvulso(null);
+                            setTransacaoSelecionada(transacaoAlvoRecebimento);
+                            setModalReceberOpen(true);
+                          }}
+                          className="h-10 sm:h-8 px-3 text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-semibold gap-1.5 flex-1 sm:flex-initial min-w-0"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                          <span className="truncate">
+                            Receber {formatMoney(Number(transacaoAlvoRecebimento.valor || 0))}
+                          </span>
+                        </Button>
+                      </>
+                    )}
 
-                              <Button
-                                size="sm"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setTransacaoSelecionada(null);
-                                  setDadosRecebimentoAvulso({
-                                    orcamentoId: orcamento.id,
-                                    pacienteId: orcamento.pacienteId || '',
-                                    valor: parcelaDoMes.aVencerNoMes,
-                                    descricao: `Parcela (${mesFormatado}) - ${orcamento.titulo}`,
-                                  });
-                                  setModalReceberOpen(true);
-                                }}
-                                className="h-8 text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-semibold gap-1.5 shadow-sm"
-                                title={`Dar baixa na parcela de ${formatMoney(parcelaDoMes.aVencerNoMes)} deste mês`}
-                              >
-                                <CheckCircle2 className="h-3.5 w-3.5" />
-                                Baixar Parcela: {formatMoney(parcelaDoMes.aVencerNoMes)}
-                              </Button>
-
-                              {saldo.saldo > parcelaDoMes.aVencerNoMes && (
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setTransacaoSelecionada(null);
-                                    setDadosRecebimentoAvulso({
-                                      orcamentoId: orcamento.id,
-                                      pacienteId: orcamento.pacienteId || '',
-                                      valor: saldo.saldo,
-                                      descricao: `Quitação Total: ${orcamento.titulo}`,
-                                    });
-                                    setModalReceberOpen(true);
-                                  }}
-                                  className="h-8 text-xs gap-1 border-emerald-500/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10"
-                                  title={`Quitar o saldo global restante de ${formatMoney(saldo.saldo)}`}
-                                >
-                                  <QrCode className="h-3.5 w-3.5" />
-                                  Quitar Saldo ({formatMoney(saldo.saldo)})
-                                </Button>
-                              )}
-                            </>
-                          ) : (
-                            <>
-                              <Button
-                                size="sm"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  cobrarWhatsApp({
-                                    pacienteId: orcamento.pacienteId,
-                                    valor: saldo.saldo,
-                                    descricao: `Saldo de Tratamento - ${orcamento.titulo}`,
-                                  });
-                                }}
-                                className="h-8 text-xs bg-[#25D366] hover:bg-[#20ba5a] text-white font-medium gap-1.5 shadow-sm"
-                                title="Cobrar saldo pendente pelo WhatsApp com chave PIX"
-                              >
-                                <MessageCircle className="h-3.5 w-3.5 fill-white" />
-                                Cobrar Saldo
-                              </Button>
-
-                              <Button
-                                size="sm"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setTransacaoSelecionada(null);
-                                  setDadosRecebimentoAvulso({
-                                    orcamentoId: orcamento.id,
-                                    pacienteId: orcamento.pacienteId || '',
-                                    valor: saldo.saldo,
-                                    descricao: `Pagamento: ${orcamento.titulo}`,
-                                  });
-                                  setModalReceberOpen(true);
-                                }}
-                                className="h-8 text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-semibold gap-1.5 shadow-sm"
-                              >
-                                <QrCode className="h-3.5 w-3.5" />
-                                Receber Saldo
-                              </Button>
-                            </>
-                          )}
-
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="h-8 text-xs text-indigo-600 dark:text-indigo-400 border-indigo-200 dark:border-indigo-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 gap-1.5 font-medium"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setApresentarOrcamento(orcamento);
-                            }}
-                            title="Apresentar este orçamento na frente do paciente"
-                          >
-                            <Eye className="h-3.5 w-3.5" />
-                            Apresentar
-                          </Button>
-
-                          {onLancarPagamento && (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="h-8 text-xs gap-1"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onLancarPagamento({
-                                  orcamentoId: orcamento.id,
-                                  pacienteId: orcamento.pacienteId || '',
-                                  pacienteNome: orcamento.pacienteNome,
-                                  descricao: `Pagamento: ${orcamento.titulo}`,
-                                  valor: saldo.saldo,
-                                  tipo: 'receita',
-                                  status: 'pago',
-                                  metodoPagamento: 'pix',
-                                });
-                              }}
-                            >
-                              <Plus className="h-3.5 w-3.5" />
-                              Outra Forma
-                            </Button>
-                          )}
-                        </>
-                      )}
-
-                      {/* Botão de Edição Permitida */}
+                    {isQuitado && (
                       <Button
                         size="sm"
-                        variant="ghost"
-                        className="h-8 text-xs text-muted-foreground hover:text-foreground gap-1 font-medium"
+                        variant="outline"
                         onClick={(e) => {
                           e.stopPropagation();
-                          setOrcamentoParaEditar(orcamento);
-                          setModalEditarOpen(true);
+                          setExpandedId(isExpanded ? null : orcamento.id);
                         }}
-                        title="Editar observações ou informações permitidas deste lançamento"
+                        className="h-10 sm:h-8 px-3 text-xs font-semibold gap-1.5 flex-1 sm:flex-initial"
                       >
-                        <Pencil className="h-3.5 w-3.5" />
-                        Editar
+                        <Receipt className="h-3.5 w-3.5 shrink-0" />
+                        {isExpanded ? 'Ocultar parcelas' : 'Ver parcelas'}
                       </Button>
+                    )}
 
-                      {/* Botão de Exclusão / Cancelamento Individual */}
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-8 text-xs text-muted-foreground hover:text-destructive hover:bg-destructive/10 gap-1.5 font-medium"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setOrcamentoParaExcluir(orcamento);
-                          setModalExcluirIndividualOpen(true);
-                        }}
-                        title="Excluir ou cancelar lançamento financeiro deste orçamento"
-                      >
-                        <Trash2 className="h-3.5 w-3.5 text-destructive" />
-                        Excluir
-                      </Button>
-                    </div>
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="outline"
+                      data-testid="btn-menu-acoes-orcamento"
+                      aria-label={`Mais ações para ${orcamento.pacienteNome || orcamento.titulo}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setMenuAcoesItem({
+                          orcamento,
+                          saldo,
+                          isQuitado,
+                          isOrfao,
+                          transacoesVinculadas,
+                        });
+                      }}
+                      className="h-10 w-10 sm:h-8 sm:w-8 shrink-0 ml-auto"
+                    >
+                      <MoreHorizontal className="h-4 w-4" />
+                    </Button>
                   </div>
 
                   {/* Expansão com histórico de pagamentos e parcelas */}
@@ -1365,17 +1385,19 @@ export const OrcamentosAbertos = ({ selectedMonth, onLancarPagamento, initialVis
 
       {/* Modal de Recebimento de Parcela */}
       <ModalReceberPagamento
-        open={modalReceberOpen}
-        onOpenChange={(open) => {
-          setModalReceberOpen(open);
-          if (!open) {
-            setTransacaoSelecionada(null);
-            setDadosRecebimentoAvulso(null);
-          }
+        isOpen={modalReceberOpen}
+        onClose={() => {
+          setModalReceberOpen(false);
+          setTransacaoSelecionada(null);
+          setDadosRecebimentoAvulso(null);
         }}
-        transacao={transacaoSelecionada}
-        dadosAvulsos={dadosRecebimentoAvulso}
+        transacaoPendente={transacaoSelecionada}
+        pacientePredefinidoId={transacaoSelecionada?.pacienteId || dadosRecebimentoAvulso?.pacienteId}
+        orcamentoIdPredefinido={transacaoSelecionada?.orcamentoId || dadosRecebimentoAvulso?.orcamentoId}
+        valorSugerido={transacaoSelecionada?.valor ?? dadosRecebimentoAvulso?.valor}
+        descricaoSugerida={transacaoSelecionada?.descricao || dadosRecebimentoAvulso?.descricao}
         onSuccess={() => {
+          reloadTransacoes();
           reloadOrcamentos();
         }}
       />
@@ -1429,6 +1451,106 @@ export const OrcamentosAbertos = ({ selectedMonth, onLancarPagamento, initialVis
           reloadOrcamentos();
           setExpandedId(null);
         }}
+      />
+
+      {/* Menu de Ações Secundárias do Orçamento Aprovado (MobileBottomSheet) */}
+      <MobileBottomSheet
+        open={!!menuAcoesItem}
+        onClose={() => setMenuAcoesItem(null)}
+        title={menuAcoesItem?.orcamento.pacienteNome || 'Ações do orçamento'}
+        subtitle={menuAcoesItem?.orcamento.titulo || undefined}
+        testId="sheet-acoes-orcamento-financeiro"
+        actions={
+          menuAcoesItem
+            ? ([
+                {
+                  id: 'parcelas',
+                  label: expandedId === menuAcoesItem.orcamento.id ? 'Ocultar parcelas vinculadas' : 'Ver parcelas vinculadas',
+                  description: `${menuAcoesItem.transacoesVinculadas.length} lançamento(s)`,
+                  icon: <Receipt className="h-4 w-4" />,
+                  onClick: () =>
+                    setExpandedId(
+                      expandedId === menuAcoesItem.orcamento.id ? null : menuAcoesItem.orcamento.id
+                    ),
+                },
+                {
+                  id: 'apresentar',
+                  label: 'Apresentar proposta',
+                  description: 'Abrir apresentação comercial ao paciente',
+                  icon: <Eye className="h-4 w-4" />,
+                  onClick: () => setApresentarOrcamento(menuAcoesItem.orcamento),
+                },
+                ...(menuAcoesItem.orcamento.pacienteId
+                  ? [
+                      {
+                        id: 'ficha',
+                        label: 'Abrir ficha do paciente',
+                        icon: <User className="h-4 w-4" />,
+                        onClick: () =>
+                          navigate(`/pacientes/${menuAcoesItem.orcamento.pacienteId}?tab=orcamentos`),
+                      } as MobileSheetAction,
+                    ]
+                  : []),
+                ...(!menuAcoesItem.isQuitado &&
+                menuAcoesItem.transacoesVinculadas.length > 0 &&
+                onLancarPagamento
+                  ? [
+                      {
+                        id: 'outra_forma',
+                        label: 'Lançar pagamento complementar',
+                        description: 'Registrar recebimento manual em outra forma',
+                        icon: <Plus className="h-4 w-4" />,
+                        onClick: () =>
+                          onLancarPagamento({
+                            orcamentoId: menuAcoesItem.orcamento.id,
+                            pacienteId: menuAcoesItem.orcamento.pacienteId || '',
+                            pacienteNome: menuAcoesItem.orcamento.pacienteNome,
+                            descricao: `Pagamento: ${menuAcoesItem.orcamento.titulo}`,
+                            valor: menuAcoesItem.saldo.saldo,
+                            tipo: 'receita',
+                            status: 'pago',
+                            metodoPagamento: 'pix',
+                          }),
+                      } as MobileSheetAction,
+                    ]
+                  : []),
+                ...(menuAcoesItem.isOrfao
+                  ? [
+                      {
+                        id: 'conciliar',
+                        label: 'Conciliar paciente',
+                        description: 'Vincular este orçamento à ficha de um paciente',
+                        icon: <Handshake className="h-4 w-4" />,
+                        tone: 'warning' as const,
+                        onClick: () => {
+                          setOrcamentoParaConciliar(menuAcoesItem.orcamento);
+                          setModalConciliarOpen(true);
+                        },
+                      } as MobileSheetAction,
+                    ]
+                  : []),
+                {
+                  id: 'editar',
+                  label: 'Editar informações',
+                  icon: <Pencil className="h-4 w-4" />,
+                  onClick: () => {
+                    setOrcamentoParaEditar(menuAcoesItem.orcamento);
+                    setModalEditarOpen(true);
+                  },
+                },
+                {
+                  id: 'excluir',
+                  label: 'Excluir / cancelar registro',
+                  icon: <Trash2 className="h-4 w-4" />,
+                  tone: 'danger' as const,
+                  onClick: () => {
+                    setOrcamentoParaExcluir(menuAcoesItem.orcamento);
+                    setModalExcluirIndividualOpen(true);
+                  },
+                },
+              ] as MobileSheetAction[])
+            : []
+        }
       />
 
       {/* Modal de Edição de Registro Financeiro */}

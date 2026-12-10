@@ -9,7 +9,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
 import { consultaSchema, ConsultaFormData } from '@/schemas/validations';
 import { useDentalSystem } from '@/context/DentalSystemContext';
-import { CalendarIcon, Clock, User, UserPlus, Loader2 } from 'lucide-react';
+import { CalendarIcon, Clock, User, UserPlus, Loader2, ChevronDown, ChevronUp, SlidersHorizontal } from 'lucide-react';
 import { format } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { useAuth } from '@/context/AuthContext';
@@ -62,6 +62,7 @@ const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPat
   const [pendingPatientId, setPendingPatientId] = React.useState<string | null>(null);
   const [periodoSelecionado, setPeriodoSelecionado] = React.useState<string | null>(null);
   const [isCalendarOpen, setIsCalendarOpen] = React.useState(false);
+  const [mostrarOpcoesAdicionais, setMostrarOpcoesAdicionais] = React.useState(false);
 
 
   const horaInicialPadrao = (selectedTime || '09:00').substring(0, 5);
@@ -133,6 +134,8 @@ const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPat
         });
       }
       setPeriodoSelecionado(null);
+      setIsCalendarOpen(false);
+      setMostrarOpcoesAdicionais(false);
     }
   }, [isOpen, selectedDate, selectedTime, initialPatientId, editingConsulta, form]);
 
@@ -169,6 +172,8 @@ const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPat
       form.setValue('duracao', periodo.duracao, { shouldValidate: true, shouldDirty: true });
     } else {
       setPeriodoSelecionado(null);
+      setIsCalendarOpen(false);
+      setMostrarOpcoesAdicionais(false);
     }
   };
 
@@ -336,7 +341,9 @@ const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPat
     <>
       <Dialog open={isOpen} onOpenChange={onClose}>
         <DialogContent
-          className="max-w-lg sm:max-w-xl md:max-w-2xl w-[94vw] max-h-[92vh] overflow-y-auto overflow-x-hidden p-4 sm:p-5"
+          mobileFullScreen
+          className="max-w-lg sm:max-w-xl p-0 gap-0 overflow-hidden"
+          data-testid="modal-nova-consulta"
           onInteractOutside={(e) => {
             const target = e.target as HTMLElement;
             if (isCalendarOpen || target?.closest?.('[data-radix-popper-content-wrapper]') || target?.closest?.('.rdp')) {
@@ -349,10 +356,10 @@ const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPat
             }
           }}
         >
-          <DialogHeader className="pb-1">
-            <DialogTitle className="flex items-center gap-2 text-base sm:text-lg">
-              <CalendarIcon className="h-5 w-5 text-primary" />
-              {editingConsulta ? 'Remarcar Consulta' : 'Nova Consulta'}
+          <DialogHeader className="px-4 sm:px-5 py-3 border-b border-border/70 shrink-0 text-left pr-12">
+            <DialogTitle className="flex items-center gap-2 text-base font-bold">
+              <CalendarIcon className="h-4 w-4 text-primary shrink-0" />
+              <span>{editingConsulta ? 'Remarcar Consulta' : 'Nova Consulta'}</span>
             </DialogTitle>
           </DialogHeader>
 
@@ -372,162 +379,58 @@ const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPat
                   }
                 )(e);
               }}
-              className="space-y-3"
+              className="flex flex-col flex-1 min-h-0"
             >
-              {/* Paciente */}
-              <FormField
-                control={form.control}
-                name="pacienteId"
-                render={({ field }) => (
-                  <FormItem className="space-y-1">
-                    <FormLabel className="flex items-center gap-1.5 text-xs font-semibold">
-                      <User className="h-3.5 w-3.5 text-primary" />
-                      Paciente
-                    </FormLabel>
-                    <div className="flex gap-2 items-center">
-                      <div className="flex-1 min-w-0">
-                        <PacienteCombobox
-                          pacientes={pacientes}
-                          value={field.value}
-                          onChange={field.onChange}
-                          onAddNew={() => setIsQuickPatientModalOpen(true)}
-                          placeholder="Buscar paciente por nome..."
-                        />
-                      </div>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="icon"
-                        onClick={() => setIsQuickPatientModalOpen(true)}
-                        className="shrink-0 h-9 w-9 hover:bg-emerald-500/10 hover:text-emerald-600 hover:border-emerald-500/40 transition-colors"
-                        title="Cadastrar novo paciente"
-                      >
-                        <UserPlus className="h-4 w-4" />
-                      </Button>
-                    </div>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              {/* Data e Status (2 colunas) */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-5 py-3.5 space-y-3.5">
+                {/* 1. Paciente */}
                 <FormField
                   control={form.control}
-                  name="data"
+                  name="pacienteId"
                   render={({ field }) => (
-                    <FormItem className="flex flex-col space-y-1">
-                      <div className="flex items-center justify-between">
-                        <FormLabel className="text-xs">Data</FormLabel>
-                        {isCalendarOpen && (
-                          <button
-                            type="button"
-                            onClick={() => setIsCalendarOpen(false)}
-                            className="text-[11px] text-blue-600 dark:text-blue-400 font-medium hover:underline cursor-pointer"
-                          >
-                            Ocultar calendário
-                          </button>
-                        )}
-                      </div>
-
-                      <FormControl>
+                    <FormItem className="space-y-1">
+                      <FormLabel className="flex items-center gap-1.5 text-xs font-semibold">
+                        <User className="h-3.5 w-3.5 text-primary" />
+                        Paciente
+                      </FormLabel>
+                      <div className="flex gap-2 items-center">
+                        <div className="flex-1 min-w-0">
+                          <PacienteCombobox
+                            pacientes={pacientes}
+                            value={field.value}
+                            onChange={field.onChange}
+                            onAddNew={() => setIsQuickPatientModalOpen(true)}
+                            placeholder="Buscar paciente por nome..."
+                          />
+                        </div>
                         <Button
                           type="button"
                           variant="outline"
-                          onClick={() => setIsCalendarOpen((prev) => !prev)}
-                          className={cn(
-                            'w-full justify-between text-left font-normal h-9 text-xs border-input transition-colors',
-                            !field.value && 'text-muted-foreground',
-                            isCalendarOpen && 'border-primary ring-1 ring-primary bg-primary/5 font-semibold text-primary'
-                          )}
-                          title="Clique para abrir ou fechar o calendário de datas dentro do popup"
+                          size="icon"
+                          onClick={() => setIsQuickPatientModalOpen(true)}
+                          className="shrink-0 h-11 w-11 sm:h-10 sm:w-10 hover:bg-emerald-500/10 hover:text-emerald-600 hover:border-emerald-500/40 transition-colors"
+                          title="Cadastrar novo paciente"
+                          aria-label="Cadastrar novo paciente"
                         >
-                          <span className="truncate">
-                            {field.value ? format(field.value, 'dd/MM/yyyy') : 'Selecione uma data'}
-                          </span>
-                          <CalendarIcon className="h-3.5 w-3.5 text-primary opacity-80 shrink-0 ml-1" />
+                          <UserPlus className="h-4 w-4" />
                         </Button>
-                      </FormControl>
+                      </div>
                       <FormMessage />
                     </FormItem>
                   )}
                 />
 
-                <FormField
-                  control={form.control}
-                  name="status"
-                  render={({ field }) => (
-                    <FormItem className="space-y-1">
-                      <FormLabel className="text-xs">Status</FormLabel>
-                      <Select onValueChange={field.onChange} value={field.value}>
-                        <FormControl>
-                          <SelectTrigger className="h-9 text-xs">
-                            <SelectValue />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent>
-                          <SelectItem value="agendado">Agendado</SelectItem>
-                          <SelectItem value="confirmado">Confirmado</SelectItem>
-                          <SelectItem value="realizado">Realizado</SelectItem>
-                          <SelectItem value="remarcado">Remarcado</SelectItem>
-                          <SelectItem value="faltou">Faltou</SelectItem>
-                          <SelectItem value="cancelado">Cancelado</SelectItem>
-                        </SelectContent>
-                      </Select>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-
-              {/* Calendário Visual Aberto Diretamente Dentro do Popup (Único e Responsivo) */}
-              {isCalendarOpen && (
-                <div className="p-3 sm:p-4 border rounded-xl bg-card shadow-sm flex flex-col items-center justify-center animate-in fade-in-50 zoom-in-95 border-primary/30 bg-muted/20 w-full transition-all">
-                  <div className="flex items-center justify-between w-full pb-2 mb-1 border-b border-border/80 text-xs">
-                    <span className="font-semibold text-foreground flex items-center gap-1.5">
-                      <CalendarIcon className="h-4 w-4 text-primary" />
-                      Escolha o Dia no Calendário
-                    </span>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setIsCalendarOpen(false)}
-                      className="h-6 px-2 text-[11px] text-muted-foreground hover:text-foreground"
-                    >
-                      Fechar
-                    </Button>
-                  </div>
-                  <Calendar
-                    mode="single"
-                    selected={form.watch('data')}
-                    onSelect={(date) => {
-                      if (!date) return;
-                      form.setValue('data', new Date(date.getFullYear(), date.getMonth(), date.getDate(), 9, 0, 0), {
-                        shouldValidate: true,
-                        shouldDirty: true,
-                      });
-                      setIsCalendarOpen(false);
-                    }}
-                    locale={ptBR}
-                    className="p-1 pointer-events-auto max-w-full"
-                  />
-                </div>
-              )}
-
-              {/* Procedimento e Dentista (2 colunas) */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {/* 2. Procedimento */}
                 <FormField
                   control={form.control}
                   name="procedimento"
                   render={({ field }) => (
                     <FormItem className="space-y-1">
-                      <FormLabel className="text-xs">Procedimento</FormLabel>
+                      <FormLabel className="text-xs font-semibold">Procedimento</FormLabel>
                       <FormControl>
                         <Input
-                          placeholder="Selecione ou digite..."
+                          placeholder="Selecione ou digite o procedimento..."
                           list="lista-procedimentos"
-                          className="h-9 text-xs"
+                          className="h-11 sm:h-10 text-sm sm:text-xs"
                           {...field}
                           onChange={(e) => {
                             field.onChange(e);
@@ -551,114 +454,144 @@ const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPat
                   )}
                 />
 
+                {/* 3. Data */}
                 <FormField
                   control={form.control}
-                  name="dentista"
+                  name="data"
                   render={({ field }) => (
-                    <FormItem className="space-y-1">
-                      <FormLabel className="text-xs">Dentista (Opcional)</FormLabel>
-                      <Select onValueChange={field.onChange} value={field.value || "none"}>
-                        <FormControl>
-                          <SelectTrigger className="h-9 text-xs">
-                            <SelectValue placeholder="Selecione um dentista" />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent>
-                          <SelectItem value="none">Sem dentista específico</SelectItem>
-                          {dentistasAtivos.map((d) => (
-                            <SelectItem key={d.id} value={d.nome}>
-                              {d.nome}{d.especialidade ? " - " + d.especialidade : ""}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                    <FormItem className="flex flex-col space-y-1">
+                      <div className="flex items-center justify-between">
+                        <FormLabel className="text-xs font-semibold">Data</FormLabel>
+                        {isCalendarOpen && (
+                          <button
+                            type="button"
+                            onClick={() => setIsCalendarOpen(false)}
+                            className="text-xs text-primary font-medium hover:underline cursor-pointer"
+                          >
+                            Ocultar calendário
+                          </button>
+                        )}
+                      </div>
+                      <FormControl>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() => setIsCalendarOpen((prev) => !prev)}
+                          className={cn(
+                            'w-full justify-between text-left font-medium h-11 sm:h-10 text-sm sm:text-xs border-input transition-colors',
+                            !field.value && 'text-muted-foreground',
+                            isCalendarOpen && 'border-primary ring-1 ring-primary bg-primary/5 font-semibold text-primary'
+                          )}
+                        >
+                          <span className="truncate">
+                            {field.value ? format(field.value, "dd/MM/yyyy (EEEE)", { locale: ptBR }) : 'Selecione uma data'}
+                          </span>
+                          <CalendarIcon className="h-4 w-4 text-primary opacity-80 shrink-0 ml-1" />
+                        </Button>
+                      </FormControl>
                       <FormMessage />
                     </FormItem>
                   )}
                 />
-              </div>
 
-              {/* Seção: Horários e Duração Compacta e Encaixada */}
-              <div className="rounded-lg border border-primary/20 bg-primary/5 p-2.5 sm:p-3 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold flex items-center gap-1.5 text-foreground">
-                    <Clock className="h-3.5 w-3.5 text-primary" />
-                    Horários e Duração da Consulta
-                  </span>
-                  <span className="text-[11px] font-semibold text-primary bg-primary/10 px-2 py-0.5 rounded">
-                    {formatarIntervaloHorario(form.watch('hora'), form.watch('duracao'))}
-                  </span>
-                </div>
+                {isCalendarOpen && (
+                  <div className="p-2.5 border rounded-xl bg-muted/20 border-primary/30 flex flex-col items-center justify-center w-full">
+                    <Calendar
+                      mode="single"
+                      selected={form.watch('data')}
+                      onSelect={(date) => {
+                        if (!date) return;
+                        form.setValue('data', new Date(date.getFullYear(), date.getMonth(), date.getDate(), 9, 0, 0), {
+                          shouldValidate: true,
+                          shouldDirty: true,
+                        });
+                        setIsCalendarOpen(false);
+                      }}
+                      locale={ptBR}
+                      className="p-1 pointer-events-auto max-w-full"
+                    />
+                  </div>
+                )}
 
-                {/* Grid de 3 colunas: Início, Finalização e Duração em uma só linha! */}
-                <div className="grid grid-cols-3 gap-2 sm:gap-3">
-                  <FormField
-                    control={form.control}
-                    name="hora"
-                    render={({ field }) => (
-                      <FormItem className="space-y-0.5">
-                        <FormLabel className="text-[11px] text-muted-foreground font-medium">
-                          Início
-                        </FormLabel>
-                        <FormControl>
-                          <Input
-                            type="time"
-                            value={field.value}
-                            onChange={(e) => handleHoraInicioChange(e.target.value)}
-                            className="h-8 text-xs font-semibold bg-background px-2"
-                          />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
+                {/* 4. Horário inicial, Duração e Horário final (automático e editável) */}
+                <div className="rounded-xl border border-primary/20 bg-primary/[0.04] p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold flex items-center gap-1.5 text-foreground">
+                      <Clock className="h-3.5 w-3.5 text-primary shrink-0" />
+                      Horário e duração
+                    </span>
+                    <span className="text-[11px] font-semibold text-primary bg-primary/10 px-2 py-0.5 rounded-full whitespace-nowrap">
+                      {formatarIntervaloHorario(form.watch('hora'), form.watch('duracao'))}
+                    </span>
+                  </div>
 
-                  <FormField
-                    control={form.control}
-                    name="horaFim"
-                    render={({ field }) => (
-                      <FormItem className="space-y-0.5">
-                        <FormLabel className="text-[11px] text-muted-foreground font-medium">
-                          Finalização
-                        </FormLabel>
-                        <FormControl>
-                          <Input
-                            type="time"
-                            value={field.value || calcularHoraFim(form.watch('hora'), form.watch('duracao'))}
-                            onChange={(e) => handleHoraFimChange(e.target.value)}
-                            className="h-8 text-xs font-semibold bg-background px-2"
-                          />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
+                  <div className="grid grid-cols-3 gap-2">
+                    <FormField
+                      control={form.control}
+                      name="hora"
+                      render={({ field }) => (
+                        <FormItem className="space-y-1">
+                          <FormLabel className="text-[11px] text-muted-foreground font-medium">
+                            Início
+                          </FormLabel>
+                          <FormControl>
+                            <Input
+                              type="time"
+                              value={field.value}
+                              onChange={(e) => handleHoraInicioChange(e.target.value)}
+                              className="h-10 text-xs font-semibold bg-background px-2"
+                            />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
 
-                  <FormItem className="space-y-0.5">
-                    <FormLabel className="text-[11px] text-muted-foreground font-medium">
-                      Duração (min)
-                    </FormLabel>
-                    <FormControl>
-                      <Input
-                        type="number"
-                        min={5}
-                        step={5}
-                        value={form.watch('duracao') || 60}
-                        onChange={(e) => handleDuracaoChange(Number(e.target.value) || 60)}
-                        className="h-8 text-xs font-bold text-center bg-background px-2"
-                      />
-                    </FormControl>
-                  </FormItem>
-                </div>
+                    <FormField
+                      control={form.control}
+                      name="horaFim"
+                      render={({ field }) => (
+                        <FormItem className="space-y-1">
+                          <FormLabel className="text-[11px] text-muted-foreground font-medium">
+                            Fim
+                          </FormLabel>
+                          <FormControl>
+                            <Input
+                              type="time"
+                              value={field.value || calcularHoraFim(form.watch('hora'), form.watch('duracao'))}
+                              onChange={(e) => handleHoraFimChange(e.target.value)}
+                              className="h-10 text-xs font-semibold bg-background px-2"
+                            />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
 
-                {/* Linha de Chips Rápidos e Período Completo lado a lado */}
-                <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5 border-t border-border/40">
-                  <div className="flex flex-wrap items-center gap-1">
+                    <FormItem className="space-y-1">
+                      <FormLabel className="text-[11px] text-muted-foreground font-medium">
+                        Duração
+                      </FormLabel>
+                      <FormControl>
+                        <Input
+                          type="number"
+                          min={5}
+                          step={5}
+                          value={form.watch('duracao') || 60}
+                          onChange={(e) => handleDuracaoChange(Number(e.target.value) || 60)}
+                          className="h-10 text-xs font-bold text-center bg-background px-2"
+                          aria-label="Duração em minutos"
+                        />
+                      </FormControl>
+                    </FormItem>
+                  </div>
+
+                  {/* Atalhos compactos de duração */}
+                  <div className="grid grid-cols-5 gap-1.5 pt-1">
                     {[
-                      { min: 15, label: '15m' },
                       { min: 30, label: '30m' },
                       { min: 45, label: '45m' },
-                      { min: 60, label: '1h (Padrão)' },
+                      { min: 60, label: '1h' },
                       { min: 90, label: '1h30' },
                       { min: 120, label: '2h' },
                     ].map((item) => {
@@ -669,7 +602,7 @@ const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPat
                           type="button"
                           onClick={() => handleDuracaoChange(item.min)}
                           className={cn(
-                            'text-[10px] sm:text-[11px] px-2 py-0.5 rounded font-medium border transition-colors cursor-pointer',
+                            'min-h-[36px] text-xs rounded-lg font-semibold border transition-colors cursor-pointer',
                             ativo
                               ? 'bg-primary text-primary-foreground border-primary shadow-xs'
                               : 'bg-background hover:bg-muted text-muted-foreground border-border'
@@ -681,60 +614,148 @@ const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPat
                     })}
                   </div>
 
-                  <div className="min-w-[150px] flex-1 sm:flex-initial">
-                    <Select
-                      value={periodoSelecionado ?? ''}
-                      onValueChange={handlePeriodoChange}
-                    >
-                      <SelectTrigger className="h-6 text-[10px] bg-background text-muted-foreground w-full">
-                        <SelectValue placeholder="Período completo..." />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {PERIODOS.map((p) => (
-                          <SelectItem key={p.value} value={p.value} className="text-xs">
-                            {p.label}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
+                  {periodoSelecionado && (
+                    <p className="text-[11px] text-amber-600 dark:text-amber-400 font-medium">
+                      Período completo selecionado: a agenda será bloqueada neste intervalo.
+                    </p>
+                  )}
                 </div>
 
-                {periodoSelecionado && (
-                  <p className="text-[10px] text-amber-500 font-medium">
-                    ⚠️ A agenda será bloqueada no intervalo inteiro deste período.
-                  </p>
-                )}
+                {/* 5. Opções adicionais (recolhível: Status, Dentista, Período completo e Observações) */}
+                <div className="rounded-xl border border-border/80 bg-card overflow-hidden">
+                  <button
+                    type="button"
+                    data-testid="btn-opcoes-adicionais-consulta"
+                    onClick={() => setMostrarOpcoesAdicionais((v) => !v)}
+                    className="w-full min-h-[46px] px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-muted/40 transition-colors"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <SlidersHorizontal className="h-4 w-4 text-muted-foreground shrink-0" />
+                      <span className="text-xs font-semibold text-foreground">Opções adicionais</span>
+                      <span className="text-[11px] text-muted-foreground truncate">
+                        ({form.watch('status') === 'agendado' ? 'Agendado' : form.watch('status')}
+                        {form.watch('dentista') ? ` · ${form.watch('dentista')}` : ''})
+                      </span>
+                    </div>
+                    {mostrarOpcoesAdicionais ? (
+                      <ChevronUp className="h-4 w-4 text-muted-foreground shrink-0" />
+                    ) : (
+                      <ChevronDown className="h-4 w-4 text-muted-foreground shrink-0" />
+                    )}
+                  </button>
+
+                  {mostrarOpcoesAdicionais && (
+                    <div
+                      data-testid="secao-opcoes-adicionais-consulta"
+                      className="px-3.5 pb-3.5 pt-2 border-t border-border/60 space-y-3 bg-muted/15"
+                    >
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <FormField
+                          control={form.control}
+                          name="status"
+                          render={({ field }) => (
+                            <FormItem className="space-y-1">
+                              <FormLabel className="text-xs">Status</FormLabel>
+                              <Select onValueChange={field.onChange} value={field.value}>
+                                <FormControl>
+                                  <SelectTrigger className="h-10 text-xs">
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                </FormControl>
+                                <SelectContent>
+                                  <SelectItem value="agendado">Agendado</SelectItem>
+                                  <SelectItem value="confirmado">Confirmado</SelectItem>
+                                  <SelectItem value="realizado">Realizado</SelectItem>
+                                  <SelectItem value="remarcado">Remarcado</SelectItem>
+                                  <SelectItem value="faltou">Faltou</SelectItem>
+                                  <SelectItem value="cancelado">Cancelado</SelectItem>
+                                </SelectContent>
+                              </Select>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+
+                        <FormField
+                          control={form.control}
+                          name="dentista"
+                          render={({ field }) => (
+                            <FormItem className="space-y-1">
+                              <FormLabel className="text-xs">Dentista</FormLabel>
+                              <Select onValueChange={field.onChange} value={field.value || 'none'}>
+                                <FormControl>
+                                  <SelectTrigger className="h-10 text-xs">
+                                    <SelectValue placeholder="Selecione um dentista" />
+                                  </SelectTrigger>
+                                </FormControl>
+                                <SelectContent>
+                                  <SelectItem value="none">Sem dentista específico</SelectItem>
+                                  {dentistasAtivos.map((d) => (
+                                    <SelectItem key={d.id} value={d.nome}>
+                                      {d.nome}{d.especialidade ? ' - ' + d.especialidade : ''}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-foreground block">Período completo</label>
+                        <Select
+                          value={periodoSelecionado ?? 'none_periodo'}
+                          onValueChange={(val) => handlePeriodoChange(val === 'none_periodo' ? '' : val)}
+                        >
+                          <SelectTrigger className="h-10 text-xs bg-background">
+                            <SelectValue placeholder="Horário normal (sem bloqueio de período)" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="none_periodo" className="text-xs">
+                              Horário normal
+                            </SelectItem>
+                            {PERIODOS.map((p) => (
+                              <SelectItem key={p.value} value={p.value} className="text-xs">
+                                {p.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+
+                      <FormField
+                        control={form.control}
+                        name="observacoes"
+                        render={({ field }) => (
+                          <FormItem className="space-y-1">
+                            <FormLabel className="text-xs">Observações</FormLabel>
+                            <FormControl>
+                              <Textarea
+                                placeholder="Observações adicionais..."
+                                className="resize-none text-xs min-h-[64px] py-2"
+                                rows={2}
+                                {...field}
+                              />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                    </div>
+                  )}
+                </div>
               </div>
 
-              {/* Observações */}
-              <FormField
-                control={form.control}
-                name="observacoes"
-                render={({ field }) => (
-                  <FormItem className="space-y-1">
-                    <FormLabel className="text-xs">Observações (Opcional)</FormLabel>
-                    <FormControl>
-                      <Textarea 
-                        placeholder="Observações adicionais..."
-                        className="resize-none text-xs min-h-[44px] h-[44px] py-1.5"
-                        rows={2}
-                        {...field}
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              {/* Botões do Rodapé Encaixados */}
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-border/60">
-                <Button type="button" variant="outline" size="sm" onClick={onClose} className="h-8 text-xs">
+              {/* Rodapé fixo compacto */}
+              <div className="flex items-center justify-end gap-2 px-4 sm:px-5 py-3 border-t border-border/70 bg-background/95 backdrop-blur-sm shrink-0">
+                <Button type="button" variant="outline" onClick={onClose} className="h-10 sm:h-9 px-4 text-xs">
                   Cancelar
                 </Button>
-                <Button type="submit" size="sm" disabled={isLoading} className="h-8 text-xs font-semibold bg-primary text-primary-foreground shadow-xs">
+                <Button type="submit" disabled={isLoading} className="h-10 sm:h-9 px-4 text-xs font-semibold bg-primary text-primary-foreground shadow-xs">
                   {isLoading && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
-                  {editingConsulta ? 'Salvar Alterações' : 'Agendar Consulta'}
+                  {editingConsulta ? 'Salvar alterações' : 'Agendar consulta'}
                 </Button>
               </div>
             </form>

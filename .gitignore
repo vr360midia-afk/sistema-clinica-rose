@@ -29,6 +29,7 @@ supabase/.temp/
 backups/db/
 supabase/backups/
 backups/storage/
+backups/scripts_auditoria_*/
 *.sql.dump
 
 test-storage/

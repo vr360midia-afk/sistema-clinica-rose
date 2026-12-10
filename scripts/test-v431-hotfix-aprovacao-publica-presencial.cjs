@@ -207,27 +207,68 @@ async function launchBrowser({ width, height, mobile, userAgent, port, label }) 
 async function loginAdmin(client) {
   await client.send('Page.bringToFront');
   await client.send('Page.navigate', { url: `${PREVIEW_URL}/auth` });
-  await waitFor(() => client.eval(`return Boolean(document.querySelector('input[type="email"]'));`), 20000, 'Tela login');
+  await waitFor(
+    () => client.eval(`return Boolean(document.querySelector('input[type="email"]') && document.querySelector('input[type="password"]'));`),
+    25000,
+    'Tela login'
+  );
+  // Preenche com confirmação explícita de estado React antes de submeter (zero flakiness em headless)
+  for (let tentativa = 0; tentativa < 4; tentativa++) {
+    await sleep(600);
+    await client.eval(`const e=document.querySelector('input[type="email"]');if(e){e.click();e.focus();e.select();}`);
+    await client.send('Input.insertText', { text: DEMO_EMAIL });
+    await sleep(120);
+    await client.eval(`const p=document.querySelector('input[type="password"]');if(p){p.click();p.focus();p.select();}`);
+    await client.send('Input.insertText', { text: DEMO_PASSWORD });
+    await sleep(150);
+    const filled = await client.eval(`
+      const e = document.querySelector('input[type="email"]');
+      const p = document.querySelector('input[type="password"]');
+      const setNative = (el, val) => {
+        if (!el || el.value === val) return;
+        el.focus();
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+        setter.call(el, val);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      };
+      setNative(e, ${JSON.stringify(DEMO_EMAIL)});
+      setNative(p, ${JSON.stringify(DEMO_PASSWORD)});
+      return Boolean(e && p && e.value === ${JSON.stringify(DEMO_EMAIL)} && p.value.length > 5);
+    `);
+    if (filled) break;
+  }
   await sleep(300);
-
   await client.eval(`
-    const setVal = (el, val) => {
-      el.focus();
-      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-      setter.call(el, val);
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-      el.dispatchEvent(new Event('change', { bubbles: true }));
-    };
-    setVal(document.querySelector('input[type="email"]'), ${JSON.stringify(DEMO_EMAIL)});
-    setVal(document.querySelector('input[type="password"]'), ${JSON.stringify(DEMO_PASSWORD)});
-  `);
-  await sleep(250);
-  await client.eval(`
-    const btn = Array.from(document.querySelectorAll('button')).find((b) => /entrar|acessar/i.test(b.innerText || ''));
+    const btn = document.querySelector('button[type="submit"]')
+      || Array.from(document.querySelectorAll('button')).find((b) => /entrar|acessar/i.test(b.innerText || ''));
     if (btn) btn.click();
   `);
-  await waitFor(() => client.eval(`return !window.location.pathname.includes('/auth');`), 20000, 'Login autenticado');
-  await sleep(1400);
+  try {
+    await waitFor(() => client.eval(`return !window.location.pathname.includes('/auth') && (document.body?.innerText?.length || 0) > 80;`), 25000, 'Login autenticado');
+  } catch (e) {
+    const diag = await client.eval(`return { url: location.href, email: document.querySelector('input[type="email"]')?.value, passLen: document.querySelector('input[type="password"]')?.value?.length, body: (document.body?.innerText || '').slice(0, 350) };`);
+    console.error('DIAG_LOGIN:', JSON.stringify(diag));
+    throw e;
+  }
+  await sleep(1500);
+}
+
+async function abrirAbaOrcamentosPaciente(client) {
+  await waitFor(
+    () => client.eval(`return Boolean(Array.from(document.querySelectorAll('[role="tab"], button')).find((b) => /or[cç]amentos/i.test(b.textContent || '')));`),
+    25000,
+    'Aba Orçamentos'
+  );
+  await client.eval(`
+    const t = Array.from(document.querySelectorAll('[role="tab"]')).find((b) => /or[cç]amentos/i.test(b.textContent || ''))
+      || Array.from(document.querySelectorAll('button')).find((b) => /^or[cç]amentos$/i.test((b.textContent || '').trim()));
+    if (t) {
+      t.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      t.click();
+    }
+  `);
+  await sleep(700);
 }
 
 function bundleModule(entryRelPath) {
@@ -399,6 +440,21 @@ function criar3PropostasPadrao() {
   ];
 }
 
+async function buscarContratosPorOrcamento(orcId, contratoId) {
+  const clauses = [`itens->>orcamentoId.eq.${orcId}`];
+  if (contratoId) {
+    clauses.push(`identificador.eq.${contratoId}`);
+    clauses.push(`itens->>contratoId.eq.${contratoId}`);
+  }
+  const { data } = await adminSb
+    .from('documentos_clinicos')
+    .select('id, identificador, tipo, assinado_em, criado_em, itens')
+    .eq('tipo', 'contrato')
+    .or(clauses.join(','))
+    .order('criado_em', { ascending: false });
+  return data || [];
+}
+
 async function limparTudo() {
   for (const cid of contratosCriados) {
     try { await adminSb.from('documentos_clinicos').delete().eq('id', cid); } catch (_) {}
@@ -406,12 +462,11 @@ async function limparTudo() {
   for (const oid of orcamentosCriados) {
     try { await adminSb.from('transacoes').delete().eq('orcamento_id', oid); } catch (_) {}
     try { await adminSb.from('tratamentos_procedimentos').delete().eq('orcamento_id', oid); } catch (_) {}
-    try { await adminSb.from('documentos_clinicos').delete().eq('orcamento_id', oid); } catch (_) {}
     try {
       const { data: o } = await adminSb.from('orcamentos').select('contrato_id').eq('id', oid).maybeSingle();
-      if (o?.contrato_id) {
-        await adminSb.from('documentos_clinicos').delete().eq('id', o.contrato_id);
-        await adminSb.from('documentos_clinicos').delete().eq('codigo_validacao', o.contrato_id);
+      const docs = await buscarContratosPorOrcamento(oid, o?.contrato_id);
+      for (const d of docs) {
+        await adminSb.from('documentos_clinicos').delete().eq('id', d.id);
       }
     } catch (_) {}
     try { await adminSb.from('orcamentos').delete().eq('id', oid); } catch (_) {}
@@ -558,7 +613,7 @@ async function run() {
       },
       {
         id: 8,
-        nome: '[MODALIDADE 8/10] Parceria 100% (não gera receita bancária fictícia)',
+        nome: '[MODALIDADE 8/10] Parceria 100% (compensação não monetária sem conta bancária e sem receita paga)',
         propostas: [
           mkProposta({
             id: 'mod-8',
@@ -570,8 +625,9 @@ async function run() {
         ],
         escolherId: 'mod-8',
         totalEsperado: 5000,
-        txCountMin: 0,
-        txSumEsperada: 0,
+        txCountMin: 1,
+        txSumEsperada: 5000,
+        exigirParceriaNaoMonetaria: true,
       },
       {
         id: 9,
@@ -654,27 +710,33 @@ async function run() {
         .single();
       const { data: dbTxs } = await adminSb
         .from('transacoes')
-        .select('id, valor, status, metodo_pagamento')
+        .select('id, valor, status, metodo_pagamento, categoria_financeira, conta_financeira_id')
         .eq('orcamento_id', orc.id);
-      const { data: dbDocs } = await adminSb
-        .from('documentos_clinicos')
-        .select('id, status, assinatura_clinica_imagem')
-        .eq('orcamento_id', orc.id);
+      const dbDocs = await buscarContratosPorOrcamento(orc.id, dbOrc?.contrato_id);
 
       const somaTx = Number((dbTxs || []).reduce((s, t) => s + Number(t.valor || 0), 0).toFixed(2));
       const nenhumaMarcadaPago = (dbTxs || []).every((t) => String(t.status || '').toLowerCase() !== 'pago');
+      const parceriaOk = !c.exigirParceriaNaoMonetaria
+        ? true
+        : (dbTxs || []).every(
+            (t) =>
+              String(t.status || '').toLowerCase() === 'parceria' &&
+              t.categoria_financeira === 'compensacao_parceria' &&
+              !t.conta_financeira_id
+          );
       const okMod =
         res.status === 200 &&
         res.json?.ok === true &&
         dbOrc?.status === 'aprovado' &&
         Math.abs(Number(dbOrc?.total || 0) - c.totalEsperado) < 0.02 &&
         dbOrc?.condicao_escolhida?.id === c.escolherId &&
-        Boolean(dbOrc?.snapshot_aprovacao?.propostaAprovadaId === c.escolherId) &&
+        Boolean(dbOrc?.snapshot_aprovacao?.condicao?.id === c.escolherId) &&
         Boolean(dbOrc?.contrato_id && dbOrc?.contrato_token) &&
         (dbDocs || []).length === 1 &&
         (dbTxs || []).length >= c.txCountMin &&
         Math.abs(somaTx - c.txSumEsperada) < 0.02 &&
-        nenhumaMarcadaPago;
+        nenhumaMarcadaPago &&
+        parceriaOk;
 
       assert(
         c.id,
@@ -713,17 +775,31 @@ async function run() {
       );
       await sleep(500);
 
-      // Seleciona a 2ª proposta (index 1: Entrada + PIX parcelado)
-      await pubBrowser.client.eval(`document.querySelector('[data-testid="cartao-proposta-premium-1"]')?.click();`);
-      await sleep(300);
-      await pubBrowser.client.eval(`document.querySelector('[data-testid="btn-quero-iniciar-tratamento"]')?.click();`);
+      // Seleciona a 2ª proposta (index 1: Entrada + PIX parcelado) e confirma visualmente na seção de aprovação
+      await pubBrowser.client.eval(`
+        const card = document.querySelector('[data-testid="cartao-proposta-premium-1"]');
+        if (card) {
+          card.scrollIntoView({ block: 'center' });
+          card.click();
+        }
+      `);
       await waitFor(
-        () => pubBrowser.client.eval(`return Boolean(document.querySelector('[data-testid="btn-confirmar-aprovacao-definitiva"]'));`),
+        () => pubBrowser.client.eval(`
+          const sec = document.querySelector('[data-testid="secao-aprovacao-acolhedora"]');
+          return Boolean(sec && /Entrada \\+ PIX parcelado/i.test(sec.innerText || ''));
+        `),
+        8000,
+        'Seleção visual da 2ª proposta refletida'
+      );
+      await sleep(200);
+      await pubBrowser.client.eval(`document.querySelector('[data-testid="btn-iniciar-tratamento"]')?.click();`);
+      await waitFor(
+        () => pubBrowser.client.eval(`return Boolean(document.querySelector('[data-testid="btn-confirmar-aprovacao-publica"]'));`),
         10000,
         'Modal confirmação aprovação'
       );
       await sleep(250);
-      await pubBrowser.client.eval(`document.querySelector('[data-testid="btn-confirmar-aprovacao-definitiva"]')?.click();`);
+      await pubBrowser.client.eval(`document.querySelector('[data-testid="btn-confirmar-aprovacao-publica"]')?.click();`);
 
       // Aguarda tela boutique "Seu tratamento foi aprovado!" + botão "Acessar e assinar meu contrato"
       await waitFor(
@@ -745,7 +821,7 @@ async function run() {
           temEntrada: txt.includes('2.000,00'),
           temParcelamento: /4x de R\\$\\s*1\\.107,25/i.test(txt),
           temBtnContrato: Boolean(btnContrato && /Acessar e assinar meu contrato/i.test(btnContrato.innerText || '')),
-          temWhatsapp: Boolean(document.querySelector('[data-testid="btn-whatsapp-confirmacao"]')),
+          temWhatsapp: /Falar pelo WhatsApp/i.test(txt),
         };
       `);
       assert(
@@ -761,10 +837,7 @@ async function run() {
         .select('*')
         .eq('id', orcE2E2.id)
         .single();
-      const { data: docPos } = await adminSb
-        .from('documentos_clinicos')
-        .select('*')
-        .eq('orcamento_id', orcE2E2.id);
+      const docPos = await buscarContratosPorOrcamento(orcE2E2.id, orcPos?.contrato_id);
       const { data: txsPos } = await adminSb
         .from('transacoes')
         .select('*')
@@ -773,7 +846,9 @@ async function run() {
       const todasPendentes = (txsPos || []).every((t) => String(t.status || '').toLowerCase() === 'pendente');
       const docUnico = (docPos || []).length === 1 ? docPos[0] : null;
       const draAssinou = Boolean(
-        docUnico?.assinatura_clinica_imagem ||
+        docUnico?.itens?.assinaturaDentista?.assinaturaData ||
+        docUnico?.itens?.statusAssinaturaDentista === 'assinado' ||
+        docUnico?.itens?.assinaturaProfissional?.assinaturaData ||
         docUnico?.itens?.assinaturaClinicaImagem ||
         docUnico?.itens?.assinaturaDraStatus === 'assinado'
       );
@@ -783,7 +858,7 @@ async function run() {
         '[BANCO DE DADOS] Proposta 2 salva, snapshot_aprovacao gravado, contrato emitido com assinatura da Dra., 5 obrigações pendentes = R$ 6.429,00',
         orcPos?.status === 'aprovado' &&
           orcPos?.condicao_escolhida?.id === 'prop-2-entrada-pix-parc' &&
-          orcPos?.snapshot_aprovacao?.propostaAprovadaId === 'prop-2-entrada-pix-parc' &&
+          orcPos?.snapshot_aprovacao?.condicao?.id === 'prop-2-entrada-pix-parc' &&
           Boolean(orcPos?.contrato_id && orcPos?.contrato_token) &&
           Boolean(docUnico) &&
           draAssinou &&
@@ -813,7 +888,24 @@ async function run() {
       );
       await sleep(700);
 
-      // Se houver passo de dados complementares, preenche e avança; caso contrário vai direto ao canvas
+      // Marca eventuais checkboxes de leitura/ciência na página do contrato e clica em "Assinar Paciente"
+      await pubBrowser.client.eval(`
+        const checks = Array.from(document.querySelectorAll('input[type="checkbox"], button[role="checkbox"]'));
+        for (const ch of checks) {
+          const checked = ch.checked || ch.getAttribute('aria-checked') === 'true' || ch.getAttribute('data-state') === 'checked';
+          if (!checked) ch.click();
+        }
+      `);
+      await sleep(350);
+      await pubBrowser.client.eval(`
+        const btnAbrirAss = Array.from(document.querySelectorAll('button')).find((b) =>
+          /Assinar Paciente|Assinar como Paciente/i.test(b.innerText || '') && !b.disabled
+        );
+        if (btnAbrirAss) btnAbrirAss.click();
+      `);
+      await sleep(600);
+
+      // Se houver passo de dados complementares, preenche e avança
       const temStepCadastro = await pubBrowser.client.eval(`
         return Boolean(Array.from(document.querySelectorAll('button')).find((b) => /Salvar e Continuar para Assinatura/i.test(b.innerText || '')));
       `);
@@ -825,76 +917,109 @@ async function run() {
         await sleep(1000);
       }
 
-      // Aguarda canvas de assinatura do paciente, desenha assinatura fictícia, marca aceite e finaliza
+      // Aguarda canvas de assinatura do paciente, garante CPF fictício válido se vazio, desenha via CDP real e finaliza
       await waitFor(() => pubBrowser.client.eval(`return Boolean(document.querySelector('canvas'));`), 15000, 'Canvas assinatura');
-      await sleep(400);
-      const assinaturaFeita = await pubBrowser.client.eval(`
-        const canvas = document.querySelector('canvas');
-        if (!canvas) return { ok: false, motivo: 'sem canvas' };
-        canvas.scrollIntoView({ block: 'center' });
-        const r = canvas.getBoundingClientRect();
-        const fire = (type, x, y) => {
-          canvas.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, buttons: 1 }));
-          try {
-            canvas.dispatchEvent(new PointerEvent(type.replace('mouse', 'pointer'), { bubbles: true, cancelable: true, clientX: x, clientY: y, buttons: 1, pointerId: 1 }));
-          } catch (_) {}
-        };
-        fire('mousedown', r.left + 30, r.top + 40);
-        fire('mousemove', r.left + 90, r.top + 60);
-        fire('mousemove', r.left + 160, r.top + 35);
-        fire('mousemove', r.left + 210, r.top + 55);
-        fire('mouseup', r.left + 210, r.top + 55);
+      await sleep(450);
 
-        // Marca todos checkboxes de ciência/aceite visíveis
-        const checks = Array.from(document.querySelectorAll('input[type="checkbox"], button[role="checkbox"]'));
-        for (const ch of checks) {
-          const checked = ch.checked || ch.getAttribute('aria-checked') === 'true' || ch.getAttribute('data-state') === 'checked';
-          if (!checked) ch.click();
+      // Garante CPF fictício matematicamente válido no modal DigitalSignature se o campo estiver vazio
+      await pubBrowser.client.eval(`
+        const setVal = (el, val) => {
+          el.focus();
+          const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+          setter.call(el, val);
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          el.dispatchEvent(new Event('change', { bubbles: true }));
+        };
+        const inputs = Array.from(document.querySelectorAll('input'));
+        for (const inp of inputs) {
+          const ph = (inp.placeholder || '') + ' ' + (inp.name || '') + ' ' + (inp.id || '');
+          if (/cpf|000\\.000/i.test(ph) && (inp.value || '').replace(/\\D/g, '').length < 11) {
+            setVal(inp, '529.982.247-25');
+          }
         }
-        return { ok: true, checks: checks.length };
+        const canvas = document.querySelector('canvas');
+        if (canvas) canvas.scrollIntoView({ block: 'center' });
       `);
-      await sleep(500);
+      await sleep(300);
+
+      // Desenho real via CDP Input.dispatchMouseEvent sobre o canvas
+      const cRect = await pubBrowser.client.eval(`
+        const c = document.querySelector('canvas');
+        const r = c.getBoundingClientRect();
+        return { x: r.left, y: r.top, w: r.width, h: r.height };
+      `);
+      const sx = Math.round(cRect.x + Math.min(40, cRect.w * 0.2));
+      const sy = Math.round(cRect.y + cRect.h * 0.5);
+      await pubBrowser.client.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: sx, y: sy, button: 'left', clickCount: 1 });
+      await pubBrowser.client.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: sx + 55, y: sy - 15, button: 'left', buttons: 1 });
+      await pubBrowser.client.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: sx + 120, y: sy + 18, button: 'left', buttons: 1 });
+      await pubBrowser.client.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: sx + 185, y: sy - 10, button: 'left', buttons: 1 });
+      await pubBrowser.client.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: sx + 185, y: sy - 10, button: 'left', clickCount: 1 });
+      await sleep(450);
 
       // Clica no botão de confirmar/assinar contrato
       await pubBrowser.client.eval(`
         const btn = Array.from(document.querySelectorAll('button')).find((b) =>
-          /Assinar Contrato|Confirmar Assinatura|Finalizar Assinatura/i.test(b.innerText || '') && !b.disabled
+          /Confirmar Assinatura Oficial|Assinar Contrato|Confirmar Assinatura|Finalizar Assinatura/i.test(b.innerText || '') && !b.disabled
         );
         if (btn) btn.click();
       `);
 
-      // Aguarda confirmação de contrato assinado
+      // Aguarda badge oficial "100% Assinado (Ambas as Partes)" que só renderiza APÓS geração do PDF + persistência em contrato-publico
       await waitFor(
         () => pubBrowser.client.eval(`
           const txt = document.body.innerText || '';
-          return /Contrato Assinado|Assinado com sucesso|Baixar PDF|Documento Assinado/i.test(txt);
+          return !document.querySelector('canvas') && txt.includes('100% Assinado (Ambas as Partes)');
         `),
-        25000,
-        'Contrato assinado pelo paciente'
+        45000,
+        'Badge 100% Assinado (Ambas as Partes)'
       );
-      await sleep(800);
+      // Confirma persistência real da assinatura do paciente no banco
+      let docFinal = null;
+      await waitFor(
+        async () => {
+          const docsFin = await buscarContratosPorOrcamento(orcE2E2.id, orcPos?.contrato_id);
+          const d =
+            docsFin.find(
+              (x) =>
+                x.assinado_em ||
+                x.itens?.assinaturaPaciente?.assinaturaData ||
+                x.itens?.status === 'assinado' ||
+                x.itens?.status === 'formalizado'
+            ) || null;
+          if (d) {
+            docFinal = d;
+            return true;
+          }
+          return false;
+        },
+        15000,
+        'Persistência da assinatura do paciente em documentos_clinicos'
+      );
+      await sleep(500);
       await pubBrowser.client.screenshot(path.join(ARTIFACTS_DIR, 'evidencia_v431_02_contrato_assinado_paciente.png'));
-
-      const { data: docFinal } = await adminSb
-        .from('documentos_clinicos')
-        .select('id, status, assinatura_imagem, assinatura_clinica_imagem, pdf_path, itens')
-        .eq('orcamento_id', orcE2E2.id)
-        .single();
       const { data: orcFinal } = await adminSb
         .from('orcamentos')
-        .select('contrato_status, assinatura_paciente_status')
+        .select('assinatura_paciente')
         .eq('id', orcE2E2.id)
         .single();
 
       const assPacienteOk = Boolean(
-        docFinal?.status === 'assinado' &&
-        (docFinal?.assinatura_imagem || docFinal?.itens?.assinaturaPacienteImagem)
+        docFinal?.assinado_em ||
+        docFinal?.itens?.assinaturaPaciente?.assinaturaData ||
+        docFinal?.itens?.status === 'assinado'
+      );
+      const assDraFinalOk = Boolean(
+        docFinal?.itens?.assinaturaDentista?.assinaturaData ||
+        docFinal?.itens?.statusAssinaturaDentista === 'assinado' ||
+        docFinal?.itens?.assinaturaProfissional?.assinaturaData ||
+        docFinal?.itens?.assinaturaClinicaImagem
       );
       assert(
         13,
         '[E2E ASSINATURA DO PACIENTE] Fluxo contínuo confirmação -> /contrato -> assinatura fictícia -> contrato finalizado + PDF/arquivamento',
-        assPacienteOk && Boolean(contratoLinkConfirmacao?.includes('/contrato')),
-        `docStatus=${docFinal?.status}, temAssPac=${Boolean(docFinal?.assinatura_imagem || docFinal?.itens?.assinaturaPacienteImagem)}, temAssDra=${Boolean(docFinal?.assinatura_clinica_imagem || docFinal?.itens?.assinaturaClinicaImagem)}, pdf=${docFinal?.pdf_path || 'html-oficial'}, orcContStatus=${orcFinal?.contrato_status}`
+        assPacienteOk && assDraFinalOk && Boolean(contratoLinkConfirmacao?.includes('/contrato')),
+        `assinadoEm=${Boolean(docFinal?.assinado_em)}, temAssPac=${Boolean(docFinal?.itens?.assinaturaPaciente?.assinaturaData)}, temAssDra=${assDraFinalOk}, statusItem=${docFinal?.itens?.status}, pdfPath=${docFinal?.itens?.pdfPath || docFinal?.itens?.pdfStoragePath || 'html-oficial'}`
       );
     } finally {
       pubBrowser.cleanup();
@@ -913,6 +1038,7 @@ async function run() {
       await adminBrowser.client.send('Page.navigate', {
         url: `${PREVIEW_URL}/pacientes?id=${DEMO_PATIENT_ID}`,
       });
+      await abrirAbaOrcamentosPaciente(adminBrowser.client);
       await waitFor(
         () => adminBrowser.client.eval(`return Boolean(document.querySelector('[data-testid="cartao-orcamento-v430-${orcE2E2.id}"]'));`),
         22000,
@@ -949,6 +1075,7 @@ async function run() {
         propostas: criar3PropostasPadrao(),
       });
       await adminBrowser.client.send('Page.reload', { ignoreCache: true });
+      await abrirAbaOrcamentosPaciente(adminBrowser.client);
       await waitFor(
         () => adminBrowser.client.eval(`return Boolean(document.querySelector('[data-testid="cartao-orcamento-v430-${orcPres.id}"]'));`),
         22000,
@@ -1026,20 +1153,22 @@ async function run() {
       await sleep(300);
       await adminBrowser.client.eval(`document.querySelector('[data-testid="cartao-proposta-premium-0"]')?.click();`);
       await sleep(250);
-      await adminBrowser.client.eval(`document.querySelector('[data-testid="btn-quero-iniciar-tratamento"]')?.click();`);
+      await adminBrowser.client.eval(`document.querySelector('[data-testid="btn-iniciar-tratamento"]')?.click();`);
       await waitFor(
-        () => adminBrowser.client.eval(`
-          return Boolean(Array.from(document.querySelectorAll('button')).find((b) => /Confirmar Aprovação|Aprovar Orçamento/i.test(b.innerText || '')));
-        `),
+        () => adminBrowser.client.eval(`return Boolean(document.querySelector('[data-testid="btn-confirmar-aprovacao-presencial"]'));`),
         10000,
         'Modal aprovação presencial'
       );
       await sleep(250);
-      await adminBrowser.client.eval(`
-        const btn = Array.from(document.querySelectorAll('button')).find((b) => /Confirmar Aprovação|Aprovar Orçamento/i.test(b.innerText || ''));
-        if (btn) btn.click();
-      `);
-      await sleep(2500);
+      await adminBrowser.client.eval(`document.querySelector('[data-testid="btn-confirmar-aprovacao-presencial"]')?.click();`);
+      await waitFor(
+        async () => {
+          const { data: chk } = await adminSb.from('orcamentos').select('status').eq('id', orcPres.id).single();
+          return chk?.status === 'aprovado';
+        },
+        15000,
+        'Persistência aprovação presencial atômica'
+      );
 
       const { data: orcPresPos } = await adminSb
         .from('orcamentos')
@@ -1069,6 +1198,9 @@ async function run() {
     }
 
     // #15 — Idempotência e concorrência (2 chamadas simultâneas + repetição sobre orçamento já aprovado)
+    const { data: orcE2EDb } = await adminSb.from('orcamentos').select('contrato_id').eq('id', orcE2E2.id).single();
+    const docsAntesDup = await buscarContratosPorOrcamento(orcE2E2.id, orcE2EDb?.contrato_id);
+    const { data: txsAntesDup } = await adminSb.from('transacoes').select('id').eq('orcamento_id', orcE2E2.id);
     const [rDup1, rDup2] = await Promise.all([
       callOrcamentoPublico({
         action: 'approve',
@@ -1085,8 +1217,9 @@ async function run() {
         condicaoEscolhida: { id: 'prop-2-entrada-pix-parc', titulo: 'Entrada + PIX parcelado', valorTotal: 6429 },
       }),
     ]);
-    const { data: docsDupCheck } = await adminSb.from('documentos_clinicos').select('id').eq('orcamento_id', orcE2E2.id);
+    const docsDupCheck = await buscarContratosPorOrcamento(orcE2E2.id, rDup1.json?.contratoId);
     const { data: txsDupCheck } = await adminSb.from('transacoes').select('id').eq('orcamento_id', orcE2E2.id);
+    const idsDistintos = new Set((docsDupCheck || []).map((d) => String(d.identificador || d.itens?.contratoId || '').toUpperCase()).filter(Boolean));
     assert(
       15,
       '[IDEMPOTÊNCIA E CONCORRÊNCIA] Re-aprovação simultânea retorna mesmo contratoId sem duplicar contratos ou transações',
@@ -1095,9 +1228,11 @@ async function run() {
         rDup1.json?.ok === true &&
         rDup2.json?.ok === true &&
         rDup1.json?.contratoId === rDup2.json?.contratoId &&
-        (docsDupCheck || []).length === 1 &&
+        (docsDupCheck || []).length === (docsAntesDup || []).length &&
+        idsDistintos.size === 1 &&
+        (txsDupCheck || []).length === (txsAntesDup || []).length &&
         (txsDupCheck || []).length === 5,
-      `docs=${(docsDupCheck || []).length}, txs=${(txsDupCheck || []).length}, cid1=${rDup1.json?.contratoId}, cid2=${rDup2.json?.contratoId}`
+      `docsAntes=${(docsAntesDup || []).length}, docsDepois=${(docsDupCheck || []).length}, contratosDistintos=${idsDistintos.size}, txs=${(txsDupCheck || []).length}, cid1=${rDup1.json?.contratoId}, cid2=${rDup2.json?.contratoId}`
     );
 
     // #16 — E2E Real Browser independente para 1ª proposta (PIX 10% OFF) e 3ª proposta (Cartão 10x)
@@ -1112,24 +1247,33 @@ async function run() {
     const b13 = await launchBrowser({ width: 1366, height: 950, mobile: false, port: 9343, label: 'pub_p1_p3' });
     try {
       // Proposta 1 (index 0)
+      await b13.client.send('Page.bringToFront');
       await b13.client.send('Page.navigate', { url: `${PREVIEW_URL}/orcamento/${orcP1.id}?token=${orcP1.token}` });
-      await waitFor(() => b13.client.eval(`return Boolean(document.querySelector('[data-testid="cartao-proposta-premium-0"]'));`), 20000, 'P1 cards');
+      await waitFor(() => b13.client.eval(`return Boolean(document.querySelector('[data-testid="cartao-proposta-premium-0"]') && document.querySelector('[data-testid="btn-iniciar-tratamento"]'));`), 22000, 'P1 cards');
+      await sleep(500);
       await b13.client.eval(`document.querySelector('[data-testid="cartao-proposta-premium-0"]')?.click();`);
-      await sleep(250);
-      await b13.client.eval(`document.querySelector('[data-testid="btn-quero-iniciar-tratamento"]')?.click();`);
-      await waitFor(() => b13.client.eval(`return Boolean(document.querySelector('[data-testid="btn-confirmar-aprovacao-definitiva"]'));`), 10000, 'P1 modal');
-      await b13.client.eval(`document.querySelector('[data-testid="btn-confirmar-aprovacao-definitiva"]')?.click();`);
-      await waitFor(() => b13.client.eval(`return Boolean(document.querySelector('[data-testid="tela-confirmacao-aprovacao"]'));`), 20000, 'P1 confirm');
+      await waitFor(() => b13.client.eval(`return /5\\.786,10|PIX à vista/i.test(document.querySelector('[data-testid="secao-aprovacao-acolhedora"]')?.innerText || '');`), 8000, 'P1 selecionada');
+      await sleep(300);
+      await b13.client.eval(`const b=document.querySelector('[data-testid="btn-iniciar-tratamento"]');b?.scrollIntoView({block:'center'});b?.click();`);
+      try {
+        await waitFor(() => b13.client.eval(`return Boolean(document.querySelector('[data-testid="btn-confirmar-aprovacao-publica"]'));`), 6000, 'P1 modal 1a');
+      } catch {
+        await b13.client.eval(`document.querySelector('[data-testid="btn-iniciar-tratamento"]')?.click();`);
+        await waitFor(() => b13.client.eval(`return Boolean(document.querySelector('[data-testid="btn-confirmar-aprovacao-publica"]'));`), 12000, 'P1 modal');
+      }
+      await b13.client.eval(`document.querySelector('[data-testid="btn-confirmar-aprovacao-publica"]')?.click();`);
+      await waitFor(() => b13.client.eval(`return Boolean(document.querySelector('[data-testid="tela-confirmacao-aprovacao"]'));`), 22000, 'P1 confirm');
 
       // Proposta 3 (index 2)
       await b13.client.send('Page.navigate', { url: `${PREVIEW_URL}/orcamento/${orcP3.id}?token=${orcP3.token}` });
-      await waitFor(() => b13.client.eval(`return Boolean(document.querySelector('[data-testid="cartao-proposta-premium-2"]'));`), 20000, 'P3 cards');
+      await waitFor(() => b13.client.eval(`return Boolean(document.querySelector('[data-testid="cartao-proposta-premium-2"]') && document.querySelector('[data-testid="btn-iniciar-tratamento"]'));`), 22000, 'P3 cards');
+      await sleep(450);
       await b13.client.eval(`document.querySelector('[data-testid="cartao-proposta-premium-2"]')?.click();`);
-      await sleep(250);
-      await b13.client.eval(`document.querySelector('[data-testid="btn-quero-iniciar-tratamento"]')?.click();`);
-      await waitFor(() => b13.client.eval(`return Boolean(document.querySelector('[data-testid="btn-confirmar-aprovacao-definitiva"]'));`), 10000, 'P3 modal');
-      await b13.client.eval(`document.querySelector('[data-testid="btn-confirmar-aprovacao-definitiva"]')?.click();`);
-      await waitFor(() => b13.client.eval(`return Boolean(document.querySelector('[data-testid="tela-confirmacao-aprovacao"]'));`), 20000, 'P3 confirm');
+      await waitFor(() => b13.client.eval(`return /Cartão de crédito 10x/i.test(document.querySelector('[data-testid="secao-aprovacao-acolhedora"]')?.innerText || '');`), 8000, 'P3 selecionada');
+      await b13.client.eval(`const b=document.querySelector('[data-testid="btn-iniciar-tratamento"]');b?.scrollIntoView({block:'center'});b?.click();`);
+      await waitFor(() => b13.client.eval(`return Boolean(document.querySelector('[data-testid="btn-confirmar-aprovacao-publica"]'));`), 12000, 'P3 modal');
+      await b13.client.eval(`document.querySelector('[data-testid="btn-confirmar-aprovacao-publica"]')?.click();`);
+      await waitFor(() => b13.client.eval(`return Boolean(document.querySelector('[data-testid="tela-confirmacao-aprovacao"]'));`), 22000, 'P3 confirm');
 
       const { data: dbP1 } = await adminSb.from('orcamentos').select('status, total, desconto, condicao_escolhida, contrato_id').eq('id', orcP1.id).single();
       const { data: dbP3 } = await adminSb.from('orcamentos').select('status, total, desconto, condicao_escolhida, contrato_id').eq('id', orcP3.id).single();
@@ -1169,10 +1313,10 @@ async function run() {
       await waitFor(() => mob.client.eval(`return Boolean(document.querySelector('[data-testid="cartao-proposta-premium-1"]'));`), 22000, 'iPhone cards');
       await sleep(400);
       await mob.client.eval(`document.querySelector('[data-testid="cartao-proposta-premium-1"]')?.click();`);
-      await sleep(250);
-      await mob.client.eval(`document.querySelector('[data-testid="btn-quero-iniciar-tratamento"]')?.click();`);
-      await waitFor(() => mob.client.eval(`return Boolean(document.querySelector('[data-testid="btn-confirmar-aprovacao-definitiva"]'));`), 10000, 'iPhone modal');
-      await mob.client.eval(`document.querySelector('[data-testid="btn-confirmar-aprovacao-definitiva"]')?.click();`);
+      await waitFor(() => mob.client.eval(`return /Entrada \\+ PIX parcelado/i.test(document.querySelector('[data-testid="secao-aprovacao-acolhedora"]')?.innerText || '');`), 8000, 'iPhone P2 selecionada');
+      await mob.client.eval(`document.querySelector('[data-testid="btn-iniciar-tratamento"]')?.click();`);
+      await waitFor(() => mob.client.eval(`return Boolean(document.querySelector('[data-testid="btn-confirmar-aprovacao-publica"]'));`), 10000, 'iPhone modal');
+      await mob.client.eval(`document.querySelector('[data-testid="btn-confirmar-aprovacao-publica"]')?.click();`);
       await waitFor(() => mob.client.eval(`return Boolean(document.querySelector('[data-testid="tela-confirmacao-aprovacao"]'));`), 22000, 'iPhone confirm');
       await sleep(500);
       await mob.client.screenshot(path.join(ARTIFACTS_DIR, 'evidencia_v431_04_confirmacao_iphone_390.png'));
@@ -1267,9 +1411,9 @@ async function run() {
       `);
       await errB.client.eval(`document.querySelector('[data-testid="cartao-proposta-premium-0"]')?.click();`);
       await sleep(200);
-      await errB.client.eval(`document.querySelector('[data-testid="btn-quero-iniciar-tratamento"]')?.click();`);
-      await waitFor(() => errB.client.eval(`return Boolean(document.querySelector('[data-testid="btn-confirmar-aprovacao-definitiva"]'));`), 10000, 'Sec modal');
-      await errB.client.eval(`document.querySelector('[data-testid="btn-confirmar-aprovacao-definitiva"]')?.click();`);
+      await errB.client.eval(`document.querySelector('[data-testid="btn-iniciar-tratamento"]')?.click();`);
+      await waitFor(() => errB.client.eval(`return Boolean(document.querySelector('[data-testid="btn-confirmar-aprovacao-publica"]'));`), 10000, 'Sec modal');
+      await errB.client.eval(`document.querySelector('[data-testid="btn-confirmar-aprovacao-publica"]')?.click();`);
       await sleep(1800);
       const errState = await errB.client.eval(`
         return {

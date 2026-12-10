@@ -177,35 +177,33 @@ export const CompactContractTimeline: React.FC<{
   return (
     <div
       data-testid={testId || 'linha-acompanhamento-contrato'}
-      className="rounded-xl border border-border/80 bg-muted/25 p-3 space-y-3"
+      className="rounded-xl border border-border/80 bg-muted/20 p-2.5 space-y-2"
     >
-      {/* Topo: status canônico único + identificador discreto */}
-      <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex items-center gap-2 min-w-0">
-          <StatusPill
-            label={estado.rotuloStatusPrincipal}
-            tone={toneMap[estado.tomStatus]}
-            icon={
-              estado.temAmbiguidadeReal ? (
-                <AlertTriangle className="h-3 w-3 shrink-0" />
-              ) : estado.contratoFinalizado ? (
-                <Check className="h-3 w-3 shrink-0" />
-              ) : (
-                <Clock className="h-3 w-3 shrink-0" />
-              )
-            }
-            className="whitespace-normal text-left py-1"
-          />
-        </div>
+      {/* Topo compacto: status canônico único + identificador discreto */}
+      <div className="flex items-center justify-between gap-2">
+        <StatusPill
+          label={estado.rotuloStatusPrincipal}
+          tone={toneMap[estado.tomStatus]}
+          icon={
+            estado.temAmbiguidadeReal ? (
+              <AlertTriangle className="h-3 w-3 shrink-0" />
+            ) : estado.contratoFinalizado ? (
+              <Check className="h-3 w-3 shrink-0" />
+            ) : (
+              <Clock className="h-3 w-3 shrink-0" />
+            )
+          }
+          className="text-[10.5px] py-0.5 px-2 truncate max-w-full"
+        />
         {estado.idContratoExibicao && (
-          <span className="text-[11px] font-mono text-muted-foreground shrink-0">
+          <span className="text-[10px] font-mono text-muted-foreground shrink-0">
             #{estado.idContratoExibicao}
           </span>
         )}
       </div>
 
       {/* Trilha compacta das 5 etapas */}
-      <div className="grid grid-cols-5 gap-1 pt-0.5" aria-label="Etapas do contrato">
+      <div className="grid grid-cols-5 gap-0.5" aria-label="Etapas do contrato">
         {estado.etapas.map((etapa, idx) => (
           <div key={etapa.id} className="flex flex-col items-center text-center min-w-0">
             <div className="w-full flex items-center">
@@ -217,7 +215,7 @@ export const CompactContractTimeline: React.FC<{
               />
               <div
                 className={cn(
-                  'h-6 w-6 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0 border transition-colors',
+                  'h-5 w-5 rounded-full flex items-center justify-center text-[9.5px] font-bold shrink-0 border transition-colors',
                   etapa.concluida
                     ? 'bg-emerald-600 border-emerald-600 text-white'
                     : etapa.atual
@@ -226,7 +224,7 @@ export const CompactContractTimeline: React.FC<{
                 )}
                 title={etapa.titulo}
               >
-                {etapa.concluida ? <Check className="h-3 w-3 stroke-[3]" /> : etapa.numero}
+                {etapa.concluida ? <Check className="h-2.5 w-2.5 stroke-[3]" /> : etapa.numero}
               </div>
               <div
                 className={cn(
@@ -241,7 +239,7 @@ export const CompactContractTimeline: React.FC<{
             </div>
             <span
               className={cn(
-                'text-[10px] mt-1 leading-tight truncate max-w-full px-0.5',
+                'text-[9.5px] mt-0.5 leading-tight truncate max-w-full px-0.5',
                 etapa.concluida
                   ? 'text-foreground font-medium'
                   : etapa.atual
@@ -256,13 +254,13 @@ export const CompactContractTimeline: React.FC<{
       </div>
 
       {/* Única próxima ação necessária destacada */}
-      <div className="flex items-center gap-2 pt-1">
+      <div className="flex items-center gap-1.5">
         <button
           type="button"
           data-testid="btn-proxima-acao-contrato"
           onClick={onExecutarProximaAcao}
           className={cn(
-            'flex-1 min-h-[44px] px-3.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors shadow-2xs',
+            'flex-1 min-h-[44px] sm:min-h-[38px] px-3 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors shadow-2xs',
             estado.contratoFinalizado
               ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
               : estado.proximaAcaoTipo === 'assinar_profissional' || estado.proximaAcaoTipo === 'emitir_contrato'
@@ -270,7 +268,7 @@ export const CompactContractTimeline: React.FC<{
                 : 'bg-blue-600 hover:bg-blue-700 text-white'
           )}
         >
-          <span>{estado.proximaAcaoRotulo}</span>
+          <span className="truncate">{estado.proximaAcaoRotulo}</span>
           <ChevronRight className="h-3.5 w-3.5 shrink-0" />
         </button>
 
@@ -278,7 +276,7 @@ export const CompactContractTimeline: React.FC<{
           <button
             type="button"
             onClick={onAbrirMaisAcoesContrato}
-            className="min-h-[44px] px-3 rounded-xl border border-border bg-background hover:bg-muted text-xs font-medium text-foreground shrink-0 transition-colors"
+            className="min-h-[44px] sm:min-h-[38px] px-3 rounded-xl border border-border bg-background hover:bg-muted text-xs font-medium text-foreground shrink-0 transition-colors"
           >
             Opções
           </button>

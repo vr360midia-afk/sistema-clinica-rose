@@ -347,29 +347,29 @@ const PatientDetails = ({ patient, onClose, onEdit, onSchedule, onAddProcediment
         </div>
       </div>
 
-      {/* NAVEGAÇÃO ORGANIZADA DAS SEÇÕES (Mobile seletor rápido + pílulas limpas + Radix tabs preservados) */}
-      <Tabs value={activeTab} onValueChange={handleTabChange} className="space-y-4">
-        {/* Seletor rápido mobile estilo app nativo (acesso em 1 toque a todas as 10 seções) */}
-        <div className="flex items-center gap-2 sm:hidden">
+      {/* NAVEGAÇÃO ORGANIZADA DAS SEÇÕES (Sem redundância: seletor compacto no mobile, barra de abas no desktop) */}
+      <Tabs value={activeTab} onValueChange={handleTabChange} className="space-y-3">
+        {/* No mobile: exibe o seletor "Trocar" de forma enxuta (na visão geral aparece compacto no cabeçalho da grade) */}
+        <div className="flex items-center justify-between gap-2 sm:hidden">
           <button
             type="button"
             data-testid="btn-seletor-secoes-mobile"
             onClick={() => setSecoesSheetOpen(true)}
-            className="flex-1 min-h-[44px] px-3.5 rounded-xl border border-border bg-card flex items-center justify-between gap-2 text-xs font-semibold text-foreground shadow-2xs"
+            className="flex-1 min-h-[44px] px-3 rounded-xl border border-border bg-card flex items-center justify-between gap-2 text-xs font-semibold text-foreground shadow-2xs"
           >
             <span className="flex items-center gap-2 truncate">
               <span className="text-primary shrink-0">{secaoAtual.icon}</span>
               <span className="truncate">{secaoAtual.label}</span>
             </span>
             <span className="flex items-center gap-1 text-[11px] text-muted-foreground shrink-0">
-              <span>Trocar</span>
+              <span>Seções</span>
               <ChevronDown className="h-3.5 w-3.5" />
             </span>
           </button>
         </div>
 
-        {/* Barra de abas acessíveis (sr-only no mobile onde há o seletor nativo "Trocar", wrap limpo no tablet/desktop) */}
-        <TabsList className="sr-only sm:not-sr-only sm:!flex sm:!flex-wrap sm:!justify-start w-full !h-auto p-1.5 gap-1 border border-border bg-card/80 rounded-xl">
+        {/* Barra de abas exclusiva para tablet/desktop (hidden no mobile para eliminar redundância) */}
+        <TabsList className="hidden sm:!flex sm:!flex-wrap sm:!justify-start w-full !h-auto p-1.5 gap-1 border border-border bg-card/80 rounded-xl">
           {SECOES_PACIENTE.map((sec) => (
             <TabsTrigger
               key={sec.id}
@@ -382,26 +382,23 @@ const PatientDetails = ({ patient, onClose, onEdit, onSchedule, onAddProcediment
           ))}
         </TabsList>
 
-        {/* 1. VISÃO GERAL — Resumo limpo e acesso rápido sem poluição */}
+        {/* 1. VISÃO GERAL — Navegação compacta estilo app nativo (sem descrições longas permanentes) */}
         {activeTab === 'overview' && (
-          <TabsContent value="overview" className="space-y-3 mt-0">
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
+          <TabsContent value="overview" className="mt-0">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
               {SECOES_PACIENTE.filter((s) => s.id !== 'overview').map((sec) => (
                 <button
                   key={sec.id}
                   type="button"
                   onClick={() => handleTabChange(sec.id)}
-                  className="p-3.5 rounded-2xl border border-border bg-card hover:border-primary/40 hover:bg-muted/30 text-left space-y-1.5 transition-all min-h-[84px]"
+                  className="px-3 py-2.5 rounded-xl border border-border bg-card hover:border-primary/40 hover:bg-muted/30 text-left flex items-center gap-2.5 transition-all min-h-[52px]"
                 >
-                  <div className="h-8 w-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
+                  <div className="h-8 w-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
                     {sec.icon}
                   </div>
-                  <div className="text-xs sm:text-sm font-semibold text-foreground leading-tight">
+                  <span className="text-xs sm:text-sm font-semibold text-foreground leading-tight truncate">
                     {sec.label}
-                  </div>
-                  <p className="text-[11px] text-muted-foreground line-clamp-2 leading-snug">
-                    {sec.descricao}
-                  </p>
+                  </span>
                 </button>
               ))}
             </div>

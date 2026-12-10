@@ -19,15 +19,16 @@ export const HomologacaoBanner: React.FC = () => {
       data-testid="banner-homologacao"
       role="status"
       aria-label="Ambiente de Homologação"
-      className="print:hidden sticky top-0 z-[100] w-full bg-amber-500 text-amber-950 border-b border-amber-600/40 px-3 py-1.5 text-[11px] sm:text-xs font-semibold shadow-sm"
+      className="print:hidden sticky top-0 z-30 w-full bg-amber-500 text-amber-950 border-b border-amber-600/40 px-3 py-1 text-[10px] sm:text-xs font-semibold shadow-2xs"
     >
-      <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 text-center">
-        <span className="inline-flex items-center gap-1 font-extrabold uppercase tracking-wide">
-          <FlaskConical className="h-3.5 w-3.5 shrink-0" />
+      <div className="max-w-7xl mx-auto flex items-center justify-center gap-x-1.5 text-center truncate">
+        <span className="inline-flex items-center gap-1 font-extrabold uppercase tracking-wide shrink-0">
+          <FlaskConical className="h-3 w-3 shrink-0" />
           HOMOLOGAÇÃO
         </span>
-        <span className="opacity-80">•</span>
-        <span>Ambiente isolado de testes com dados fictícios (Supabase Homologação) — Produção intacta</span>
+        <span className="opacity-80 hidden sm:inline">•</span>
+        <span className="truncate hidden sm:inline">Ambiente isolado de testes com dados fictícios (Supabase Homologação) — Produção intacta</span>
+        <span className="truncate sm:hidden">• Ambiente isolado — Produção intacta</span>
       </div>
     </div>
   );

@@ -627,184 +627,125 @@ const Financeiro = () => {
           </div>
         </div>
 
-        {/* Cards de Resumo Executivo: Faturamento do Mês por Parcelas, Vendas Comerciais, Caixa Quitado e Previsão */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3 sm:gap-4">
-          {/* 1. Parcelas do Mês Vigente (Sem inflar com contratos fechados no passado) */}
-          <Card 
+        {/* Cards de Resumo Executivo: abrangência explícita (Competência, Contratos, Caixa, A Receber) e grid 2 cols no mobile */}
+        <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-2.5 sm:gap-4">
+          {/* 1. Parcelas do Mês Vigente */}
+          <Card
             onClick={() => {
               setModalVendasFechadasTab('parcelas_mes');
               setModalVendasFechadasOpen(true);
             }}
             className="border-amber-500/30 bg-gradient-to-br from-amber-500/5 to-yellow-500/10 dark:from-amber-950/20 dark:to-yellow-950/20 cursor-pointer hover:border-amber-500 hover:shadow-md transition-all group select-none"
-            title="Clique para ver o detalhamento completo das parcelas do mês"
+            title="Clique para abrir o detalhamento de faturamento e parcelas do mês"
           >
-            <CardContent className="p-4 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-amber-700 dark:text-amber-300 uppercase tracking-wider flex items-center gap-1">
-                  <CheckCircle2 className="h-4 w-4 text-amber-600" /> Parcelas do Mês
+            <CardContent className="p-3 sm:p-4 space-y-1.5">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10.5px] sm:text-xs font-semibold text-amber-700 dark:text-amber-300 uppercase tracking-wide truncate">
+                  Parcelas do mês
                 </span>
-                <span className="p-1.5 rounded-full bg-amber-500/20 text-amber-600 group-hover:scale-110 transition-transform">
-                  <TrendingUp className="h-4 w-4" />
-                </span>
+                <TrendingUp className="h-3.5 w-3.5 text-amber-600 shrink-0" />
               </div>
-              <div>
-                <p className="text-2xl font-black text-amber-600 dark:text-amber-400">
-                  {formatMoney(resumoFinanceiro.parcelasMesTotal)}
-                </p>
-                <div className="flex items-center justify-between text-[11px] text-muted-foreground mt-0.5">
-                  <span>{resumoFinanceiro.receitasPagasQtd} paga(s) • {resumoFinanceiro.parcelasVencendoNoMesQtd} a vencer</span>
-                  <span className="text-amber-600 dark:text-amber-400 font-semibold group-hover:underline flex items-center gap-0.5 text-[10px]">
-                    Ver lista <ChevronRight className="h-3 w-3" />
-                  </span>
-                </div>
-              </div>
-              <div className="pt-2 border-t border-amber-500/20 text-[10px] text-amber-700 dark:text-amber-300 font-medium flex items-center justify-between">
-                <span className="truncate">Previsto do mês (Caixa + A Receber)</span>
-                <span className="shrink-0 bg-amber-500/20 text-amber-800 dark:text-amber-200 px-1.5 py-0.5 rounded text-[9px] font-bold">
-                  Clique para abrir
-                </span>
+              <p className="text-lg sm:text-2xl font-black text-amber-600 dark:text-amber-400 tabular-nums truncate">
+                {formatMoney(resumoFinanceiro.parcelasMesTotal)}
+              </p>
+              <p className="text-[10px] sm:text-[11px] text-muted-foreground truncate">
+                {resumoFinanceiro.receitasPagasQtd} paga(s) • {resumoFinanceiro.parcelasVencendoNoMesQtd} a vencer
+              </p>
+              <div className="pt-1 border-t border-amber-500/20 text-[9.5px] sm:text-[10px] text-amber-700 dark:text-amber-300 font-medium flex items-center justify-between gap-1">
+                <span className="truncate">Competência do mês</span>
+                <ChevronRight className="h-3 w-3 shrink-0" />
               </div>
             </CardContent>
           </Card>
 
-          {/* 2. Vendas Comerciais (Novos Contratos Fechados no Mês) */}
-          <Card 
+          {/* 2. Vendas Comerciais (Novos Contratos Aprovados no Mês) */}
+          <Card
             onClick={() => {
               setModalVendasFechadasTab('contratos_fechados');
               setModalVendasFechadasOpen(true);
             }}
             className="border-amber-500/30 bg-gradient-to-br from-amber-500/5 to-orange-500/10 dark:from-amber-950/20 dark:to-orange-950/20 cursor-pointer hover:border-amber-500 hover:shadow-md transition-all group select-none"
-            title="Clique para ver os contratos formalizados no mês (alinhado com o Dashboard)"
+            title="Total comercial dos orçamentos aprovados no mês"
           >
-            <CardContent className="p-4 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-amber-700 dark:text-amber-300 uppercase tracking-wider flex items-center gap-1">
-                  <CheckCircle2 className="h-4 w-4 text-amber-600" /> Vendas (Fechado)
+            <CardContent className="p-3 sm:p-4 space-y-1.5">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10.5px] sm:text-xs font-semibold text-amber-700 dark:text-amber-300 uppercase tracking-wide truncate">
+                  Vendas (fechado)
                 </span>
-                <span className="p-1.5 rounded-full bg-amber-500/20 text-amber-600 group-hover:scale-110 transition-transform">
-                  <TrendingUp className="h-4 w-4" />
-                </span>
+                <CheckCircle2 className="h-3.5 w-3.5 text-amber-600 shrink-0" />
               </div>
-              <div>
-                <p className="text-2xl font-black text-amber-600 dark:text-amber-400">
-                  {formatMoney(totalFechadoMes)}
-                </p>
-                <div className="flex items-center justify-between text-[11px] text-muted-foreground mt-0.5">
-                  <span>{orcamentosFechadosNoMes.length} orçamento(s) aprovado(s)</span>
-                  <span className="text-amber-600 dark:text-amber-400 font-semibold group-hover:underline flex items-center gap-0.5 text-[10px]">
-                    Ver contratos <ChevronRight className="h-3 w-3" />
-                  </span>
-                </div>
-              </div>
-              <div className="pt-2 border-t border-amber-500/20 text-[10px] text-amber-700 dark:text-amber-300 font-medium flex items-center justify-between">
-                <span className="truncate">Total comercial contratado no mês</span>
-                <span className="shrink-0 bg-amber-500/20 text-amber-800 dark:text-amber-200 px-1.5 py-0.5 rounded text-[9px] font-bold">
-                  Clique para abrir
-                </span>
+              <p className="text-lg sm:text-2xl font-black text-amber-600 dark:text-amber-400 tabular-nums truncate">
+                {formatMoney(totalFechadoMes)}
+              </p>
+              <p className="text-[10px] sm:text-[11px] text-muted-foreground truncate">
+                {orcamentosFechadosNoMes.length} aprovado(s) no mês
+              </p>
+              <div className="pt-1 border-t border-amber-500/20 text-[9.5px] sm:text-[10px] text-amber-700 dark:text-amber-300 font-medium flex items-center justify-between gap-1">
+                <span className="truncate">Contratos do mês</span>
+                <ChevronRight className="h-3 w-3 shrink-0" />
               </div>
             </CardContent>
           </Card>
 
-          {/* 3. Receita Caixa (Realizado / Efetivamente Quitado) */}
+          {/* 3. Recebido no Caixa (Regime de Caixa do Mês) */}
           <Card className="border-emerald-500/30 bg-gradient-to-br from-emerald-500/5 to-teal-500/10 dark:from-emerald-950/20 dark:to-teal-950/20">
-            <CardContent className="p-4 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 uppercase tracking-wider flex items-center gap-1">
-                  <ArrowUpRight className="h-4 w-4 text-emerald-600" /> Recebido (Caixa)
+            <CardContent className="p-3 sm:p-4 space-y-1.5">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10.5px] sm:text-xs font-semibold text-emerald-700 dark:text-emerald-300 uppercase tracking-wide truncate">
+                  Recebido (caixa)
                 </span>
-                <span className="p-1.5 rounded-full bg-emerald-500/20 text-emerald-600">
-                  <Wallet className="h-4 w-4" />
-                </span>
+                <Wallet className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
               </div>
-              <div>
-                <p className="text-2xl font-black text-emerald-600 dark:text-emerald-400">
-                  {formatMoney(totalReceived)}
-                </p>
-                <p className="text-[11px] text-muted-foreground mt-0.5">
-                  {receitasPagas.length} recebimento(s) quitado(s)
-                </p>
-              </div>
-              <div className="pt-2 border-t border-emerald-500/20 flex flex-wrap gap-1 text-[10px]">
-                {totalPix > 0 && (
-                  <span className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-semibold px-1 py-0.5 rounded">
-                    PIX: {formatMoney(totalPix)}
-                  </span>
-                )}
-                {totalCartao > 0 && (
-                  <span className="bg-blue-500/15 text-blue-700 dark:text-blue-300 font-semibold px-1 py-0.5 rounded">
-                    Cartão: {formatMoney(totalCartao)}
-                  </span>
-                )}
-                {totalDinheiro > 0 && (
-                  <span className="bg-green-500/15 text-green-700 dark:text-green-300 font-semibold px-1 py-0.5 rounded">
-                    Dinheiro: {formatMoney(totalDinheiro)}
-                  </span>
-                )}
+              <p className="text-lg sm:text-2xl font-black text-emerald-600 dark:text-emerald-400 tabular-nums truncate">
+                {formatMoney(totalReceived)}
+              </p>
+              <p className="text-[10px] sm:text-[11px] text-muted-foreground truncate">
+                {receitasPagas.length} quitado(s) no mês
+              </p>
+              <div className="pt-1 border-t border-emerald-500/20 text-[9.5px] sm:text-[10px] text-emerald-700 dark:text-emerald-300 truncate">
+                Regime de caixa (mês)
               </div>
             </CardContent>
           </Card>
 
-          {/* 3. A Receber no Mês */}
+          {/* 4. A Receber no Mês (Vencimentos do Mês) */}
           <Card className="border-orange-500/30 bg-gradient-to-br from-orange-500/5 to-amber-500/10 dark:from-orange-950/20 dark:to-amber-950/20">
-            <CardContent className="p-4 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-orange-700 dark:text-orange-300 uppercase tracking-wider flex items-center gap-1">
-                  <Clock className="h-4 w-4 text-orange-600" /> A Receber no Mês
+            <CardContent className="p-3 sm:p-4 space-y-1.5">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10.5px] sm:text-xs font-semibold text-orange-700 dark:text-orange-300 uppercase tracking-wide truncate">
+                  A receber (mês)
                 </span>
-                <span className="p-1.5 rounded-full bg-orange-500/20 text-orange-600">
-                  <TrendingDown className="h-4 w-4" />
-                </span>
+                <Clock className="h-3.5 w-3.5 text-orange-600 shrink-0" />
               </div>
-              <div>
-                <p className="text-2xl font-black text-orange-600 dark:text-orange-400">
-                  {formatMoney(resumoFinanceiro.aReceberNoMes)}
-                </p>
-                <p className="text-[11px] text-muted-foreground mt-0.5">
-                  {resumoFinanceiro.parcelasVencendoNoMesQtd} parcela(s) vencendo no mês
-                </p>
-              </div>
-              <div className="pt-2 border-t border-orange-500/20 text-[10px] text-orange-700 dark:text-orange-300 truncate">
-                Carteira total a receber: {formatMoney(totalAReceber)}
+              <p className="text-lg sm:text-2xl font-black text-orange-600 dark:text-orange-400 tabular-nums truncate">
+                {formatMoney(resumoFinanceiro.aReceberNoMes)}
+              </p>
+              <p className="text-[10px] sm:text-[11px] text-muted-foreground truncate">
+                {resumoFinanceiro.parcelasVencendoNoMesQtd} vencendo no mês
+              </p>
+              <div className="pt-1 border-t border-orange-500/20 text-[9.5px] sm:text-[10px] text-orange-700 dark:text-orange-300 truncate">
+                Carteira total: {formatMoney(totalAReceber)}
               </div>
             </CardContent>
           </Card>
 
-          {/* 4. Despesas do Mês */}
+          {/* 5. Despesas Pagas */}
           <Card className="border-red-500/30 bg-gradient-to-br from-red-500/5 to-rose-500/10 dark:from-red-950/20 dark:to-rose-950/20">
-            <CardContent className="p-4 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-red-700 dark:text-red-300 uppercase tracking-wider flex items-center gap-1">
-                  <ArrowDownRight className="h-4 w-4 text-red-600" /> Despesas Pagas
+            <CardContent className="p-3 sm:p-4 space-y-1.5">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10.5px] sm:text-xs font-semibold text-red-700 dark:text-red-300 uppercase tracking-wide truncate">
+                  Despesas pagas
                 </span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    setEditingTransacao(null);
-                    setTipoInicialTransacao('despesa');
-                    setShowTransactionForm(true);
-                  }}
-                  className="h-6 text-[10px] text-rose-600 dark:text-rose-400 hover:text-rose-700 hover:bg-rose-500/10 gap-1 px-1.5 font-medium"
-                >
-                  <Plus className="h-3 w-3" /> Despesa
-                </Button>
+                <ArrowDownRight className="h-3.5 w-3.5 text-red-600 shrink-0" />
               </div>
-              <div>
-                <p className="text-2xl font-black text-red-600 dark:text-red-400">
-                  {formatMoney(totalDespesas)}
-                </p>
-                <p className="text-[11px] text-muted-foreground mt-0.5">
-                  {despesasPagas.length} saída(s) quitada(s){despesasPendentes > 0 ? ` · A pagar: ${formatMoney(despesasPendentes)}` : ''}
-                </p>
-              </div>
-              <div className="pt-2 border-t border-red-500/20 flex flex-wrap items-center justify-between gap-1 text-[10px] text-red-700 dark:text-red-300">
-                <span>Repasses: {formatMoney(totalRepasses)}</span>
-                {totalTaxasCartao > 0 && (
-                  <span className="font-semibold text-rose-600 dark:text-rose-400">
-                    Taxas: {formatMoney(totalTaxasCartao)}
-                  </span>
-                )}
+              <p className="text-lg sm:text-2xl font-black text-red-600 dark:text-red-400 tabular-nums truncate">
+                {formatMoney(totalDespesas)}
+              </p>
+              <p className="text-[10px] sm:text-[11px] text-muted-foreground truncate">
+                {despesasPagas.length} saída(s){despesasPendentes > 0 ? ` • A pagar: ${formatMoney(despesasPendentes)}` : ''}
+              </p>
+              <div className="pt-1 border-t border-red-500/20 text-[9.5px] sm:text-[10px] text-red-700 dark:text-red-300 truncate">
+                Repasses: {formatMoney(totalRepasses)}{totalTaxasCartao > 0 ? ` • Taxas: ${formatMoney(totalTaxasCartao)}` : ''}
               </div>
             </CardContent>
           </Card>

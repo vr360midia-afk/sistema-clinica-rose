@@ -172,13 +172,22 @@ async function openLoggedSession({ width, height, mobile, userAgent, port, label
   }
 
   await client.send('Page.navigate', { url: `${PREVIEW_URL}/pacientes?id=${DEMO_PATIENT_ID}` });
-  await waitFor(() => client.eval(`return Boolean(Array.from(document.querySelectorAll('[role="tab"]')).find(b => /or[cç]amentos/i.test(b.textContent || '')));`), 25000, 'Aba Orçamentos');
+  await waitFor(() => client.eval(`return Boolean(document.querySelector('[data-testid="mobile-section-select"], [role="tab"]'));`), 25000, 'Ficha do paciente');
   await client.eval(`
-    const tab = Array.from(document.querySelectorAll('[role="tab"]')).find(b => /or[cç]amentos/i.test(b.textContent || ''));
-    tab?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    tab?.click();
+    const tab = Array.from(document.querySelectorAll('[role="tab"]')).find(b => /or[cç]amentos/i.test(b.textContent || '') && b.offsetParent !== null);
+    if (tab) {
+      tab.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      tab.click();
+    } else {
+      const sel = document.querySelector('[data-testid="mobile-section-select"]');
+      if (sel) {
+        const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+        setter.call(sel, 'orcamentos');
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    }
   `);
-  await waitFor(() => client.eval(`return Boolean(Array.from(document.querySelectorAll('button')).find(b => /^novo$/i.test((b.textContent || '').trim())));`), 20000, 'Botão Novo');
+  await waitFor(() => client.eval(`return Boolean(Array.from(document.querySelectorAll('button')).find(b => /^novo$/i.test((b.textContent || '').trim()) || /novo or[cç]amento/i.test((b.textContent || '').trim())));`), 20000, 'Botão Novo');
 
   return {
     client,
@@ -242,9 +251,20 @@ async function runTests() {
       JSON.stringify(metricasIniciais)
     );
 
-    // #02 — Proposta à vista (1 clique em "PIX à vista") + desconto único com seletor R$ / %
-    await desk.client.eval(`document.querySelector('[data-testid="modalidade-pix_a_vista"]')?.click();`);
-    await sleep(200);
+    // Helper V4.4.0: abre o seletor compacto de modalidade antes de clicar na opção desejada
+    const selecionarModalidade = async (client, modKey) => {
+      await client.eval(`
+        if (!document.querySelector('[data-testid="modalidade-${modKey}"]')) {
+          document.querySelector('[data-testid="btn-trocar-modalidade"]')?.click();
+        }
+      `);
+      await sleep(180);
+      await client.eval(`document.querySelector('[data-testid="modalidade-${modKey}"]')?.click();`);
+      await sleep(220);
+    };
+
+    // #02 — Proposta à vista (seletor compacto -> "PIX à vista") + desconto único com seletor R$ / %
+    await selecionarModalidade(desk.client, 'pix_a_vista');
     await desk.client.eval(`document.querySelector('[data-testid="desc-unit-perc-0"]')?.click();`);
     await sleep(150);
     const pixAvista = await desk.client.eval(`
@@ -261,9 +281,8 @@ async function runTests() {
       JSON.stringify(pixAvista)
     );
 
-    // #03 — Proposta parcelada (1 clique em "Cartão de crédito") -> resumo 10x sem lista longa de parcelas
-    await desk.client.eval(`document.querySelector('[data-testid="modalidade-cartao_credito"]')?.click();`);
-    await sleep(200);
+    // #03 — Proposta parcelada (seletor compacto -> "Cartão de crédito") -> resumo 10x sem lista longa de parcelas
+    await selecionarModalidade(desk.client, 'cartao_credito');
     const cartaoOk = await desk.client.eval(`
       const resTxt = document.querySelector('[data-testid="resumo-parcelas-0"]')?.innerText || '';
       const semCronogramaAberto = !document.querySelector('[data-testid="cronograma-expandido-0"]');
@@ -276,9 +295,8 @@ async function runTests() {
       JSON.stringify(cartaoOk)
     );
 
-    // #04 — Entrada + parcelamento (1 clique) + botão "Ver vencimentos" expande cronograma sob demanda
-    await desk.client.eval(`document.querySelector('[data-testid="modalidade-entrada_parcelado"]')?.click();`);
-    await sleep(250);
+    // #04 — Entrada + parcelamento (seletor compacto) + botão "Ver vencimentos" expande cronograma sob demanda
+    await selecionarModalidade(desk.client, 'entrada_parcelado');
     await desk.client.eval(`document.querySelector('[data-testid="editor-propostas-v422"]')?.scrollIntoView({ block: 'start' });`);
     await sleep(200);
     await desk.client.screenshot(path.join(ARTIFACTS_DIR, 'evidencia_v422_01_desktop_manual_4blocos.png'));
@@ -333,8 +351,7 @@ async function runTests() {
     // #07 — Três formas combinadas na mesma proposta (clica Combinar formas + Adicionar forma)
     await desk.client.eval(`document.querySelector('[data-testid="proposta-menu-1"]')?.click();`);
     await sleep(150);
-    await desk.client.eval(`document.querySelector('[data-testid="modalidade-combinar"]')?.click();`);
-    await sleep(200);
+    await selecionarModalidade(desk.client, 'combinar');
     await desk.client.eval(`
       const btnAdd = Array.from(document.querySelectorAll('button')).find(b => /adicionar forma de pagamento/i.test(b.textContent || ''));
       btnAdd?.click();
@@ -396,7 +413,15 @@ async function runTests() {
         }
         return false;
       `);
+      await waitFor(() => sess.client.eval(`return Boolean(document.querySelector('[data-testid="stepper-etapa-2"], [data-testid="editor-propostas-v422"]'));`), 15000, `Modal orçamento ${vp.w}px`);
+      await sess.client.eval(`document.querySelector('[data-testid="stepper-etapa-2"]')?.click();`);
       await waitFor(() => sess.client.eval(`return Boolean(document.querySelector('[data-testid="editor-propostas-v422"]'));`), 15000, `Editor ${vp.w}px`);
+      await sess.client.eval(`
+        if (!document.querySelector('[data-testid="modalidade-entrada_parcelado"]')) {
+          document.querySelector('[data-testid="btn-trocar-modalidade"]')?.click();
+        }
+      `);
+      await sleep(180);
       await sess.client.eval(`document.querySelector('[data-testid="modalidade-entrada_parcelado"]')?.click();`);
       await sleep(250);
       await sess.client.eval(`document.querySelector('[data-testid="editor-propostas-v422"]')?.scrollIntoView({ block: 'start' });`);

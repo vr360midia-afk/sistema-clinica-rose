@@ -1044,21 +1044,28 @@ async function main() {
       const somaDb = txDb.body.reduce((acc: number, t: any) => acc + Number(t.valor || 0), 0);
       assert.strictEqual(somaDb, 5000, 'Soma das transações no banco deve ser R$ 5.000,00');
       const entTx = txDb.body.find((t: any) => Number(t.valor) === 2000);
-      assert.strictEqual(entTx?.status, 'pago', 'Entrada marcada como recebida deve ser lançada como pago no financeiro');
+      assert.strictEqual(
+        entTx?.status,
+        'pendente',
+        'Aprovação pública NÃO deve confirmar recebimento de dinheiro automaticamente sem confirmação autorizada (V4.3.1)'
+      );
       const parcsTx = txDb.body.filter((t: any) => Number(t.valor) === 750);
       assert.strictEqual(parcsTx.length, 4, '4 parcelas de R$ 750,00');
       assert.ok(parcsTx.every((t: any) => t.status === 'pendente'), 'Parcelas futuras iniciam como pendentes');
       assert.ok(txDb.body.every((t: any) => t.conciliado === false), 'Nenhuma transação auto-conciliada');
 
       // Reexecuta sincronização idempotente contra registros reais do banco -> ZERO duplicatas!
+      const txsAposConfirmacaoClinica = txDb.body.map((t: any) =>
+        t.id === entTx.id ? { ...t, status: 'pago' } : t
+      );
       const plano2 = planejarSincronizacaoFinanceiraIdempotente({
         orcamento: { id: orcRow.id, pacienteId: pacFict.id, pacienteNome: pacFict.nome, status: 'aprovado', total: 5000, titulo: orcRow.titulo },
         propostaAprovada: { ...prop1Real, aprovada: true },
-        transacoesExistentes: txDb.body,
+        transacoesExistentes: txsAposConfirmacaoClinica,
         contratoId: contratoIdGerado,
       });
       assert.strictEqual(plano2.inserir.length, 0, 'Idempotência real no banco: zero inserções duplicadas');
-      assert.strictEqual(plano2.preservadasPagasIds.length, 1, 'Entrada paga preservada');
+      assert.strictEqual(plano2.preservadasPagasIds.length, 1, 'Entrada paga preservada após confirmação da clínica');
     });
 
     // TESTE 32: Preservação V4 Contas Financeiras e Conciliação
