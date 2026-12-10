@@ -16,6 +16,7 @@ import {
   BookOpen,
   Calendar,
   CheckCircle2,
+  ClipboardCheck,
   Copy,
   Download,
   Edit3,
@@ -46,10 +47,12 @@ import {
   type StatusDocumentoCentral,
 } from '@/utils/centralDocumentosClinicosEngine';
 import CentralDocumentoClinicoModal from './CentralDocumentoClinicoModal';
+import PatientOrientacoesPos from '@/components/orientacoes/PatientOrientacoesPos';
 import type { Paciente } from '@/types';
 
 interface Props {
   paciente: Paciente;
+  categoriaInicial?: 'documentos' | 'orientacoes_pos';
 }
 
 const badgePorStatus = (st: StatusDocumentoCentral): string => {
@@ -83,7 +86,16 @@ const limparTel = (tel?: string | null): string => {
   return d ? (d.startsWith('55') ? d : `55${d}`) : '';
 };
 
-const PatientCentralDocumentosClinicos: React.FC<Props> = ({ paciente }) => {
+const PatientCentralDocumentosClinicos: React.FC<Props> = ({
+  paciente,
+  categoriaInicial = 'documentos',
+}) => {
+  const [categoriaAtiva, setCategoriaAtiva] = useState<'documentos' | 'orientacoes_pos'>(categoriaInicial);
+
+  React.useEffect(() => {
+    setCategoriaAtiva(categoriaInicial);
+  }, [categoriaInicial]);
+
   const {
     documentos,
     isLoading,
@@ -91,7 +103,7 @@ const PatientCentralDocumentosClinicos: React.FC<Props> = ({ paciente }) => {
     revogarLinkPublico,
     cancelarDocumento,
     registrarCompartilhamentoWhatsapp,
-  } = useCentralDocumentosClinicos(paciente.id, true);
+  } = useCentralDocumentosClinicos(paciente.id, categoriaAtiva === 'documentos');
   const { config: configOrientacoes } = useConfigOrientacoes(true);
 
   const [busca, setBusca] = useState('');
@@ -160,6 +172,49 @@ const PatientCentralDocumentosClinicos: React.FC<Props> = ({ paciente }) => {
 
   return (
     <div className="space-y-4" data-testid="patient-central-documentos-clinicos">
+      {/* Navegação unificada de categorias da Central Clínica (sem abas/cartões duplicados na ficha!) */}
+      <div
+        className="inline-flex flex-wrap items-center gap-1.5 rounded-xl border border-border bg-muted/40 p-1 w-full sm:w-auto"
+        role="tablist"
+        aria-label="Categorias da Central Clínica"
+        data-testid="central-clinica-categorias"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={categoriaAtiva === 'documentos'}
+          onClick={() => setCategoriaAtiva('documentos')}
+          data-testid="central-cat-documentos"
+          className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold min-h-[38px] transition-all ${
+            categoriaAtiva === 'documentos'
+              ? 'bg-background text-foreground shadow-xs border border-border/70'
+              : 'text-muted-foreground hover:text-foreground'
+          }`}
+        >
+          <BookOpen className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+          <span>Termos, TCLEs e Evoluções</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={categoriaAtiva === 'orientacoes_pos'}
+          onClick={() => setCategoriaAtiva('orientacoes_pos')}
+          data-testid="central-cat-orientacoes"
+          className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold min-h-[38px] transition-all ${
+            categoriaAtiva === 'orientacoes_pos'
+              ? 'bg-background text-foreground shadow-xs border border-border/70'
+              : 'text-muted-foreground hover:text-foreground'
+          }`}
+        >
+          <ClipboardCheck className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+          <span>Orientações Pós-Procedimento</span>
+        </button>
+      </div>
+
+      {categoriaAtiva === 'orientacoes_pos' ? (
+        <PatientOrientacoesPos paciente={paciente} />
+      ) : (
+        <>
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
         <div>
           <h3 className="text-base font-semibold text-foreground flex items-center gap-2">
@@ -525,6 +580,8 @@ const PatientCentralDocumentosClinicos: React.FC<Props> = ({ paciente }) => {
         documentoInicial={docEdicao}
         grupoInicial={grupoNovo}
       />
+        </>
+      )}
     </div>
   );
 };

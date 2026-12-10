@@ -1,6 +1,13 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import {
   ArrowLeft,
   CalendarPlus,
@@ -12,7 +19,6 @@ import {
   ListChecks,
   FolderOpen,
   DollarSign,
-  Stethoscope,
   MessageCircle,
   RotateCcw,
   Activity,
@@ -25,6 +31,7 @@ import {
   Clock,
   ClipboardCheck,
   BookOpen,
+  type LucideIcon,
 } from 'lucide-react';
 import { openWhatsApp } from '@/lib/whatsapp';
 import { cn } from '@/lib/utils';
@@ -49,7 +56,6 @@ import { ModalGerarAtestado } from './ModalGerarAtestado';
 import { ModalGerarReceita } from './ModalGerarReceita';
 import { ModalEnviarAnamnese } from '@/components/anamnese/ModalEnviarAnamnese';
 import AnamneseModal from '@/components/anamnese/AnamneseModal';
-import PatientOrientacoesPos from '@/components/orientacoes/PatientOrientacoesPos';
 import OrientacaoPosModal from '@/components/orientacoes/OrientacaoPosModal';
 import PatientCentralDocumentosClinicos from '@/components/documentos-clinicos/PatientCentralDocumentosClinicos';
 import CentralDocumentoClinicoModal from '@/components/documentos-clinicos/CentralDocumentoClinicoModal';
@@ -65,97 +71,106 @@ interface PatientDetailsProps {
 interface SecaoPacienteItem {
   id: string;
   label: string;
-  labelCurto: string;
   descricao: string;
-  icon: React.ReactNode;
+  Icon: LucideIcon;
+  accentClass: string;
 }
 
-const SECOES_PACIENTE: SecaoPacienteItem[] = [
-  {
-    id: 'overview',
-    label: 'Visão geral',
-    labelCurto: 'Resumo',
-    descricao: 'Atalhos e resumo rápido do paciente',
-    icon: <LayoutGrid className="h-4 w-4" />,
-  },
+/**
+ * Módulos unificados da Ficha do Paciente:
+ * - "Orientações pós-procedimento" foi integrada à "Central clínica" como categoria própria,
+ *   eliminando cartões e abas duplicadas e preservando 100% dos registros, assinaturas e links.
+ */
+const MODULOS_PACIENTE: SecaoPacienteItem[] = [
   {
     id: 'personal',
     label: 'Dados pessoais',
-    labelCurto: 'Dados',
-    descricao: 'Cadastro, contato e endereço',
-    icon: <User className="h-4 w-4" />,
+    descricao: 'Cadastro, contatos, documentos e endereço do paciente',
+    Icon: User,
+    accentClass: 'bg-sky-500/12 text-sky-600 dark:text-sky-400',
   },
   {
     id: 'tratamentos',
     label: 'Ficha clínica',
-    labelCurto: 'Ficha',
-    descricao: 'Etapas e acompanhamento do tratamento',
-    icon: <Activity className="h-4 w-4" />,
+    descricao: 'Etapas do tratamento e acompanhamento clínico',
+    Icon: Activity,
+    accentClass: 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400',
   },
   {
     id: 'orcamentos',
     label: 'Orçamentos',
-    labelCurto: 'Orçamentos',
-    descricao: 'Propostas, aprovações e fluxo contratual',
-    icon: <ListChecks className="h-4 w-4" />,
+    descricao: 'Propostas comerciais, aprovações e condições',
+    Icon: ListChecks,
+    accentClass: 'bg-violet-500/12 text-violet-600 dark:text-violet-400',
   },
   {
     id: 'contratos',
     label: 'Contratos',
-    labelCurto: 'Contratos',
-    descricao: 'Contratos emitidos, assinaturas e PDFs',
-    icon: <FileSignature className="h-4 w-4" />,
+    descricao: 'Contratos emitidos, assinaturas digitais e PDFs',
+    Icon: FileSignature,
+    accentClass: 'bg-primary/12 text-primary',
   },
   {
     id: 'financial',
     label: 'Financeiro',
-    labelCurto: 'Financeiro',
-    descricao: 'Recebimentos, parcelas e saldo',
-    icon: <DollarSign className="h-4 w-4" />,
+    descricao: 'Recebimentos, parcelas, saldo e histórico financeiro',
+    Icon: DollarSign,
+    accentClass: 'bg-teal-500/12 text-teal-600 dark:text-teal-400',
   },
   {
     id: 'records',
     label: 'Prontuários',
-    labelCurto: 'Prontuários',
-    descricao: 'Evoluções clínicas e atendimentos',
-    icon: <FileText className="h-4 w-4" />,
-  },
-  {
-    id: 'orientacoes',
-    label: 'Orientações pós-proc.',
-    labelCurto: 'Orientações',
-    descricao: 'Orientações pós-procedimento e termos de ciência',
-    icon: <ClipboardCheck className="h-4 w-4" />,
+    descricao: 'Evoluções clínicas, atendimentos e odontograma',
+    Icon: FileText,
+    accentClass: 'bg-blue-500/12 text-blue-600 dark:text-blue-400',
   },
   {
     id: 'central_clinica',
     label: 'Central clínica',
-    labelCurto: 'Termos/TCLE',
-    descricao: 'TCLEs prévios, acompanhamento, recusa e protocolos',
-    icon: <BookOpen className="h-4 w-4" />,
+    descricao: 'TCLEs, orientações pós-procedimento, termos e evoluções',
+    Icon: BookOpen,
+    accentClass: 'bg-amber-500/15 text-amber-700 dark:text-amber-400',
   },
   {
     id: 'anamnesis',
     label: 'Anamneses',
-    labelCurto: 'Anamneses',
-    descricao: 'Questionários e histórico de saúde',
-    icon: <ClipboardList className="h-4 w-4" />,
+    descricao: 'Questionários de saúde, alergias e histórico médico',
+    Icon: ClipboardList,
+    accentClass: 'bg-indigo-500/12 text-indigo-600 dark:text-indigo-400',
   },
   {
     id: 'documents',
     label: 'Documentos e fotos',
-    labelCurto: 'Docs/Fotos',
-    descricao: 'Arquivos, exames e fotografias clínicas',
-    icon: <FolderOpen className="h-4 w-4" />,
+    descricao: 'Arquivos, exames, radiografias e fotografias clínicas',
+    Icon: FolderOpen,
+    accentClass: 'bg-orange-500/12 text-orange-600 dark:text-orange-400',
   },
   {
     id: 'clinicos',
     label: 'Histórico e receitas',
-    labelCurto: 'Histórico',
-    descricao: 'Receitas, atestados e documentos emitidos',
-    icon: <Clock className="h-4 w-4" />,
+    descricao: 'Receitas, atestados e comprovantes emitidos',
+    Icon: Clock,
+    accentClass: 'bg-rose-500/12 text-rose-600 dark:text-rose-400',
   },
 ];
+
+const IDS_MODULOS_VALIDOS = new Set(MODULOS_PACIENTE.map((m) => m.id));
+
+function resolverSecaoDeUrl(raw?: string | null): {
+  secao: string;
+  centralSub?: 'documentos' | 'orientacoes_pos';
+} {
+  const norm = String(raw || '').trim();
+  if (!norm || norm === 'overview') return { secao: 'overview' };
+  // Compatibilidade integral com links diretos antigos para Orientações Pós-Procedimento
+  if (norm === 'orientacoes' || norm === 'orientacoes_pos') {
+    return { secao: 'central_clinica', centralSub: 'orientacoes_pos' };
+  }
+  if (IDS_MODULOS_VALIDOS.has(norm)) {
+    return { secao: norm };
+  }
+  return { secao: 'overview' };
+}
 
 function mapStatusTone(status?: string): { label: string; tone: SemanticTone } {
   switch (status) {
@@ -177,11 +192,33 @@ function mapStatusTone(status?: string): { label: string; tone: SemanticTone } {
 }
 
 const PatientDetails = ({ patient, onClose, onEdit, onSchedule, onAddProcedimento }: PatientDetailsProps) => {
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const tabUrlRaw = searchParams.get('tab') || searchParams.get('secao');
+  const subUrlRaw = searchParams.get('sub');
+
   const [activeTab, setActiveTab] = useState<string>(() => {
-    const saved = patient?.id ? sessionStorage.getItem(`dental_tab_${patient.id}`) : null;
-    if (saved && SECOES_PACIENTE.some((s) => s.id === saved)) return saved;
+    if (tabUrlRaw) return resolverSecaoDeUrl(tabUrlRaw).secao;
     return 'overview';
   });
+
+  const [centralCategoriaInicial, setCentralCategoriaInicial] = useState<'documentos' | 'orientacoes_pos'>(() => {
+    if (subUrlRaw === 'orientacoes_pos') return 'orientacoes_pos';
+    return resolverSecaoDeUrl(tabUrlRaw).centralSub || 'documentos';
+  });
+
+  // Sincronização fiel com links diretos e botões Voltar/Avançar do navegador (histórico!)
+  useEffect(() => {
+    const resolvido = resolverSecaoDeUrl(tabUrlRaw);
+    setActiveTab(resolvido.secao);
+    if (resolvido.centralSub) {
+      setCentralCategoriaInicial(resolvido.centralSub);
+    } else if (subUrlRaw === 'orientacoes_pos') {
+      setCentralCategoriaInicial('orientacoes_pos');
+    } else if (resolvido.secao === 'central_clinica') {
+      setCentralCategoriaInicial('documentos');
+    }
+  }, [tabUrlRaw, subUrlRaw]);
 
   const [maisAcoesOpen, setMaisAcoesOpen] = useState(false);
   const [secoesSheetOpen, setSecoesSheetOpen] = useState(false);
@@ -196,16 +233,40 @@ const PatientDetails = ({ patient, onClose, onEdit, onSchedule, onAddProcediment
   const [orientacaoModalOpen, setOrientacaoModalOpen] = useState(false);
   const [centralClinicaModalOpen, setCentralClinicaModalOpen] = useState(false);
 
-  const handleTabChange = (val: string) => {
-    setActiveTab(val);
-    if (patient?.id) {
-      sessionStorage.setItem(`dental_tab_${patient.id}`, val);
+  const handleTabChange = (val: string, subCategoria?: 'documentos' | 'orientacoes_pos') => {
+    const resolvido = resolverSecaoDeUrl(val);
+    const destino = resolvido.secao;
+    const subFinal = subCategoria || resolvido.centralSub;
+
+    setActiveTab(destino);
+    if (destino === 'central_clinica') {
+      setCentralCategoriaInicial(subFinal || 'documentos');
     }
+
+    const next = new URLSearchParams(searchParams);
+    if (patient?.id) {
+      next.set('id', patient.id);
+    }
+    next.delete('secao');
+    if (destino === 'overview') {
+      next.delete('tab');
+      next.delete('sub');
+    } else {
+      next.set('tab', destino);
+      if (destino === 'central_clinica' && subFinal === 'orientacoes_pos') {
+        next.set('sub', 'orientacoes_pos');
+      } else {
+        next.delete('sub');
+      }
+    }
+    // Empilha no histórico do navegador para preservar Voltar / Avançar nativos
+    setSearchParams(next, { replace: false });
   };
 
   const statusInfo = mapStatusTone(patient?.status);
   const iniciais = extrairIniciaisNome(patient?.nome);
-  const secaoAtual = SECOES_PACIENTE.find((s) => s.id === activeTab) || SECOES_PACIENTE[0];
+  const moduloAtual = MODULOS_PACIENTE.find((m) => m.id === activeTab) || null;
+  const ModuloAtualIcon = moduloAtual?.Icon || LayoutGrid;
 
   const acoesSecundarias: MobileSheetAction[] = useMemo(() => {
     const lista: MobileSheetAction[] = [
@@ -249,18 +310,18 @@ const PatientDetails = ({ patient, onClose, onEdit, onSchedule, onAddProcediment
         onClick: () => setContratoOpen(true),
       },
       {
+        id: 'central_clinica',
+        label: 'Central de Documentos Clínicos',
+        description: 'Emitir TCLEs prévios, orientações pós-procedimento, termos ou evolução',
+        icon: <BookOpen className="h-4 w-4 text-amber-600" />,
+        onClick: () => setCentralClinicaModalOpen(true),
+      },
+      {
         id: 'orientacoes',
         label: 'Orientações Pós-Procedimento',
         description: 'Criar e enviar orientações pós-operatórias com assinatura',
         icon: <ClipboardCheck className="h-4 w-4 text-amber-600" />,
         onClick: () => setOrientacaoModalOpen(true),
-      },
-      {
-        id: 'central_clinica',
-        label: 'Central de Documentos Clínicos',
-        description: 'Emitir TCLEs prévios, termos de recusa, protocolos ou evolução',
-        icon: <BookOpen className="h-4 w-4 text-amber-600" />,
-        onClick: () => setCentralClinicaModalOpen(true),
       },
       {
         id: 'atestado',
@@ -281,13 +342,12 @@ const PatientDetails = ({ patient, onClose, onEdit, onSchedule, onAddProcediment
   }, [onEdit, onAddProcedimento]);
 
   return (
-    <div className="space-y-4 pb-16 lg:pb-6" data-testid="ficha-paciente-v430">
-      {/* CABEÇALHO COMPACTO MOBILE-FIRST (Seção 3) */}
+    <div className="space-y-4 sm:space-y-5 pb-16 lg:pb-8" data-testid="ficha-paciente-v430">
+      {/* CABEÇALHO DO PACIENTE + 4 BOTÕES RÁPIDOS PRESERVADOS (WhatsApp, Agendar, Orçamento, Mais) */}
       <div
         data-testid="cabecalho-paciente-compacto"
         className="bg-card border border-border rounded-2xl p-3.5 sm:p-5 shadow-xs space-y-3"
       >
-        {/* Linha 1: Voltar + Avatar + Nome + Status + Contato */}
         <div className="flex items-center gap-2.5 sm:gap-3.5">
           <Button
             type="button"
@@ -301,7 +361,6 @@ const PatientDetails = ({ patient, onClose, onEdit, onSchedule, onAddProcediment
             <ArrowLeft className="h-5 w-5" />
           </Button>
 
-          {/* Avatar / Iniciais */}
           <div className="h-11 w-11 sm:h-12 sm:w-12 rounded-full bg-primary/12 border border-primary/25 text-primary font-bold text-sm sm:text-base flex items-center justify-center shrink-0 select-none">
             {iniciais}
           </div>
@@ -335,7 +394,7 @@ const PatientDetails = ({ patient, onClose, onEdit, onSchedule, onAddProcediment
           </div>
         </div>
 
-        {/* Linha 2: Exatamente as 4 ações rápidas essenciais (WhatsApp, Agendar, Novo orçamento, Mais) */}
+        {/* 4 Ações Rápidas Essenciais */}
         <div
           data-testid="acoes-rapidas-paciente-v430"
           className="grid grid-cols-4 gap-1.5 sm:gap-2 pt-2.5 border-t border-border/60"
@@ -383,156 +442,185 @@ const PatientDetails = ({ patient, onClose, onEdit, onSchedule, onAddProcediment
         </div>
       </div>
 
-      {/* NAVEGAÇÃO ORGANIZADA DAS SEÇÕES (Sem redundância: seletor compacto no mobile, barra de abas no desktop) */}
-      <Tabs value={activeTab} onValueChange={handleTabChange} className="space-y-3">
-        {/* No mobile: exibe o seletor "Trocar" de forma enxuta (na visão geral aparece compacto no cabeçalho da grade) */}
-        <div className="flex items-center justify-between gap-2 sm:hidden">
-          <button
-            type="button"
-            data-testid="btn-seletor-secoes-mobile"
-            onClick={() => setSecoesSheetOpen(true)}
-            className="flex-1 min-h-[44px] px-3 rounded-xl border border-border bg-card flex items-center justify-between gap-2 text-xs font-semibold text-foreground shadow-2xs"
+      {/* VISÃO GERAL — NAVEGAÇÃO PRINCIPAL POR CARTÕES (ZERO BARRA DE ABAS DUPLICADA!) */}
+      {activeTab === 'overview' && (
+        <section aria-label="Módulos do paciente" data-testid="visao-geral-modulos">
+          <div
+            data-testid="grid-modulos-visao-geral"
+            className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-2.5 md:gap-3.5 lg:gap-4"
           >
-            <span className="flex items-center gap-2 truncate">
-              <span className="text-primary shrink-0">{secaoAtual.icon}</span>
-              <span className="truncate">{secaoAtual.label}</span>
-            </span>
-            <span className="flex items-center gap-1 text-[11px] text-muted-foreground shrink-0">
-              <span>Seções</span>
-              <ChevronDown className="h-3.5 w-3.5" />
-            </span>
-          </button>
-        </div>
-
-        {/* Barra de abas exclusiva para tablet/desktop (hidden no mobile para eliminar redundância) */}
-        <TabsList className="hidden sm:!flex sm:!flex-wrap sm:!justify-start w-full !h-auto p-1.5 gap-1 border border-border bg-card/80 rounded-xl">
-          {SECOES_PACIENTE.map((sec) => (
-            <TabsTrigger
-              key={sec.id}
-              value={sec.id}
-              className="flex items-center gap-1.5 shrink-0 text-xs py-2 px-3 rounded-lg min-h-[38px] data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-xs"
-            >
-              {sec.icon}
-              <span>{sec.label}</span>
-            </TabsTrigger>
-          ))}
-        </TabsList>
-
-        {/* 1. VISÃO GERAL — Navegação compacta estilo app nativo (sem descrições longas permanentes) */}
-        {activeTab === 'overview' && (
-          <TabsContent value="overview" className="mt-0">
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
-              {SECOES_PACIENTE.filter((s) => s.id !== 'overview').map((sec) => (
+            {MODULOS_PACIENTE.map((mod) => {
+              const IconComp = mod.Icon;
+              return (
                 <button
-                  key={sec.id}
+                  key={mod.id}
                   type="button"
-                  onClick={() => handleTabChange(sec.id)}
-                  className="px-3 py-2.5 rounded-xl border border-border bg-card hover:border-primary/40 hover:bg-muted/30 text-left flex items-center gap-2.5 transition-all min-h-[52px]"
+                  data-testid={`card-modulo-${mod.id}`}
+                  onClick={() => handleTabChange(mod.id)}
+                  className={cn(
+                    'group w-full rounded-2xl border border-border/75 bg-card text-left',
+                    'transition-all duration-200 ease-out',
+                    'hover:border-primary/45 hover:bg-accent/20 hover:shadow-md lg:hover:-translate-y-0.5',
+                    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50',
+                    // Mobile (< 768px): cartões compactos 88–96px, ícone + título centralizados, sem descrição
+                    'h-[92px] p-3 flex flex-col items-center justify-center text-center gap-2',
+                    // Tablet (768–1023px): intermediário elegante
+                    'md:h-[126px] md:p-4 md:items-start md:justify-between md:text-left md:gap-2.5',
+                    // Desktop (>= 1024px): cartões elegantes 142px, ícones 28–32px, títulos 17–18px + descrição curta
+                    'lg:h-[144px] lg:p-5 lg:gap-3'
+                  )}
                 >
-                  <div className="h-8 w-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
-                    {sec.icon}
+                  <div
+                    className={cn(
+                      'rounded-xl flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105',
+                      'h-10 w-10 md:h-11 md:w-11 lg:h-12 lg:w-12',
+                      mod.accentClass
+                    )}
+                  >
+                    <IconComp
+                      className="h-5 w-5 md:h-6 md:w-6 lg:h-7 lg:w-7 xl:h-8 xl:w-8"
+                      strokeWidth={1.85}
+                    />
                   </div>
-                  <span className="text-xs sm:text-sm font-semibold text-foreground leading-tight truncate">
-                    {sec.label}
-                  </span>
+
+                  <div className="min-w-0 w-full space-y-0.5 lg:space-y-1">
+                    <span className="block text-[13px] sm:text-sm md:text-base lg:text-[17px] xl:text-[18px] font-semibold text-foreground leading-tight tracking-tight line-clamp-2 md:truncate">
+                      {mod.label}
+                    </span>
+                    <p className="hidden md:block text-xs text-muted-foreground leading-snug line-clamp-2">
+                      {mod.descricao}
+                    </p>
+                  </div>
                 </button>
-              ))}
-            </div>
-          </TabsContent>
-        )}
+              );
+            })}
+          </div>
+        </section>
+      )}
 
-        {/* 2. DADOS PESSOAIS */}
-        {activeTab === 'personal' && (
-          <TabsContent value="personal" className="space-y-4 mt-0">
+      {/* DENTRO DE CADA MÓDULO: BARRA COMPACTA COM VOLTAR À VISÃO GERAL + SELETOR PARA ALTERNAR MÓDULOS */}
+      {activeTab !== 'overview' && (
+        <div className="space-y-4" data-testid={`modulo-ativo-${activeTab}`}>
+          <div
+            data-testid="barra-navegacao-modulo"
+            className="flex items-center justify-between gap-2 rounded-xl border border-border/80 bg-card/90 p-2 sm:px-3 sm:py-2 shadow-2xs"
+          >
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => handleTabChange('overview')}
+              data-testid="btn-voltar-visao-geral"
+              className="h-10 sm:h-9 px-2.5 sm:px-3 rounded-lg text-xs font-semibold text-muted-foreground hover:text-foreground gap-1.5 shrink-0"
+            >
+              <LayoutGrid className="h-4 w-4 text-primary shrink-0" />
+              <span>Visão geral</span>
+            </Button>
+
+            {/* Mobile (< 640px): botão compacto para trocar de módulo via BottomSheet */}
+            <button
+              type="button"
+              data-testid="btn-seletor-secoes-mobile"
+              onClick={() => setSecoesSheetOpen(true)}
+              className="sm:hidden flex-1 min-w-0 h-10 px-3 rounded-lg border border-border bg-background flex items-center justify-between gap-2 text-xs font-semibold text-foreground"
+            >
+              <span className="flex items-center gap-1.5 min-w-0 truncate">
+                <ModuloAtualIcon className="h-3.5 w-3.5 text-primary shrink-0" />
+                <span className="truncate">{moduloAtual?.label || 'Módulo'}</span>
+              </span>
+              <ChevronDown className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+            </button>
+
+            {/* Tablet / Desktop (>= 640px): seletor compacto para alternar diretamente entre módulos */}
+            <div className="hidden sm:flex items-center gap-2 min-w-0">
+              <span className="text-xs text-muted-foreground hidden md:inline">Alternar módulo:</span>
+              <Select value={activeTab} onValueChange={(v) => handleTabChange(v)}>
+                <SelectTrigger
+                  className="h-9 w-[220px] md:w-[250px] text-xs font-semibold bg-background"
+                  data-testid="seletor-trocar-modulo"
+                  aria-label="Alternar módulo do paciente"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent align="end">
+                  {MODULOS_PACIENTE.map((mod) => {
+                    const ModIcon = mod.Icon;
+                    return (
+                      <SelectItem key={mod.id} value={mod.id} className="text-xs">
+                        <span className="inline-flex items-center gap-2">
+                          <ModIcon className="h-3.5 w-3.5 text-primary shrink-0" />
+                          <span>{mod.label}</span>
+                        </span>
+                      </SelectItem>
+                    );
+                  })}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          {/* CONTEÚDO DO MÓDULO ATIVO */}
+          {activeTab === 'personal' && (
             <PatientPersonalInfo patient={patient} onSchedule={onSchedule} />
-          </TabsContent>
-        )}
+          )}
 
-        {/* 3. FICHA CLÍNICA */}
-        {activeTab === 'tratamentos' && (
-          <TabsContent value="tratamentos" className="space-y-4 mt-0">
+          {activeTab === 'tratamentos' && (
             <PatientEtapasTratamento patient={patient} onTabChange={handleTabChange} />
-          </TabsContent>
-        )}
+          )}
 
-        {/* 4. ORÇAMENTOS */}
-        {activeTab === 'orcamentos' && (
-          <TabsContent value="orcamentos" className="space-y-4 mt-0">
+          {activeTab === 'orcamentos' && (
             <PatientOrcamentos patient={patient} />
-          </TabsContent>
-        )}
+          )}
 
-        {/* 5. CONTRATOS (foco direto em contratos & emissão/assinatura) */}
-        {activeTab === 'contratos' && (
-          <TabsContent value="contratos" className="space-y-4 mt-0">
-            <div className="rounded-2xl border border-border bg-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="space-y-0.5">
-                <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
-                  <FileSignature className="h-4 w-4 text-primary" />
-                  Contratos do paciente
-                </h3>
-                <p className="text-xs text-muted-foreground">
-                  Acompanhe status oficiais, emita novos contratos ou visualize documentos assinados.
-                </p>
+          {activeTab === 'contratos' && (
+            <div className="space-y-4">
+              <div className="rounded-2xl border border-border bg-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
+                    <FileSignature className="h-4 w-4 text-primary" />
+                    Contratos do paciente
+                  </h3>
+                  <p className="text-xs text-muted-foreground">
+                    Acompanhe status oficiais, emita novos contratos ou visualize documentos assinados.
+                  </p>
+                </div>
+                <Button size="sm" onClick={() => setContratoOpen(true)} className="h-10 text-xs font-semibold gap-1.5 shrink-0">
+                  <FileSignature className="h-4 w-4" />
+                  Abrir central de contratos
+                </Button>
               </div>
-              <Button size="sm" onClick={() => setContratoOpen(true)} className="h-10 text-xs font-semibold gap-1.5 shrink-0">
-                <FileSignature className="h-4 w-4" />
-                Abrir central de contratos
-              </Button>
+              <PatientDocumentosClinicos patient={patient} />
             </div>
-            <PatientDocumentosClinicos patient={patient} />
-          </TabsContent>
-        )}
+          )}
 
-        {/* 6. FINANCEIRO */}
-        {activeTab === 'financial' && (
-          <TabsContent value="financial" className="space-y-4 mt-0">
+          {activeTab === 'financial' && (
             <PatientFinancial patient={patient} />
-          </TabsContent>
-        )}
+          )}
 
-        {/* 7. PRONTUÁRIOS */}
-        {activeTab === 'records' && (
-          <TabsContent value="records" className="space-y-4 mt-0">
+          {activeTab === 'records' && (
             <PatientMedicalRecords patient={patient} />
-          </TabsContent>
-        )}
+          )}
 
-        {/* 7B. ORIENTAÇÕES PÓS-PROCEDIMENTO (V4.4.0) */}
-        {activeTab === 'orientacoes' && (
-          <TabsContent value="orientacoes" className="space-y-4 mt-0">
-            <PatientOrientacoesPos paciente={patient} />
-          </TabsContent>
-        )}
+          {activeTab === 'central_clinica' && (
+            <PatientCentralDocumentosClinicos
+              paciente={patient}
+              categoriaInicial={centralCategoriaInicial}
+            />
+          )}
 
-        {/* 7C. CENTRAL DE DOCUMENTOS CLÍNICOS (V4.4.0 — 23 MODELOS + 3 COMPLEMENTOS) */}
-        {activeTab === 'central_clinica' && (
-          <TabsContent value="central_clinica" className="space-y-4 mt-0">
-            <PatientCentralDocumentosClinicos paciente={patient} />
-          </TabsContent>
-        )}
-
-        {/* 8. ANAMNESES */}
-        {activeTab === 'anamnesis' && (
-          <TabsContent value="anamnesis" className="space-y-4 mt-0">
+          {activeTab === 'anamnesis' && (
             <PatientAnamnesis patient={patient} />
-          </TabsContent>
-        )}
+          )}
 
-        {/* 9. DOCUMENTOS E FOTOS */}
-        {activeTab === 'documents' && (
-          <TabsContent value="documents" className="space-y-4 mt-0">
+          {activeTab === 'documents' && (
             <PatientDocuments patient={patient} />
-          </TabsContent>
-        )}
+          )}
 
-        {/* 10. HISTÓRICO E RECEITAS */}
-        {activeTab === 'clinicos' && (
-          <TabsContent value="clinicos" className="space-y-4 mt-0">
+          {activeTab === 'clinicos' && (
             <PatientDocumentosClinicos patient={patient} />
-          </TabsContent>
-        )}
-      </Tabs>
+          )}
+        </div>
+      )}
 
       {/* Bottom Sheet: Mais ações do paciente */}
       <MobileBottomSheet
@@ -544,22 +632,35 @@ const PatientDetails = ({ patient, onClose, onEdit, onSchedule, onAddProcediment
         testId="sheet-mais-acoes-paciente"
       />
 
-      {/* Bottom Sheet: Navegação rápida entre as 10 seções no celular */}
+      {/* Bottom Sheet: Trocar de módulo no celular */}
       <MobileBottomSheet
         open={secoesSheetOpen}
         onClose={() => setSecoesSheetOpen(false)}
-        title="Seções da ficha"
+        title="Módulos da ficha"
         subtitle={patient?.nome}
         testId="sheet-secoes-paciente"
-        actions={SECOES_PACIENTE.map((sec) => ({
-          id: sec.id,
-          label: sec.label,
-          description: sec.descricao,
-          icon: <span className={cn(activeTab === sec.id ? 'text-primary' : 'text-muted-foreground')}>{sec.icon}</span>,
-          tone: activeTab === sec.id ? 'primary' : 'default',
-          badge: activeTab === sec.id ? 'Atual' : null,
-          onClick: () => handleTabChange(sec.id),
-        }))}
+        actions={[
+          {
+            id: 'overview',
+            label: 'Visão geral',
+            description: 'Voltar para a grade principal de módulos',
+            icon: <LayoutGrid className="h-4 w-4 text-primary" />,
+            tone: 'default',
+            onClick: () => handleTabChange('overview'),
+          },
+          ...MODULOS_PACIENTE.map((mod) => {
+            const ModIcon = mod.Icon;
+            return {
+              id: mod.id,
+              label: mod.label,
+              description: mod.descricao,
+              icon: <ModIcon className={cn('h-4 w-4', activeTab === mod.id ? 'text-primary' : 'text-muted-foreground')} />,
+              tone: (activeTab === mod.id ? 'primary' : 'default') as 'primary' | 'default',
+              badge: activeTab === mod.id ? 'Atual' : null,
+              onClick: () => handleTabChange(mod.id),
+            };
+          }),
+        ]}
       />
 
       {/* Modais sob demanda (zero custo quando fechados) */}

@@ -118,8 +118,12 @@ const Pacientes = () => {
     setSelectedPatient(patient);
     if (patient?.id) {
       sessionStorage.setItem('dental_ultimo_paciente_id', patient.id);
-      searchParams.set('id', patient.id);
-      setSearchParams(searchParams, { replace: true });
+      const next = new URLSearchParams(searchParams);
+      next.set('id', patient.id);
+      next.delete('tab');
+      next.delete('sub');
+      next.delete('secao');
+      setSearchParams(next, { replace: false });
     }
   };
 
@@ -242,10 +246,12 @@ const Pacientes = () => {
   const handleClosePatientDetails = () => {
     setSelectedPatient(null);
     sessionStorage.removeItem('dental_ultimo_paciente_id');
-    if (searchParams.get('id')) {
-      searchParams.delete('id');
-      setSearchParams(searchParams, { replace: true });
-    }
+    const next = new URLSearchParams(searchParams);
+    next.delete('id');
+    next.delete('tab');
+    next.delete('sub');
+    next.delete('secao');
+    setSearchParams(next, { replace: false });
   };
 
   const handleEditPatient = (patient: any) => {
