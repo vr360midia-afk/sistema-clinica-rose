@@ -16,7 +16,7 @@ interface SignatureModalProps {
   description?: string;
   signerName: string;
   signerRole: 'paciente' | 'dentista';
-  documentType: 'anamnese' | 'orcamento' | 'contrato' | 'consentimento' | 'prescricao' | 'atestado';
+  documentType: 'anamnese' | 'orcamento' | 'contrato' | 'consentimento' | 'prescricao' | 'atestado' | 'orientacao';
   onSignatureComplete: (signatureData: SignatureData) => void;
   required?: boolean;
   requireIdentificationFields?: boolean;
@@ -58,6 +58,8 @@ const SignatureModal = ({
         return 'Este é o contrato de prestação de serviços odontológicos. Sua assinatura confirma o aceite dos termos e condições.';
       case 'consentimento':
         return 'Este documento contém o termo de consentimento esclarecido. Sua assinatura confirma que você foi devidamente informado sobre o procedimento.';
+      case 'orientacao':
+        return 'Este documento registra o Termo de Ciência e Recebimento das Orientações Pós-Procedimento.';
       default:
         return 'Sua assinatura é necessária para validar este documento.';
     }

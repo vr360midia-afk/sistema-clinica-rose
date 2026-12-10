@@ -3,10 +3,12 @@ import React, { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { FileText, Plus, Calendar, Pencil, Sparkles } from 'lucide-react';
+import { FileText, Plus, Calendar, Pencil, Sparkles, ClipboardCheck } from 'lucide-react';
 import { useDentalSystem } from '@/context/DentalSystemContext';
 import EmptyState from '@/components/common/EmptyState';
 import ProntuarioModal from '@/components/prontuarios/ProntuarioModal';
+import OrientacaoPosModal from '@/components/orientacoes/OrientacaoPosModal';
+import type { ProcedimentoRealizadoItem } from '@/utils/orientacoesPosEngine';
 import { PatientIA } from './PatientIA';
 import { EvolucaoSorriso } from './EvolucaoSorriso';
 import { Odontograma } from './Odontograma';
@@ -19,6 +21,13 @@ const PatientMedicalRecords = ({ patient }: PatientMedicalRecordsProps) => {
   const { prontuarios } = useDentalSystem();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [prontuarioEmEdicao, setProntuarioEmEdicao] = useState<any>(null);
+  const [orientacaoOpen, setOrientacaoOpen] = useState(false);
+  const [orientacaoProcs, setOrientacaoProcs] = useState<ProcedimentoRealizadoItem[]>([]);
+  const [orientacaoData, setOrientacaoData] = useState<string | undefined>(undefined);
+  const [ultimoRegistroRealizado, setUltimoRegistroRealizado] = useState<{
+    procs: ProcedimentoRealizadoItem[];
+    data: string;
+  } | null>(null);
   
   const patientProntuarios = prontuarios.filter(p => p.pacienteId === patient.id);
 
@@ -32,11 +41,32 @@ const PatientMedicalRecords = ({ patient }: PatientMedicalRecordsProps) => {
     setIsModalOpen(true);
   };
 
+  const abrirOrientacoesDeProcedimentos = (procs: ProcedimentoRealizadoItem[], dataIso?: string) => {
+    setOrientacaoProcs(procs);
+    setOrientacaoData(dataIso);
+    setOrientacaoOpen(true);
+  };
+
   const handleSaveProntuario = (data: any) => {
     // O modal já salva através do contexto
     console.log('Prontuário salvo para:', patient.nome);
     setIsModalOpen(false);
     setProntuarioEmEdicao(null);
+
+    const procsRaw = Array.isArray(data?.procedimentosRealizados) ? data.procedimentosRealizados : [];
+    if (procsRaw.length > 0) {
+      const dataStr = data?.data
+        ? new Date(data.data).toISOString().split('T')[0]
+        : new Date().toISOString().split('T')[0];
+      const itens: ProcedimentoRealizadoItem[] = procsRaw.map((nome: string, idx: number) => ({
+        id: `recem_${Date.now()}_${idx}`,
+        nome: String(nome).trim(),
+        dataRealizacao: dataStr,
+        origem: 'prontuario',
+        origemId: null,
+      }));
+      setUltimoRegistroRealizado({ procs: itens, data: dataStr });
+    }
   };
 
   return (
@@ -50,6 +80,45 @@ const PatientMedicalRecords = ({ patient }: PatientMedicalRecordsProps) => {
       </div>
 
       <PatientIA patient={patient} />
+
+      {ultimoRegistroRealizado && (
+        <div
+          className="rounded-xl border border-amber-500/40 bg-amber-50/70 dark:bg-amber-950/25 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          data-testid="banner-pos-registro-orientacoes"
+        >
+          <div className="space-y-0.5 text-xs">
+            <p className="font-semibold text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
+              <ClipboardCheck className="h-4 w-4 text-amber-600 shrink-0" />
+              Procedimento(s) registrado(s) como realizado(s)
+            </p>
+            <p className="text-amber-800/90 dark:text-amber-300/90">
+              Deseja emitir agora as orientações pós-procedimento para{' '}
+              <strong>{ultimoRegistroRealizado.procs.map((p) => p.nome).join(', ')}</strong>?
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => {
+                abrirOrientacoesDeProcedimentos(ultimoRegistroRealizado.procs, ultimoRegistroRealizado.data);
+                setUltimoRegistroRealizado(null);
+              }}
+            >
+              <ClipboardCheck className="h-3.5 w-3.5 mr-1.5" />
+              Criar orientações agora
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => setUltimoRegistroRealizado(null)}
+            >
+              Depois
+            </Button>
+          </div>
+        </div>
+      )}
 
       {patientProntuarios.length === 0 ? (
         <EmptyState
@@ -105,15 +174,42 @@ const PatientMedicalRecords = ({ patient }: PatientMedicalRecordsProps) => {
               )}
 
               {prontuario.procedimentosRealizados.length > 0 && (
-                <div>
-                  <span className="text-sm font-medium">Procedimentos Realizados:</span>
-                  <div className="flex flex-wrap gap-1 mt-1">
-                    {prontuario.procedimentosRealizados.map((proc, index) => (
-                      <Badge key={index} variant="secondary" className="text-xs">
-                        {proc}
-                      </Badge>
-                    ))}
+                <div className="space-y-2">
+                  <div>
+                    <span className="text-sm font-medium">Procedimentos Realizados:</span>
+                    <div className="flex flex-wrap gap-1 mt-1">
+                      {prontuario.procedimentosRealizados.map((proc, index) => (
+                        <Badge key={index} variant="secondary" className="text-xs">
+                          {proc}
+                        </Badge>
+                      ))}
+                    </div>
                   </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-8 text-xs border-amber-500/40 text-amber-800 dark:text-amber-300 hover:bg-amber-500/10"
+                    onClick={() => {
+                      const dataStr = prontuario.data
+                        ? new Date(prontuario.data).toISOString().split('T')[0]
+                        : new Date().toISOString().split('T')[0];
+                      abrirOrientacoesDeProcedimentos(
+                        prontuario.procedimentosRealizados.map((nome, idx) => ({
+                          id: `pront_${prontuario.id}_${idx}`,
+                          nome,
+                          dataRealizacao: dataStr,
+                          origem: 'prontuario',
+                          origemId: prontuario.id,
+                        })),
+                        dataStr
+                      );
+                    }}
+                    data-testid={`btn-orientacoes-prontuario-${prontuario.id}`}
+                  >
+                    <ClipboardCheck className="h-3.5 w-3.5 mr-1.5" />
+                    Orientações pós-procedimento
+                  </Button>
                 </div>
               )}
 
@@ -192,6 +288,16 @@ const PatientMedicalRecords = ({ patient }: PatientMedicalRecordsProps) => {
         preSelectedPatient={patient.id}
         prontuario={prontuarioEmEdicao}
       />
+
+      {orientacaoOpen && (
+        <OrientacaoPosModal
+          open={orientacaoOpen}
+          onOpenChange={setOrientacaoOpen}
+          paciente={patient}
+          procedimentosPreSelecionados={orientacaoProcs}
+          dataProcedimentoInicial={orientacaoData}
+        />
+      )}
     </div>
   );
 };

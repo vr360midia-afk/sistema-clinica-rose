@@ -41,7 +41,7 @@ interface DigitalSignatureProps {
   title?: string;
   signerName: string;
   signerRole: 'paciente' | 'dentista';
-  documentType: 'anamnese' | 'orcamento' | 'contrato' | 'consentimento' | 'prescricao' | 'atestado';
+  documentType: 'anamnese' | 'orcamento' | 'contrato' | 'consentimento' | 'prescricao' | 'atestado' | 'orientacao';
   onSignatureComplete: (signatureData: SignatureData) => void;
   onCancel?: () => void;
   required?: boolean;

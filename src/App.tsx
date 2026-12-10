@@ -30,6 +30,7 @@ const AssinarAnamnese = lazy(() => import('@/pages/AssinarAnamnese'));
 const AssinarExtrato = lazy(() => import('@/pages/AssinarExtrato'));
 const AssinarContrato = lazy(() => import('@/pages/AssinarContrato'));
 const VisualizarOrcamento = lazy(() => import('@/pages/VisualizarOrcamento'));
+const VisualizarOrientacoesPos = lazy(() => import('@/pages/VisualizarOrientacoesPos'));
 const VerificarRecibo = lazy(() => import('@/pages/VerificarRecibo'));
 const ConfirmarAtendimentoPublico = lazy(() => import('@/pages/ConfirmarAtendimentoPublico'));
 const NotFound = lazy(() => import('@/pages/NotFound'));
@@ -190,6 +191,10 @@ const PublicLinkDispatcher = () => {
     return <VisualizarOrcamento />;
   }
 
+  if (slug.startsWith('orientacoes-') || slug.startsWith('orientacoes')) {
+    return <VisualizarOrientacoesPos />;
+  }
+
   if (slug.startsWith('assinar-extrato') || slug.startsWith('extrato-')) {
     return <AssinarExtrato />;
   }
@@ -258,6 +263,11 @@ function App() {
                   <Route path="/assinar-contrato" element={<AssinarContrato />} />
                   <Route path="/contrato/:id" element={<AssinarContrato />} />
                   <Route path="/contrato" element={<AssinarContrato />} />
+
+                  {/* Orientações Pós-Procedimento (Público + noindex) */}
+                  <Route path="/orientacoes/:codigo/:token" element={<VisualizarOrientacoesPos />} />
+                  <Route path="/orientacoes/:codigo" element={<VisualizarOrientacoesPos />} />
+                  <Route path="/orientacoes" element={<VisualizarOrientacoesPos />} />
 
                   {/* Confirmação Digital de Atendimento / Sessão */}
                   <Route path="/confirmar-sessao/:token" element={<ConfirmarAtendimentoPublico />} />

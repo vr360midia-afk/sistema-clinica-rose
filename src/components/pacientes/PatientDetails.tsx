@@ -23,6 +23,7 @@ import {
   ChevronDown,
   Phone,
   Clock,
+  ClipboardCheck,
 } from 'lucide-react';
 import { openWhatsApp } from '@/lib/whatsapp';
 import { cn } from '@/lib/utils';
@@ -47,6 +48,8 @@ import { ModalGerarAtestado } from './ModalGerarAtestado';
 import { ModalGerarReceita } from './ModalGerarReceita';
 import { ModalEnviarAnamnese } from '@/components/anamnese/ModalEnviarAnamnese';
 import AnamneseModal from '@/components/anamnese/AnamneseModal';
+import PatientOrientacoesPos from '@/components/orientacoes/PatientOrientacoesPos';
+import OrientacaoPosModal from '@/components/orientacoes/OrientacaoPosModal';
 
 interface PatientDetailsProps {
   patient: any;
@@ -115,6 +118,13 @@ const SECOES_PACIENTE: SecaoPacienteItem[] = [
     icon: <FileText className="h-4 w-4" />,
   },
   {
+    id: 'orientacoes',
+    label: 'Orientações pós-proc.',
+    labelCurto: 'Orientações',
+    descricao: 'Orientações pós-procedimento e termos de ciência',
+    icon: <ClipboardCheck className="h-4 w-4" />,
+  },
+  {
     id: 'anamnesis',
     label: 'Anamneses',
     labelCurto: 'Anamneses',
@@ -173,6 +183,7 @@ const PatientDetails = ({ patient, onClose, onEdit, onSchedule, onAddProcediment
   const [receitaOpen, setReceitaOpen] = useState(false);
   const [anamneseLinkOpen, setAnamneseLinkOpen] = useState(false);
   const [anamneseClinicaOpen, setAnamneseClinicaOpen] = useState(false);
+  const [orientacaoModalOpen, setOrientacaoModalOpen] = useState(false);
 
   const handleTabChange = (val: string) => {
     setActiveTab(val);
@@ -225,6 +236,13 @@ const PatientDetails = ({ patient, onClose, onEdit, onSchedule, onAddProcediment
         description: 'Emitir, assinar ou visualizar contrato odontológico',
         icon: <FileSignature className="h-4 w-4 text-primary" />,
         onClick: () => setContratoOpen(true),
+      },
+      {
+        id: 'orientacoes',
+        label: 'Orientações Pós-Procedimento',
+        description: 'Criar e enviar orientações pós-operatórias com assinatura',
+        icon: <ClipboardCheck className="h-4 w-4 text-amber-600" />,
+        onClick: () => setOrientacaoModalOpen(true),
       },
       {
         id: 'atestado',
@@ -462,6 +480,13 @@ const PatientDetails = ({ patient, onClose, onEdit, onSchedule, onAddProcediment
           </TabsContent>
         )}
 
+        {/* 7B. ORIENTAÇÕES PÓS-PROCEDIMENTO (V4.4.0) */}
+        {activeTab === 'orientacoes' && (
+          <TabsContent value="orientacoes" className="space-y-4 mt-0">
+            <PatientOrientacoesPos paciente={patient} />
+          </TabsContent>
+        )}
+
         {/* 8. ANAMNESES */}
         {activeTab === 'anamnesis' && (
           <TabsContent value="anamnesis" className="space-y-4 mt-0">
@@ -554,6 +579,13 @@ const PatientDetails = ({ patient, onClose, onEdit, onSchedule, onAddProcediment
           isOpen={receitaOpen}
           onClose={() => setReceitaOpen(false)}
           patient={patient}
+        />
+      )}
+      {orientacaoModalOpen && (
+        <OrientacaoPosModal
+          open={orientacaoModalOpen}
+          onOpenChange={setOrientacaoModalOpen}
+          paciente={patient}
         />
       )}
     </div>

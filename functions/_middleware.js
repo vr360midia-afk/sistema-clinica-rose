@@ -21,6 +21,7 @@ function isRotaPublicaDocumento(pathname) {
   return (
     /(?:^|\/)contrato(?:\/|$|-)/.test(p) ||
     /(?:^|\/)orcamento(?:\/|$|-)/.test(p) ||
+    /(?:^|\/)orientacoes(?:\/|$|-)/.test(p) ||
     /(?:^|\/)assinar-contrato/.test(p) ||
     /(?:^|\/)assinatura-?do-?contrato/.test(p) ||
     /(?:^|\/)visualizar-orcamento/.test(p)
@@ -72,6 +73,14 @@ export async function onRequest(context) {
   const sanitizedOgUrl = `${origin}/`;
   const isDocPublico = isRotaPublicaDocumento(url.pathname);
 
+  const isOrientacaoPublica = /(?:^|\/)orientacoes(?:\/|$|-)/.test(String(url.pathname || "").toLowerCase());
+  const ogTitleDoc = isOrientacaoPublica
+    ? "Orientações Pós-Procedimento | Dra. Rosângela"
+    : OG_TITLE;
+  const ogDescDoc = isOrientacaoPublica
+    ? "Acesse suas orientações de cuidados e recuperação preparadas pela equipe da Dra. Rosângela."
+    : OG_DESCRIPTION;
+
   let rewriter = new HTMLRewriter()
     .on('meta[property="og:url"]', {
       element(el) {
@@ -80,12 +89,12 @@ export async function onRequest(context) {
     })
     .on('meta[property="og:title"]', {
       element(el) {
-        el.setAttribute("content", OG_TITLE);
+        el.setAttribute("content", ogTitleDoc);
       },
     })
     .on('meta[property="og:description"]', {
       element(el) {
-        el.setAttribute("content", OG_DESCRIPTION);
+        el.setAttribute("content", ogDescDoc);
       },
     })
     .on('meta[property="og:image"]', {
@@ -100,12 +109,12 @@ export async function onRequest(context) {
     })
     .on('meta[name="twitter:title"]', {
       element(el) {
-        el.setAttribute("content", OG_TITLE);
+        el.setAttribute("content", ogTitleDoc);
       },
     })
     .on('meta[name="twitter:description"]', {
       element(el) {
-        el.setAttribute("content", OG_DESCRIPTION);
+        el.setAttribute("content", ogDescDoc);
       },
     })
     .on('meta[name="twitter:image"]', {
@@ -118,20 +127,31 @@ export async function onRequest(context) {
     rewriter = rewriter
       .on("title", {
         element(el) {
-          el.setInnerContent(OG_TITLE);
+          el.setInnerContent(ogTitleDoc);
         },
       })
       .on('meta[name="description"]', {
         element(el) {
-          el.setAttribute("content", OG_DESCRIPTION);
+          el.setAttribute("content", ogDescDoc);
         },
       });
+  }
+
+  if (isOrientacaoPublica) {
+    rewriter = rewriter.on("head", {
+      element(el) {
+        el.append('<meta name="robots" content="noindex, nofollow, noarchive">', { html: true });
+      },
+    });
   }
 
   const rewritten = rewriter.transform(response);
   // Preserva headers e evita exposição de querystring com token em headers de referência
   const newHeaders = new Headers(rewritten.headers);
   newHeaders.set("Referrer-Policy", "no-referrer");
+  if (isOrientacaoPublica) {
+    newHeaders.set("X-Robots-Tag", "noindex, nofollow, noarchive");
+  }
   return new Response(rewritten.body, {
     status: rewritten.status,
     statusText: rewritten.statusText,

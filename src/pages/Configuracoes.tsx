@@ -36,6 +36,8 @@ import { testarOpenAiKey } from '@/services/chatgptService';
 import { testarGeminiKey, listarModelosGemini, type GeminiModelInfo } from '@/services/geminiService';
 import ComandosWhatsappCard from '@/components/configuracoes/ComandosWhatsappCard';
 import CentralIntegridadeAuditoria from '@/components/configuracoes/CentralIntegridadeAuditoria';
+import ModelosOrientacoesManager from '@/components/configuracoes/ModelosOrientacoesManager';
+import { BookOpen } from 'lucide-react';
 
 
 const formatCnpjCpf = (value: string) => {
@@ -401,6 +403,10 @@ const Configuracoes = () => {
               <FileSignature className="h-4 w-4 mr-1 text-primary" />
               Contrato & PIX
             </TabsTrigger>
+            <TabsTrigger value="orientacoes" data-testid="tab-config-orientacoes">
+              <BookOpen className="h-4 w-4 mr-1 text-amber-600" />
+              Modelos de Orientações Clínicas
+            </TabsTrigger>
             <TabsTrigger value="maquinas">
               <CreditCard className="h-4 w-4 mr-1 text-emerald-500" />
               Máquinas de Cartão
@@ -435,6 +441,10 @@ const Configuracoes = () => {
 
           <TabsContent value="contrato">
             <ConfiguracaoContratoManager />
+          </TabsContent>
+
+          <TabsContent value="orientacoes">
+            {activeTab === 'orientacoes' && <ModelosOrientacoesManager />}
           </TabsContent>
 
           <TabsContent value="maquinas">
