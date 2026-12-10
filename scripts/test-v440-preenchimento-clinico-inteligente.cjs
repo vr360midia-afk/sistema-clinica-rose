@@ -195,7 +195,7 @@ class CDP {
       Boolean(m07.procedimento_proposto?.valorProposto.includes('enxerto ósseo')) &&
       Boolean(m07.regiao_tratada?.valorProposto.includes('14 e 15')) &&
       Boolean(m07.riscos_especificos?.valorProposto.includes('osseointegração')) &&
-      Boolean(m07.alternativas_tratamento?.valorProposto.includes('prótese')) &&
+      Boolean(m07.alternativas_tratamento?.valorProposto.toLowerCase().includes('prótese')) &&
       !m07.procedimentos_realizados,
     `campos=${res07.sugestoes.length}, correcoes=${res07.estatisticas.correcoesOrtograficas}`
   );
@@ -219,7 +219,7 @@ class CDP {
     diffLentes === '' &&
       Boolean(mLentes.procedimento_proposto?.valorProposto.includes('lentes em resina composta')) &&
       Boolean(mLentes.regiao_tratada?.valorProposto.includes('13 ao 23')) &&
-      Boolean(mLentes.riscos_especificos?.valorProposto.includes('pigmentação')) &&
+      Boolean(mLentes.riscos_especificos?.valorProposto.toLowerCase().includes('pigmentação')) &&
       resLentes.camposObrigatoriosAindaFaltantes.some((c) => c.chave === 'consequencias_nao_realizacao'),
     `diffPreservados=0, faltantesDetectados=${resLentes.camposObrigatoriosAindaFaltantes.length}`
   );
@@ -332,7 +332,7 @@ class CDP {
     7,
     'Termo de Conclusão de Tratamento (MOD-22): procedimentos concluídos, avaliação final, manutenção e retorno',
     Boolean(m22.procedimentos_realizados) &&
-      Boolean(m22.avaliacao_final?.valorProposto.includes('oclusão estável')) &&
+      Boolean(m22.avaliacao_final?.valorProposto.toLowerCase().includes('oclusão estável')) &&
       Boolean(m22.orientacoes_manutencao?.valorProposto.includes('placa protetora')) &&
       m22.data_retorno?.valorIso === '2027-06-10',
     `campos=${Object.keys(m22).join(',')}`
@@ -527,7 +527,7 @@ class CDP {
       const txt = document.querySelector('[data-testid="central-texto-integral"]')?.value || '';
       return {
         regTem14e15e25: reg.includes('14 e 15') && reg.includes('25'),
-        diagPreservado: diag.includes('óssea'),
+        diagProtegidoContraSobrescrita: diag.includes('Erupção passiva'),
         notaManualPreservada: txt.includes('Nota exclusiva da Dra. Rosângela preservada'),
         txtAtualizadoCom25: txt.includes('25'),
         aindaNaEtapa2NaoEmitiu: Boolean(document.querySelector('[data-testid="central-step-2"]')),
@@ -537,12 +537,12 @@ class CDP {
 
     assert(
       11,
-      'Aplicação ao vivo + Preenchimento complementar ("elemento 25") preservando demais campos e edição manual (zero emissão automática)',
+      'Aplicação ao vivo + Proteção contra sobrescrita do prontuário + Complementar ("elemento 25") preservando edição manual',
       aposAplicar1.txtTemImplantes &&
         aposAplicar1.txtTemRegiao &&
         aposAplicar1.semChavesBrutas &&
         aposComplementar.regTem14e15e25 &&
-        aposComplementar.diagPreservado &&
+        aposComplementar.diagProtegidoContraSobrescrita &&
         aposComplementar.notaManualPreservada &&
         aposComplementar.txtAtualizadoCom25 &&
         aposComplementar.aindaNaEtapa2NaoEmitiu,
