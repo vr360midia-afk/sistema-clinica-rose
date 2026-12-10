@@ -242,3 +242,11 @@ CREATE POLICY pol_orient_pos_write ON public.orientacoes_pos_procedimento
 REVOKE ALL ON public.modelos_orientacoes_clinicas FROM anon;
 REVOKE ALL ON public.config_orientacoes_clinicas FROM anon;
 REVOKE ALL ON public.orientacoes_pos_procedimento FROM anon;
+
+-- Garante privilégios para authenticated e service_role (filtrados rigorosamente por RLS)
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.modelos_orientacoes_clinicas TO authenticated, service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.config_orientacoes_clinicas TO authenticated, service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.orientacoes_pos_procedimento TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.usuario_pertence_clinica_v440(uuid) TO authenticated, service_role;
+
+NOTIFY pgrst, 'reload schema';

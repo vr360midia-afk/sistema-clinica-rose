@@ -676,15 +676,38 @@ function normalizarLinhaComparacao(texto: string): string {
     .trim();
 }
 
+function extrairTokensSignificativos(norm: string): Set<string> {
+  const stop = new Set(['para', 'com', 'sem', 'nos', 'nas', 'dos', 'das', 'que', 'por', 'uma', 'uns', 'umas', 'pelo', 'pela', 'mais', 'como', 'sobre', 'entre', 'apos', 'ate', 'nao']);
+  return new Set(
+    norm
+      .split(' ')
+      .filter((w) => w.length >= 4 && !stop.has(w))
+  );
+}
+
+function similaridadeJaccard(a: Set<string>, b: Set<string>): number {
+  if (a.size === 0 || b.size === 0) return 0;
+  let inter = 0;
+  for (const t of a) if (b.has(t)) inter++;
+  const union = a.size + b.size - inter;
+  return union === 0 ? 0 : inter / union;
+}
+
 function deduplicarLinhas(linhas: string[]): string[] {
   const vistas = new Set<string>();
+  const tokensVistos: Set<string>[] = [];
   const out: string[] = [];
   for (const raw of linhas) {
     const clean = String(raw || '').trim();
     if (!clean) continue;
     const norm = normalizarLinhaComparacao(clean);
     if (!norm || vistas.has(norm)) continue;
+    const toks = extrairTokensSignificativos(norm);
+    const duplicataSemantica =
+      toks.size >= 4 && tokensVistos.some((prev) => similaridadeJaccard(toks, prev) >= 0.55);
+    if (duplicataSemantica) continue;
     vistas.add(norm);
+    tokensVistos.push(toks);
     out.push(clean);
   }
   return out;
@@ -776,40 +799,57 @@ export function combinarModelosOrientacoes(modelos: ModeloOrientacaoClinica[]): 
 
     const temNaoEscovarArea = modelos.filter((m) => {
       const n = normalizarLinhaComparacao(JSON.stringify(m.conteudoEstruturado));
-      return n.includes('nao escove diretamente') || n.includes('evite fio dental agressivo');
+      return (
+        n.includes('nao escove diretamente') ||
+        n.includes('evite fio dental agressivo') ||
+        n.includes('evitando atrito direto') ||
+        n.includes('sem traumatizar os pontos') ||
+        n.includes('nao faca bochechos')
+      );
     });
     const temEscovacaoNormal = modelos.filter((m) => {
       const n = normalizarLinhaComparacao(JSON.stringify(m.conteudoEstruturado));
-      return n.includes('escove normalmente') || n.includes('mantenha escovacao e fio dental normalmente');
+      return (
+        n.includes('escove normalmente') ||
+        n.includes('mantenha escovacao e fio dental normalmente') ||
+        n.includes('use fio dental diariamente') ||
+        n.includes('escove os dentes com escova de cerdas ultramacias')
+      );
     });
     if (temNaoEscovarArea.length > 0 && temEscovacaoNormal.length > 0) {
       conflitos.push({
         id: 'conflito_higiene_local',
         secao: 'Cuidados com Higiene',
         descricao:
-          'Há orientação de evitar escovação/fio dental na área operada em um modelo e escovação normal em outro. Especifique claramente quais dentes/regiões têm restrição.',
-        modelosEnvolvidos: [
-          ...temNaoEscovarArea.map((m) => m.titulo),
-          ...temEscovacaoNormal.map((m) => m.titulo),
-        ],
-        trechos: ['Restrição de escovação/fio na região operada', 'Escovação e fio dental normalmente'],
+          'Há orientação de restrição pós-cirúrgica (evitar trauma/bochecho/fio dental na área operada) em um modelo e rotina habitual de escovação/fio dental em outro. Especifique claramente quais regiões têm restrição.',
+        modelosEnvolvidos: Array.from(
+          new Set([
+            ...temNaoEscovarArea.map((m) => m.titulo),
+            ...temEscovacaoNormal.map((m) => m.titulo),
+          ])
+        ),
+        trechos: ['Restrição de escovação/bochecho na região operada', 'Rotina diária de escovação e fio dental'],
       });
     }
 
-    const temFriaPastosa = modelos.filter((m) =>
-      normalizarLinhaComparacao(JSON.stringify(m.conteudoEstruturado)).includes('alimentos liquidos ou pastosos')
-    );
-    const temDietaNormal = modelos.filter((m) =>
-      normalizarLinhaComparacao(JSON.stringify(m.conteudoEstruturado)).includes('alimentacao equilibrada')
-    );
+    const temFriaPastosa = modelos.filter((m) => {
+      const n = normalizarLinhaComparacao(JSON.stringify(m.conteudoEstruturado));
+      return n.includes('alimentos liquidos ou pastosos') || n.includes('dieta liquida pastosa') || n.includes('dieta pastosa');
+    });
+    const temDietaNormal = modelos.filter((m) => {
+      const n = normalizarLinhaComparacao(JSON.stringify(m.conteudoEstruturado));
+      return n.includes('alimentacao equilibrada') || n.includes('alimentos e bebidas muito pigmentados');
+    });
     if (temFriaPastosa.length > 0 && temDietaNormal.length > 0) {
       conflitos.push({
         id: 'conflito_dieta',
         secao: 'Alimentação',
         descricao:
-          'Um modelo exige dieta líquida/pastosa e fria enquanto outro menciona alimentação equilibrada geral. Priorize a restrição pós-cirúrgica.',
-        modelosEnvolvidos: [...temFriaPastosa.map((m) => m.titulo), ...temDietaNormal.map((m) => m.titulo)],
-        trechos: ['Dieta líquida/pastosa e fria', 'Alimentação equilibrada geral'],
+          'Um modelo exige dieta líquida/pastosa e fria pós-cirúrgica enquanto outro traz orientações alimentares de rotina/estética. Priorize a restrição pós-cirúrgica nos primeiros dias.',
+        modelosEnvolvidos: Array.from(
+          new Set([...temFriaPastosa.map((m) => m.titulo), ...temDietaNormal.map((m) => m.titulo)])
+        ),
+        trechos: ['Dieta líquida/pastosa e fria pós-cirúrgica', 'Orientações alimentares gerais/estéticas'],
       });
     }
   }
@@ -848,15 +888,15 @@ export function organizarTextoDitadoEmTopicos(textoBruto: string): {
       alertasMedicacao.push(fraseFormatada);
     }
 
-    if (/\b(febre|sangramento|pus|inchaco intenso|dor intensa|alerta|emergencia|urgencia|dormencia prolongada)\b/.test(norm)) {
+    if (/\b(febre|sangramento|pus|inchaco intenso|dor intensa|alerta|emergencia|urgencia|dormencia prolongada)/.test(norm)) {
       resultado.sinaisAlerta.push(fraseFormatada);
-    } else if (/\b(contato|whatsapp|ligar|avisar a clinica|retornar imediatamente|procurar a clinica)\b/.test(norm)) {
+    } else if (/\b(contato|whatsapp|ligar|avisar a clinica|retornar imediatamente|procurar a clinica)/.test(norm)) {
       resultado.quandoContatarClinica.push(fraseFormatada);
-    } else if (/\b(comer|aliment|dieta|gelado|frio|quente|pastoso|liquido|cafe|vinho|acai|mastigar|bebida|citrico|acido)\b/.test(norm)) {
+    } else if (/\b(comer|aliment|dieta|gelad|frio|fria|quente|pastos|liquid|cafe|vinho|acai|mastig|bebid|citric|acid)/.test(norm)) {
       resultado.cuidadosAlimentacao.push(fraseFormatada);
-    } else if (/\b(escov|fio dental|bochecho|enxagu|higien|limp|creme dental|pasta|placa|alinhador)\b/.test(norm)) {
+    } else if (/\b(escov|fio dental|bochech|enxagu|higien|limp|creme dental|pasta|placa|alinhador)/.test(norm)) {
       resultado.cuidadosHigiene.push(fraseFormatada);
-    } else if (/\b(nao |evit|proib|fumar|cigarro|alcool|sol|calor|exercicio|esforco|canudo|roer|abrir)\b/.test(norm)) {
+    } else if (/\b(nao |evit|proib|fumar|cigarro|alcool|sol|calor|exercic|esforc|canud|roer|abrir)/.test(norm)) {
       resultado.restricoesEspecificas.push(fraseFormatada);
     } else {
       resultado.orientacoesGerais.push(fraseFormatada);
