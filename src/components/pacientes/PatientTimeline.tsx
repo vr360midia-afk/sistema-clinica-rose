@@ -149,15 +149,16 @@ const PatientTimeline = ({ patient }: PatientTimelineProps) => {
     // Sessões clínicas estruturadas (tratamento_sessoes)
     (tratamentos || []).forEach((proc) => {
       (proc.sessoes || []).forEach((s) => {
+        const dataSessRaw = s.data_realizada || s.data_prevista || s.criado_em;
         list.push({
           id: `s-${s.id}`,
           originalId: s.id,
-          dataEfetiva: new Date(`${String(s.data_atendimento).slice(0, 10)}T12:00:00`),
+          dataEfetiva: new Date(`${String(dataSessRaw).slice(0, 10)}T12:00:00`),
           dataRegistro: s.criado_em ? new Date(s.criado_em) : undefined,
           tipo: 'sessao',
           titulo: `Sessão #${s.numero_sessao} — ${proc.procedimento_nome}`,
           descricao: [
-            s.evolucao_clinica || s.descricao,
+            s.evolucao_clinica || s.descricao_atos || s.nome_objetivo,
             s.elementos_dentarios?.length ? `Dentes: ${s.elementos_dentarios.join(', ')}` : '',
             s.proximo_atendimento ? `Próx.: ${s.proximo_atendimento}` : '',
           ]

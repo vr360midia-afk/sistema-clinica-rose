@@ -584,44 +584,44 @@ export const RegistrarAtendimentoModal: React.FC<RegistrarAtendimentoModalProps>
 
       // 2. Registra sessões clínicas vinculadas a cada procedimento do plano selecionado
       const sessoesCriadas: SessaoTratamento[] = [];
+      const profNomeEfetivo = profissionalNome.trim() || 'Dra. Rosângela Santos Pereira';
+      const horaAtual = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+
       for (const proc of procedimentosSelecionadosLista) {
         const sel = selecoesPlano[proc.id];
         const qtdSessao = Math.max(0, Number(sel?.quantidadeRealizada || 1));
         const etapasExec = (sel?.etapasIds || []).map((eid) => {
           const et = (proc.etapas || []).find((x) => x.id === eid);
-          return { etapaId: eid, nome: et?.nome || 'Etapa' };
+          return {
+            etapa_id: eid,
+            titulo: et?.nome || 'Etapa',
+            status_apos: sel?.marcarConcluido ? 'concluida' : 'em_andamento',
+          };
         });
 
         const sessao = await registrarSessaoAtendimento({
-          tratamentoProcedimentoId: proc.id,
-          pacienteId: patient.id,
-          prontuarioId: prontuarioSalvo.id,
-          consultaId: consultaVinculada?.id || null,
-          etapaId: sel?.etapasIds?.[0] || null,
-          etapasExecutadas: etapasExec,
-          dataAtendimento,
-          profissionalNome: profissionalNome.trim() || undefined,
-          profissionalCro: profissionalCro.trim() || undefined,
-          procedimentosRealizadosDetalhes: [
-            {
-              procedimentoId: proc.id,
-              nome: proc.procedimento_nome,
-              quantidadeRealizada: qtdSessao,
-              elementos: parseElementos(sel?.elementosTexto || ''),
-            },
-          ],
-          quantidadeRealizada: qtdSessao,
-          elementosDentarios: parseElementos(sel?.elementosTexto || ''),
-          regiao: regiaoTratada.trim() || undefined,
-          tecnicas: tecnicas.trim() || undefined,
-          materiais: materiais.trim() || undefined,
-          anestesia: anestesia.trim() || undefined,
-          evolucaoClinica: evolucaoClinica.trim() || undefined,
-          intercorrencias: intercorrencias.trim() || undefined,
-          condutas: condutas.trim() || undefined,
-          orientacoesFornecidas: orientacoes.trim() || undefined,
-          proximoAtendimento: proximoAtendimento.trim() || undefined,
-          marcarConcluido: Boolean(sel?.marcarConcluido),
+          tratamento_procedimento_id: proc.id,
+          prontuario_id: prontuarioSalvo.id,
+          consulta_id: consultaVinculada?.id || null,
+          etapa_id: sel?.etapasIds?.[0] || null,
+          etapas_executadas: etapasExec,
+          nome_objetivo: `Atendimento: ${proc.procedimento_nome}`,
+          data_realizada: dataAtendimento,
+          hora_realizada: horaAtual,
+          profissional_nome: profNomeEfetivo,
+          profissional_cro: profissionalCro.trim() || null,
+          quantidade_realizada: qtdSessao,
+          elementos_dentarios: parseElementos(sel?.elementosTexto || ''),
+          regiao: regiaoTratada.trim() || null,
+          tecnicas: tecnicas.trim() || null,
+          materiais: materiais.trim() || null,
+          anestesia: anestesia.trim() || null,
+          evolucao_clinica: evolucaoClinica.trim() || null,
+          intercorrencias: intercorrencias.trim() || null,
+          condutas: condutas.trim() || null,
+          orientacoes_fornecidas: orientacoes.trim() || null,
+          proximo_atendimento: proximoAtendimento.trim() || null,
+          concluir_procedimento: Boolean(sel?.marcarConcluido),
         });
         sessoesCriadas.push(sessao);
       }
@@ -629,39 +629,32 @@ export const RegistrarAtendimentoModal: React.FC<RegistrarAtendimentoModalProps>
       // 3. Para procedimentos extras/não planejados: cria registro clínico SEM valor / SEM cobrança financeira automática
       for (const ext of extras) {
         const novoProc = await criarProcedimentoClinico({
-          pacienteId: patient.id,
-          procedimentoNome: ext.nome,
-          origemClinica: 'adicional_atendimento',
-          tipoValor: 'nao_informado',
-          valorAprovado: null,
-          elementosDentarios: parseElementos(ext.elementosTexto),
-          regiao: regiaoTratada.trim() || undefined,
+          procedimento_nome: ext.nome,
+          origem_clinica: 'adicional_atendimento',
+          tipo_valor: 'nao_informado',
+          valor_aprovado: null,
+          elementos_dentarios: parseElementos(ext.elementosTexto),
+          regiao: regiaoTratada.trim() || null,
           status: ext.marcarConcluido ? 'concluido' : 'em_tratamento',
+          profissional_responsavel_nome: profNomeEfetivo,
           observacoes: ext.justificativa
             ? `Procedimento adicional realizado em atendimento (${formatarDataBr(dataAtendimento)}). Justificativa: ${ext.justificativa}`
             : `Procedimento adicional realizado em atendimento (${formatarDataBr(dataAtendimento)}). Sem cobrança financeira automática.`,
         });
         const sessaoExtra = await registrarSessaoAtendimento({
-          tratamentoProcedimentoId: novoProc.id,
-          pacienteId: patient.id,
-          prontuarioId: prontuarioSalvo.id,
-          consultaId: consultaVinculada?.id || null,
-          dataAtendimento,
-          profissionalNome: profissionalNome.trim() || undefined,
-          profissionalCro: profissionalCro.trim() || undefined,
-          procedimentosRealizadosDetalhes: [
-            {
-              procedimentoId: novoProc.id,
-              nome: ext.nome,
-              adicionalNaoPlanejado: true,
-              justificativa: ext.justificativa || null,
-            },
-          ],
-          quantidadeRealizada: 1,
-          elementosDentarios: parseElementos(ext.elementosTexto),
-          regiao: regiaoTratada.trim() || undefined,
-          evolucaoClinica: evolucaoClinica.trim() || undefined,
-          marcarConcluido: ext.marcarConcluido,
+          tratamento_procedimento_id: novoProc.id,
+          prontuario_id: prontuarioSalvo.id,
+          consulta_id: consultaVinculada?.id || null,
+          nome_objetivo: `Procedimento adicional: ${ext.nome}`,
+          data_realizada: dataAtendimento,
+          hora_realizada: horaAtual,
+          profissional_nome: profNomeEfetivo,
+          profissional_cro: profissionalCro.trim() || null,
+          quantidade_realizada: 1,
+          elementos_dentarios: parseElementos(ext.elementosTexto),
+          regiao: regiaoTratada.trim() || null,
+          evolucao_clinica: evolucaoClinica.trim() || null,
+          concluir_procedimento: ext.marcarConcluido,
         });
         sessoesCriadas.push(sessaoExtra);
       }
