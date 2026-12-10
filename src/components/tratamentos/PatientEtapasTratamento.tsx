@@ -735,7 +735,7 @@ export const PatientEtapasTratamento: React.FC<Props> = ({ patient, onTabChange 
         onEmitirCienciaEtapaOuSessao={(ctx) => {
           const hojeIso = new Date().toISOString().split('T')[0];
           const descEtapa = ctx.etapa
-            ? `${ctx.procedimento.procedimento_nome} — Etapa ${ctx.etapa.ordem}: ${ctx.etapa.nome}`
+            ? `${ctx.procedimento.procedimento_nome} — Etapa ${ctx.etapa.ordem}: ${ctx.etapa.titulo}`
             : ctx.procedimento.procedimento_nome;
           setCienciaModalState({
             open: true,

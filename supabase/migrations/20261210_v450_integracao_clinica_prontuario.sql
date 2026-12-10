@@ -540,11 +540,12 @@ BEGIN
   ELSIF NEW.status = 'aprovado'
     AND NEW.contrato_id IS NOT NULL
     AND (OLD.contrato_id IS DISTINCT FROM NEW.contrato_id) THEN
-    UPDATE public.tratamentos_procedimentos
-    SET
-      contrato_id = NEW.contrato_id,
-      atualizado_em = now()
-    WHERE orcamento_id = NEW.id;
+    PERFORM public.sincronizar_procedimentos_orcamento(
+      NEW.id,
+      NEW.user_id,
+      'Vínculo de Contrato V4.5.0',
+      NULL
+    );
   END IF;
   RETURN NEW;
 EXCEPTION WHEN OTHERS THEN

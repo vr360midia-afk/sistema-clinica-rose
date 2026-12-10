@@ -505,7 +505,7 @@ export const RegistrarAtendimentoModal: React.FC<RegistrarAtendimentoModalProps>
               procedimentoId: proc.id,
               procedimentoNome: proc.procedimento_nome,
               etapaId: et.id,
-              etapaNome: et.nome,
+              etapaNome: et.titulo,
             });
           }
         }
@@ -594,7 +594,7 @@ export const RegistrarAtendimentoModal: React.FC<RegistrarAtendimentoModalProps>
           const et = (proc.etapas || []).find((x) => x.id === eid);
           return {
             etapa_id: eid,
-            titulo: et?.nome || 'Etapa',
+            titulo: et?.titulo || 'Etapa',
             status_apos: sel?.marcarConcluido ? 'concluida' : 'em_andamento',
           };
         });
@@ -789,8 +789,8 @@ export const RegistrarAtendimentoModal: React.FC<RegistrarAtendimentoModalProps>
                                 : 'bg-background text-foreground border-border hover:bg-muted'
                             }`}
                           >
-                            {et.ordem}. {et.nome}
-                            {et.sessoes_realizadas > 0 ? ` (${et.sessoes_realizadas}s)` : ''}
+                            {et.ordem}. {et.titulo}
+                            {(et.sessoes_ids || []).length > 0 ? ` (${(et.sessoes_ids || []).length}s)` : ''}
                           </button>
                         );
                       })}

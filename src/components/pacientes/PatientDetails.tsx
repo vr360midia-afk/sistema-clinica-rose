@@ -241,7 +241,7 @@ const PatientDetails = ({ patient, onClose, onEdit, onSchedule, onAddProcediment
   const [historicoSubTab, setHistoricoSubTab] = useState<'timeline' | 'documentos'>('timeline');
 
   // V4.5.0: Central de Pendências Clínicas (calculada apenas quando na visão geral — zero egress extra)
-  const { anamneses, consultas } = useDentalSystem();
+  const { prontuarios, consultas } = useDentalSystem();
   const { procedimentos: tratamentosPaciente } = useTratamentos(activeTab === 'overview' ? patient?.id : undefined);
   const { orcamentos: orcamentosPaciente } = useOrcamentos(activeTab === 'overview' ? patient?.id : undefined);
   const { documentos: docsCentralPaciente } = useCentralDocumentosClinicos(
@@ -251,16 +251,23 @@ const PatientDetails = ({ patient, onClose, onEdit, onSchedule, onAddProcediment
 
   const pendenciasClinicas = useMemo(() => {
     if (activeTab !== 'overview' || !patient?.id) return [];
-    const temAnamnese = (anamneses || []).some((a) => a.pacienteId === patient.id);
-    const consultasPac = (consultas || []).filter((c) => c.pacienteId === patient.id);
+    const hoje = new Date();
+    hoje.setHours(0, 0, 0, 0);
+    const consultasFut = (consultas || []).filter(
+      (c) => c.pacienteId === patient.id && c.data && new Date(c.data) >= hoje
+    );
+    const prontsPac = (prontuarios || []).filter((p) => p.pacienteId === patient.id);
+    const orcsAprov = (orcamentosPaciente || []).filter(
+      (o: any) => o.status === 'aprovado' || o.status === 'formalizado'
+    );
     return calcularPendenciasClinicasPaciente({
-      temAnamnese,
-      orcamentos: (orcamentosPaciente || []) as any,
       procedimentos: tratamentosPaciente || [],
-      documentosCentral: docsCentralPaciente || [],
-      consultas: consultasPac as any,
+      orcamentosAprovados: orcsAprov as any,
+      documentosCentral: (docsCentralPaciente || []) as any,
+      prontuarios: prontsPac as any,
+      consultasFuturas: consultasFut as any,
     });
-  }, [activeTab, patient?.id, anamneses, consultas, orcamentosPaciente, tratamentosPaciente, docsCentralPaciente]);
+  }, [activeTab, patient?.id, prontuarios, consultas, orcamentosPaciente, tratamentosPaciente, docsCentralPaciente]);
 
   const handleTabChange = (val: string, subCategoria?: 'documentos' | 'orientacoes_pos') => {
     const resolvido = resolverSecaoDeUrl(val);
@@ -496,11 +503,11 @@ const PatientDetails = ({ patient, onClose, onEdit, onSchedule, onAddProcediment
                     onClick={() => handleTabChange(pend.abaDestino)}
                     className={cn(
                       'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors text-left max-w-full',
-                      pend.severidade === 'alerta'
+                      pend.severidade === 'atencao'
                         ? 'border-amber-500/40 bg-amber-500/10 text-amber-900 dark:text-amber-200 hover:bg-amber-500/20'
                         : 'border-border bg-background text-foreground hover:bg-muted'
                     )}
-                    data-testid={`pendencia-pill-${pend.tipo}`}
+                    data-testid={`pendencia-pill-${pend.categoria}`}
                   >
                     <span className="truncate">{pend.titulo}</span>
                     {pend.quantidade && pend.quantidade > 1 && (

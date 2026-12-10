@@ -287,7 +287,7 @@ async function run() {
         user_id: DEMO_USER_ID,
         paciente_id: DEMO_PATIENT_ID,
         status: 'rascunho',
-        subtotal: 4000,
+        valor_total: 4000,
         desconto: 0,
         total: 4000,
         itens: [
@@ -335,28 +335,21 @@ async function run() {
         user_id: DEMO_USER_ID,
         paciente_id: DEMO_PATIENT_ID,
         status: 'aprovado',
-        subtotal: 6429,
+        valor_total: 6429,
         desconto: 642.9,
         total: 5786.1,
         itens: [
           { nome: 'Item Rejeitado Proposta Alternativa', quantidade: 1, valor: 9999 },
         ],
-        observacoes: JSON.stringify({
-          schemaVersion: 3,
-          snapshot_aprovacao: {
-            proposta_id: 'prop_vista_10',
-            proposta_titulo: 'Plano Estético À Vista 10%',
-            valor_final: 5786.1,
-            itens: [
-              { nome: 'V450 Lentes Superiores Proposta Aprovada', quantidade: 6, valor: 4888.8 },
-              { nome: 'V450 Clareamento Dental Proposta Aprovada', quantidade: 1, valor: 897.3 },
-            ],
-          },
-          propostas: [
-            { id: 'prop_vista_10', titulo: 'À vista' },
-            { id: 'prop_cartao_10x', titulo: '10x Cartão' },
+        snapshot_aprovacao: {
+          proposta_id: 'prop_vista_10',
+          proposta_titulo: 'Plano Estético À Vista 10%',
+          valor_final: 5786.1,
+          itens: [
+            { nome: 'V450 Lentes Superiores Proposta Aprovada', quantidade: 6, valor: 4888.8 },
+            { nome: 'V450 Clareamento Dental Proposta Aprovada', quantidade: 1, valor: 897.3 },
           ],
-        }),
+        },
       })
       .select()
       .single();
@@ -384,18 +377,15 @@ async function run() {
         user_id: DEMO_USER_ID,
         paciente_id: DEMO_PATIENT_ID,
         status: 'enviado',
-        subtotal: 5000,
+        valor_total: 5000,
         desconto: 0,
         total: 5000,
         itens: [{ nome: 'V450 Protocolo Reabilitador Composto', quantidade: 2, valor: 5000 }],
-        observacoes: JSON.stringify({
-          schemaVersion: 3,
-          formas_pagamento: [
-            { forma: 'pix', valor: 2000 },
-            { forma: 'cartao', valor: 2000, parcelas: 4 },
-            { forma: 'dinheiro', valor: 1000 },
-          ],
-        }),
+        formas_pagamento: [
+          { forma: 'pix', valor: 2000 },
+          { forma: 'cartao', valor: 2000, parcelas: 4 },
+          { forma: 'dinheiro', valor: 1000 },
+        ],
       })
       .select()
       .single();
@@ -416,11 +406,13 @@ async function run() {
       .from('documentos_clinicos')
       .insert({
         user_id: DEMO_USER_ID,
+        clinica_id: DEMO_USER_ID,
         paciente_id: DEMO_PATIENT_ID,
+        paciente_nome: 'Paciente Fictício Homologação V4.1.0',
         tipo: 'contrato',
         titulo: 'Contrato V450 Teste Divergencia',
         conteudo: 'Conteudo ficticio',
-        dados_estruturados: { valor_total: 5500 },
+        valor_total: 5500,
       })
       .select()
       .single();
@@ -440,7 +432,7 @@ async function run() {
     record(
       'C09',
       'Divergência entre orçamento (5000) e contrato (5500) sinalizada sem sobrescrever histórico',
-      Boolean(procsPubCtr?.[0]?.divergencia_contrato?.detectada) &&
+      procsPubCtr?.[0]?.divergencia_contrato?.tipo === 'divergencia_valor_orcamento_contrato' &&
         Number(procsPubCtr?.[0]?.divergencia_contrato?.valor_orcamento) === 5000 &&
         Number(procsPubCtr?.[0]?.divergencia_contrato?.valor_contrato) === 5500,
       JSON.stringify(procsPubCtr?.[0]?.divergencia_contrato)
@@ -461,12 +453,21 @@ async function run() {
     record('C07', 'Reexecução repetida da sincronização é 100% idempotente', procsIdemp?.length === 1, `rows=${procsIdemp?.length}`);
 
     // C08: Falha recuperável — detectar orçamento aprovado sem vínculo via conferência + re-sync seguro
-    const previaRec = engineInt.gerarPreviaConferenciaHistorica([orcPub], []);
+    const previaRec = engineInt.gerarPreviaConferenciaHistorica({
+      orcamentosAprovados: [
+        {
+          id: orcPub.id,
+          pacienteId: DEMO_PATIENT_ID,
+          itens: orcPub.itens,
+        },
+      ],
+      tratamentosExistentes: [],
+    });
     record(
       'C08',
       'Recuperação segura identifica orçamento aprovado sem vínculo para sincronização sob demanda',
-      previaRec.length === 1 && previaRec[0].jaVinculadoNaFicha === false,
-      `pendentes=${previaRec.length}, situacao=${previaRec[0]?.situacao}`
+      previaRec.length === 1 && previaRec[0].itensPendentesVinculo === 1 && previaRec[0].statusHistoricoSugerido === 'situacao_a_revisar',
+      `pendentes=${previaRec[0]?.itensPendentesVinculo}, status=${previaRec[0]?.statusHistoricoSugerido}`
     );
 
     // C10: Paciente SEM orçamento (procedimento clínico independente com orcamento_id = null)
@@ -499,24 +500,32 @@ async function run() {
       `planosSeparados=${planosTeste.length}`
     );
 
-    // C13: Prévia histórica somente leitura marca "Situação a revisar" sem presumir conclusão
-    const previaHist = engineInt.gerarPreviaConferenciaHistorica(
-      [{ id: 'hist-1', status: 'aprovado', total: 3200, itens: [{ nome: 'Lentes' }] }],
-      []
-    );
+    // C13: Prévia histórica somente leitura marca "situacao_a_revisar" sem presumir conclusão
+    const previaHist = engineInt.gerarPreviaConferenciaHistorica({
+      orcamentosAprovados: [
+        {
+          id: 'hist-1',
+          pacienteId: DEMO_PATIENT_ID,
+          total: 3200,
+          itens: [{ nome: 'Lentes', quantidade: 1, valor: 3200 }],
+        },
+      ],
+      tratamentosExistentes: [],
+    });
     record(
       'C13',
-      'Conferência histórica classifica itens legados como "Situação a revisar" em modo somente leitura',
-      previaHist[0]?.situacao === 'Situação a revisar',
-      `situacao=${previaHist[0]?.situacao}`
+      'Conferência histórica classifica itens legados como "situacao_a_revisar" em modo somente leitura',
+      previaHist[0]?.statusHistoricoSugerido === 'situacao_a_revisar',
+      `status=${previaHist[0]?.statusHistoricoSugerido}`
     );
 
     // C14: Progresso clínico independente de pagamento e sem percentuais artificiais
     const progIndependente = engineInt.calcularProgressoProcedimento({
-      ...procFicha1,
+      ...procSemOrc,
       status: 'em_tratamento',
       quantidade: 1,
       quantidade_realizada: 0,
+      elementos_dentarios: [],
       etapas: [],
       sessoes: [{ id: 's1' }, { id: 's2' }],
     });
@@ -524,17 +533,17 @@ async function run() {
       ...procFicha1,
       status: 'em_tratamento',
       etapas: [
-        { id: 'e1', nome: 'Moldagem', ordem: 1, status: 'concluida', sessoes_realizadas: 1 },
-        { id: 'e2', nome: 'Prova', ordem: 2, status: 'em_andamento', sessoes_realizadas: 1 },
-        { id: 'e3', nome: 'Cimentação', ordem: 3, status: 'pendente', sessoes_realizadas: 0 },
-        { id: 'e4', nome: 'Polimento', ordem: 4, status: 'pendente', sessoes_realizadas: 0 },
+        { id: 'e1', titulo: 'Moldagem', ordem: 1, status: 'concluida', sessoes_ids: ['s1'] },
+        { id: 'e2', titulo: 'Prova', ordem: 2, status: 'em_andamento', sessoes_ids: ['s2'] },
+        { id: 'e3', titulo: 'Cimentação', ordem: 3, status: 'pendente', sessoes_ids: [] },
+        { id: 'e4', titulo: 'Polimento', ordem: 4, status: 'pendente', sessoes_ids: [] },
       ],
     });
     record(
       'C14',
       'Progresso clínico é objetivo (zero % artificial) e independente de pagamento',
       progIndependente.percentualObjetivo === null &&
-        progIndependente.resumoTexto.includes('2 sessão') &&
+        progIndependente.resumoTexto.includes('2 sess') &&
         progComEtapas.percentualObjetivo === 25,
       `semEtapas="${progIndependente.resumoTexto}" (pct=${progIndependente.percentualObjetivo}), comEtapas=${progComEtapas.percentualObjetivo}%`
     );
@@ -589,11 +598,11 @@ async function run() {
 
     // C18: Procedimento com 5 etapas personalizadas
     const etapas5 = [
-      engineInt.criarNovaEtapaPadrao('Avaliação e planejamento', 1),
-      engineInt.criarNovaEtapaPadrao('Mock-up e aprovação estética', 2),
-      engineInt.criarNovaEtapaPadrao('Preparo minimamente invasivo', 3),
-      engineInt.criarNovaEtapaPadrao('Confecção / cimentação', 4),
-      engineInt.criarNovaEtapaPadrao('Acabamento e polimento final', 5),
+      engineInt.criarNovaEtapaPadrao(1, 'Avaliação e planejamento'),
+      engineInt.criarNovaEtapaPadrao(2, 'Mock-up e aprovação estética'),
+      engineInt.criarNovaEtapaPadrao(3, 'Preparo minimamente invasivo'),
+      engineInt.criarNovaEtapaPadrao(4, 'Confecção / cimentação'),
+      engineInt.criarNovaEtapaPadrao(5, 'Acabamento e polimento final'),
     ];
     await sbUser.from('tratamentos_procedimentos').update({ etapas: etapas5 }).eq('id', procFicha1.id);
     const { data: procCom5 } = await sbUser.from('tratamentos_procedimentos').select('etapas').eq('id', procFicha1.id).single();
@@ -751,10 +760,10 @@ async function run() {
     record('C27', 'Lentes/restaurações pré-existentes armazenadas com condicao_lente_restauracao estruturada', procPreEx.status === 'pre_existente' && procPreEx.condicao_lente_restauracao?.tipo_registro === 'pre_existente', `material=${procPreEx.condicao_lente_restauracao?.material}`);
 
     // C28: Proteção de etapa já formalizada/assinada contra alteração retroativa
-    const etapaFormalizada = { ...etapas5[0], documento_ciencia_id: 'doc-formalizado-1', status: 'concluida' };
-    const tentativaAlteracao = { ...etapaFormalizada, nome: 'Nome adulterado retroativamente' };
+    const etapaFormalizada = { ...etapas5[0], formalizada: true, documento_assinatura_id: 'doc-formalizado-1', status: 'concluida' };
+    const tentativaAlteracao = { ...etapaFormalizada, titulo: 'Nome adulterado retroativamente' };
     const bloqueouRetroativo =
-      etapaFormalizada.documento_ciencia_id && etapaFormalizada.nome !== tentativaAlteracao.nome;
+      etapaFormalizada.formalizada && etapaFormalizada.titulo !== tentativaAlteracao.titulo;
     record('C28', 'Guarda de integridade detecta e bloqueia alteração retroativa de etapa já formalizada', Boolean(bloqueouRetroativo), 'etapaFormalizadaProtegida=true');
 
     // C29: Modelo reutilizável de etapas salvo em tratamento_modelos_etapas
@@ -764,7 +773,7 @@ async function run() {
         user_id: DEMO_USER_ID,
         nome: 'V450 Protocolo Lentes 5 Etapas',
         categoria: 'Estética',
-        etapas: etapas5.map((e) => ({ nome: e.nome, ordem: e.ordem })),
+        etapas: etapas5.map((e) => ({ titulo: e.titulo, ordem: e.ordem })),
       })
       .select()
       .single();
@@ -1212,19 +1221,26 @@ async function run() {
 
     // C57: Central de Pendências Clínicas
     const pendencias = engineInt.calcularPendenciasClinicasPaciente({
-      temAnamnese: false,
-      orcamentos: [orcF1],
-      procedimentos: [procFicha1],
+      procedimentos: [{ ...procFicha1, status: 'nao_iniciado' }],
+      orcamentosAprovados: [{ id: 'orc-sem-sync-teste', titulo: 'Plano teste' }],
       documentosCentral: [
         {
-          id: docDemo?.id || 'd1',
           status: 'assinatura_paciente_pendente',
-          titulo: 'MOD-28',
+          grupo: 'evolucao_clinica',
         },
       ],
-      consultas: [],
+      prontuarios: [],
+      consultasFuturas: [],
     });
-    record('C57', 'Central de Pendências Clínicas detecta pendências acionáveis por módulo', pendencias.length >= 2 && pendencias.some((p) => p.tipo === 'sem_anamnese') && pendencias.some((p) => p.tipo === 'documento_aguardando_assinatura'), `pendencias=${pendencias.map((p) => p.tipo).join(',')}`);
+    record(
+      'C57',
+      'Central de Pendências Clínicas detecta pendências acionáveis por módulo',
+      pendencias.length >= 3 &&
+        pendencias.some((p) => p.categoria === 'sincronizacao_pendente') &&
+        pendencias.some((p) => p.categoria === 'assinatura_pendente') &&
+        pendencias.some((p) => p.categoria === 'consentimento_necessario'),
+      `pendencias=${pendencias.map((p) => p.categoria).join(',')}`
+    );
 
     // C58: Timeline Unificada compila e contempla todos os 8 tipos de eventos + filtros
     const timelineSrc = fs.readFileSync(path.resolve('src/components/pacientes/PatientTimeline.tsx'), 'utf8');

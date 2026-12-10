@@ -803,7 +803,7 @@ const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPat
                                     <SelectItem value="nenhuma" className="text-xs">Todas / etapa livre</SelectItem>
                                     {procVinculadoObj.etapas.map((et) => (
                                       <SelectItem key={et.id} value={et.id} className="text-xs">
-                                        {et.ordem}. {et.nome}
+                                        {et.ordem}. {et.titulo}
                                       </SelectItem>
                                     ))}
                                   </SelectContent>
