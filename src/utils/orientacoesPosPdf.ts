@@ -339,7 +339,7 @@ export async function gerarOrientacoesPosPdf(
   };
 }
 
-export async function baixarOrientacoesPosPdf(docData: OrientacaoPosDocumento): Promise<GerarOrientacoesPdfResultado> {
+export async function baixarOrientacoesPosPdf(docData: OrientacaoPosDocumento): Promise<OrientacaoPdfResultado> {
   const res = await gerarOrientacoesPosPdf(docData);
   const url = URL.createObjectURL(res.blob);
   const a = document.createElement('a');

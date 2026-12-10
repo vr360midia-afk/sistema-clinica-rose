@@ -276,7 +276,7 @@ const OrientacaoPosModal: React.FC<OrientacaoPosModalProps> = ({
         configContrato?.nomeClinicaContrato ||
         configuracoes?.nomeClinica ||
         'Dra. Rosângela — Duracenski Odontologia',
-      logoUrl: configuracoes?.logoUrl || '/logo-dra-rosangela.png',
+      logoUrl: configuracoes?.logoUrl || '/logo-dra-rosangela-oficial.png',
       cnpj: configContrato?.cnpjClinicaContrato || configuracoes?.cnpj || '',
       telefone: configContrato?.telefoneContrato || configuracoes?.telefone || '',
       endereco: configContrato?.enderecoContrato || configuracoes?.endereco || '',

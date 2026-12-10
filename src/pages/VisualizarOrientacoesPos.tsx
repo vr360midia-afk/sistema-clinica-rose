@@ -340,7 +340,7 @@ const VisualizarOrientacoesPos: React.FC = () => {
       >
         <div className="max-w-md w-full rounded-3xl bg-[#FFFDF9] border border-[#E7DAC3] shadow-sm p-7 text-center space-y-4">
           <img
-            src="/logo-dra-rosangela.png"
+            src="/logo-dra-rosangela-oficial.png"
             alt="Dra. Rosângela"
             className="h-14 mx-auto object-contain"
             onError={(e) => {
@@ -363,7 +363,11 @@ const VisualizarOrientacoesPos: React.FC = () => {
   const concluido = documento.status === 'assinaturas_concluidas';
   const substituido = documento.status === 'substituido';
   const cancelado = documento.status === 'cancelado';
-  const logoSrc = documento.clinicaSnapshot?.logoUrl || '/logo-dra-rosangela.png';
+  const rawLogo = documento.clinicaSnapshot?.logoUrl;
+  const logoSrc =
+    !rawLogo || rawLogo === '/logo-dra-rosangela.png'
+      ? '/logo-dra-rosangela-oficial.png'
+      : rawLogo;
 
   const secoesOrganizadas = [
     {

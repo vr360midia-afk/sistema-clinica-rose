@@ -520,7 +520,7 @@ async function main() {
         conteudo_estruturado: mSiso.conteudoEstruturado,
         clinica_snapshot: {
           nomeClinica: 'Dra. Rosângela — Duracenski Odontologia',
-          logoUrl: '/logo-dra-rosangela.png',
+          logoUrl: '/logo-dra-rosangela-oficial.png',
           telefone: '(82) 99740-0221',
         },
         paciente_snapshot: { nome: 'Paciente Fictício Homologação V4.4.0' },
@@ -721,7 +721,7 @@ async function main() {
       },
       clinica_snapshot: {
         nomeClinica: 'Dra. Rosângela — Duracenski Odontologia',
-        logoUrl: '/logo-dra-rosangela.png',
+        logoUrl: '/logo-dra-rosangela-oficial.png',
         cnpj: '69.890.045/0001-85',
         telefone: '(82) 99740-0221',
         endereco: 'JTR - Edifício Espanha - Jatiúca, Maceió - AL',
@@ -961,7 +961,7 @@ async function main() {
         'canvas de assinatura'
       );
 
-      // Desenha traço real no canvas + bloqueia rede via CDP para simular queda real
+      // Desenha traço real no canvas (com pausas entre mousedown/mousemove para React atualizar isDrawing)
       await desktop.cdp.eval(`
         const canvas = document.querySelector('canvas');
         canvas.scrollIntoView({ block: 'center' });
@@ -971,10 +971,21 @@ async function main() {
         const canvas = document.querySelector('canvas');
         const rect = canvas.getBoundingClientRect();
         canvas.dispatchEvent(new MouseEvent('mousedown', { clientX: rect.left + 30, clientY: rect.top + 40, bubbles: true }));
+      `);
+      await sleep(100);
+      await desktop.cdp.eval(`
+        const canvas = document.querySelector('canvas');
+        const rect = canvas.getBoundingClientRect();
         canvas.dispatchEvent(new MouseEvent('mousemove', { clientX: rect.left + 120, clientY: rect.top + 60, bubbles: true }));
         canvas.dispatchEvent(new MouseEvent('mousemove', { clientX: rect.left + 190, clientY: rect.top + 35, bubbles: true }));
+      `);
+      await sleep(100);
+      await desktop.cdp.eval(`
+        const canvas = document.querySelector('canvas');
+        const rect = canvas.getBoundingClientRect();
         canvas.dispatchEvent(new MouseEvent('mouseup', { clientX: rect.left + 190, clientY: rect.top + 35, bubbles: true }));
       `);
+      await sleep(100);
       await desktop.cdp.send('Network.setBlockedURLs', { urls: ['*orientacoes-publico*'] });
       await sleep(300);
       await desktop.cdp.eval(`
@@ -1091,9 +1102,15 @@ async function main() {
         'ficha paciente mobile'
       );
       await iphone.cdp.eval(`document.querySelector('[data-testid="btn-seletor-secoes-mobile"]').click();`);
-      await sleep(500);
+      await waitFor(
+        () => iphone.cdp.eval(`return Boolean(document.querySelector('[data-testid="sheet-secoes-paciente"]'));`),
+        10000,
+        'bottom sheet seções mobile'
+      );
+      await sleep(350);
       await iphone.cdp.eval(`
-        const opt = Array.from(document.querySelectorAll('button')).find(b => /Orientações pós-proc/i.test(b.textContent || ''));
+        const sheet = document.querySelector('[data-testid="sheet-secoes-paciente"]');
+        const opt = Array.from(sheet.querySelectorAll('button')).find(b => /Orientações pós-proc/i.test(b.textContent || ''));
         if (opt) opt.click();
       `);
       await waitFor(
