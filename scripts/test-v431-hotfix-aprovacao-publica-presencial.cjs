@@ -700,7 +700,7 @@ async function run() {
         action: 'approve',
         id: orc.id,
         token: orc.token,
-        versaoEsperada: 1,
+        versaoAprovada: 1,
         condicaoEscolhida: { id: propAlvo.id, titulo: propAlvo.titulo, valorTotal: propAlvo.valorFinal },
       });
       const { data: dbOrc } = await adminSb
@@ -1206,14 +1206,14 @@ async function run() {
         action: 'approve',
         id: orcE2E2.id,
         token: orcE2E2.token,
-        versaoEsperada: 1,
+        versaoAprovada: 1,
         condicaoEscolhida: { id: 'prop-2-entrada-pix-parc', titulo: 'Entrada + PIX parcelado', valorTotal: 6429 },
       }),
       callOrcamentoPublico({
         action: 'approve',
         id: orcE2E2.id,
         token: orcE2E2.token,
-        versaoEsperada: 1,
+        versaoAprovada: 1,
         condicaoEscolhida: { id: 'prop-2-entrada-pix-parc', titulo: 'Entrada + PIX parcelado', valorTotal: 6429 },
       }),
     ]);
@@ -1354,7 +1354,7 @@ async function run() {
       action: 'approve',
       id: orcSec.id,
       token: 'tok_INVALIDO_HACK_123',
-      versaoEsperada: 2,
+      versaoAprovada: 2,
       condicaoEscolhida: { id: 'prop-1-pix-desc' },
     });
     // 19b: Versão desatualizada -> 409
@@ -1362,7 +1362,7 @@ async function run() {
       action: 'approve',
       id: orcSec.id,
       token: orcSec.token,
-      versaoEsperada: 1,
+      versaoAprovada: 1,
       condicaoEscolhida: { id: 'prop-1-pix-desc' },
     });
     // 19c: Recuperação idempotente de contrato ausente (simula orçamento já aprovado sem contrato_id)
@@ -1383,7 +1383,7 @@ async function run() {
       action: 'approve',
       id: orcRec.id,
       token: orcRec.token,
-      versaoEsperada: 1,
+      versaoAprovada: 1,
       condicaoEscolhida: { id: 'prop-2-entrada-pix-parc' },
     });
     const { data: recDb } = await adminSb.from('orcamentos').select('contrato_id, contrato_token').eq('id', orcRec.id).single();
@@ -1393,32 +1393,33 @@ async function run() {
     let noFakeSuccessOk = false;
     try {
       await errB.client.send('Page.navigate', { url: `${PREVIEW_URL}/orcamento/${orcSec.id}?token=${orcSec.token}` });
-      await waitFor(() => errB.client.eval(`return Boolean(document.querySelector('[data-testid="cartao-proposta-premium-0"]'));`), 20000, 'Sec cards');
-      // Sobrescreve window.fetch para simular falha de rede/500 exclusivamente no POST de approve
-      await errB.client.eval(`
-        const origFetch = window.fetch;
-        window.fetch = async (input, init) => {
-          const url = typeof input === 'string' ? input : (input?.url || '');
-          const body = typeof init?.body === 'string' ? init.body : '';
-          if (url.includes('orcamento-publico') && body.includes('"approve"')) {
-            return new Response(JSON.stringify({ ok: false, code: 'SIMULATED_CONTRACT_ERROR', error: 'Falha simulada na geração do contrato.' }), {
-              status: 500,
-              headers: { 'Content-Type': 'application/json' },
-            });
-          }
-          return origFetch(input, init);
-        };
-      `);
+      await waitFor(() => errB.client.eval(`return Boolean(document.querySelector('[data-testid="cartao-proposta-premium-0"]') && document.querySelector('[data-testid="btn-iniciar-tratamento"]'));`), 22000, 'Sec cards');
+      await sleep(700);
       await errB.client.eval(`document.querySelector('[data-testid="cartao-proposta-premium-0"]')?.click();`);
-      await sleep(200);
-      await errB.client.eval(`document.querySelector('[data-testid="btn-iniciar-tratamento"]')?.click();`);
-      await waitFor(() => errB.client.eval(`return Boolean(document.querySelector('[data-testid="btn-confirmar-aprovacao-publica"]'));`), 10000, 'Sec modal');
+      await sleep(400);
+      await errB.client.eval(`const b=document.querySelector('[data-testid="btn-iniciar-tratamento"]');b?.scrollIntoView({block:'center'});b?.click();`);
+      try {
+        await waitFor(() => errB.client.eval(`return Boolean(document.querySelector('[data-testid="btn-confirmar-aprovacao-publica"]'));`), 6000, 'Sec modal 1a');
+      } catch {
+        await errB.client.eval(`document.querySelector('[data-testid="cartao-proposta-premium-0"]')?.click();`);
+        await sleep(300);
+        await errB.client.eval(`document.querySelector('[data-testid="btn-iniciar-tratamento"]')?.click();`);
+        await waitFor(() => errB.client.eval(`return Boolean(document.querySelector('[data-testid="btn-confirmar-aprovacao-publica"]'));`), 10000, 'Sec modal');
+      }
+      // Bloqueia Edge Function e RPC fallback na camada de rede CDP antes da confirmação (simula indisponibilidade real)
+      await errB.client.send('Network.setBlockedURLs', { urls: ['*functions/v1/orcamento-publico*', '*rest/v1/rpc/aprovar_orcamento_publico*'] });
       await errB.client.eval(`document.querySelector('[data-testid="btn-confirmar-aprovacao-publica"]')?.click();`);
-      await sleep(1800);
+      try {
+        await waitFor(
+          () => errB.client.eval(`return /falha|não foi possível|erro|conexão|tente novamente|failed to fetch|network|blocked/i.test(document.body.innerText || '');`),
+          10000,
+          'erro visível após bloqueio'
+        );
+      } catch (_) {}
       const errState = await errB.client.eval(`
         return {
           temTelaSucesso: Boolean(document.querySelector('[data-testid="tela-confirmacao-aprovacao"]')),
-          temErroVisivel: /Falha simulada|Não foi possível|erro/i.test(document.body.innerText || ''),
+          temErroVisivel: /falha|não foi possível|erro|conexão|tente novamente|failed to fetch|network|blocked/i.test(document.body.innerText || ''),
         };
       `);
       const { data: secDbPos } = await adminSb.from('orcamentos').select('status').eq('id', orcSec.id).single();

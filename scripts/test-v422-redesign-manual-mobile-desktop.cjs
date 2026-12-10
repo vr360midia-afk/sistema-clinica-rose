@@ -149,19 +149,23 @@ async function openLoggedSession({ width, height, mobile, userAgent, port, label
 
   await client.send('Page.navigate', { url: `${PREVIEW_URL}/auth` });
   await waitFor(() => client.eval(`return Boolean(document.querySelector('input[type="email"]'));`), 25000, 'Login');
+  await client.send('Page.bringToFront');
   await sleep(1000);
   await client.eval(`
-    const e = document.querySelector('input[type="email"]');
-    if (e) { e.click(); e.focus(); e.select(); }
+    const setReactInput = (el, val) => {
+      if (!el) return;
+      el.focus();
+      const tracker = el._valueTracker;
+      if (tracker) tracker.setValue('');
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      setter.call(el, val);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    setReactInput(document.querySelector('input[type="email"]'), ${JSON.stringify(DEMO_EMAIL)});
+    setReactInput(document.querySelector('input[type="password"]'), ${JSON.stringify(DEMO_PASSWORD)});
   `);
-  await client.send('Input.insertText', { text: DEMO_EMAIL });
-  await sleep(150);
-  await client.eval(`
-    const p = document.querySelector('input[type="password"]');
-    if (p) { p.click(); p.focus(); p.select(); }
-  `);
-  await client.send('Input.insertText', { text: DEMO_PASSWORD });
-  await sleep(200);
+  await sleep(300);
   await client.eval(`document.querySelector('button[type="submit"]')?.click();`);
   try {
     await waitFor(() => client.eval(`return !location.pathname.includes('/auth') && (document.body?.innerText?.length || 0) > 80;`), 25000, 'Pós-login');
@@ -172,19 +176,14 @@ async function openLoggedSession({ width, height, mobile, userAgent, port, label
   }
 
   await client.send('Page.navigate', { url: `${PREVIEW_URL}/pacientes?id=${DEMO_PATIENT_ID}` });
-  await waitFor(() => client.eval(`return Boolean(document.querySelector('[data-testid="mobile-section-select"], [role="tab"]'));`), 25000, 'Ficha do paciente');
+  await waitFor(() => client.eval(`return Boolean(document.querySelector('[data-testid="acao-rapida-orcamento"], [role="tab"]'));`), 25000, 'Ficha do paciente');
   await client.eval(`
     const tab = Array.from(document.querySelectorAll('[role="tab"]')).find(b => /or[cç]amentos/i.test(b.textContent || '') && b.offsetParent !== null);
     if (tab) {
       tab.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
       tab.click();
     } else {
-      const sel = document.querySelector('[data-testid="mobile-section-select"]');
-      if (sel) {
-        const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
-        setter.call(sel, 'orcamentos');
-        sel.dispatchEvent(new Event('change', { bubbles: true }));
-      }
+      document.querySelector('[data-testid="acao-rapida-orcamento"]')?.click();
     }
   `);
   await waitFor(() => client.eval(`return Boolean(Array.from(document.querySelectorAll('button')).find(b => /^novo$/i.test((b.textContent || '').trim()) || /novo or[cç]amento/i.test((b.textContent || '').trim())));`), 20000, 'Botão Novo');
