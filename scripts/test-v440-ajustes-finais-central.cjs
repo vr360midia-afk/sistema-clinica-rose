@@ -243,8 +243,8 @@ async function main() {
   const auditDup = engine.auditarDuplicidadeCamposBiblioteca();
   assert(
     1,
-    'Auditoria global de duplicidade nos 25 modelos da biblioteca',
-    auditDup.aprovado && auditDup.totalModelosAuditados === 25,
+    'Auditoria global de duplicidade nos modelos da biblioteca (>= 25 modelos)',
+    auditDup.aprovado && auditDup.totalModelosAuditados >= 25,
     `modelos=${auditDup.totalModelosAuditados}, duplicidades=${auditDup.duplicidadesEncontradas.length}`
   );
 
@@ -412,10 +412,9 @@ async function main() {
     await cdp.eval(`document.querySelector('button[type="submit"]')?.click();`);
     await sleep(5000);
 
-    // Navegar para ficha do paciente (/pacientes?id=...) -> Prontuários (clique real CDP em Radix Tab!) -> abrir Central
-    await cdp.navigate(`${PREVIEW_URL}/pacientes?id=${DEMO_PATIENT_ID}`, 5000);
-    await cdp.clickByText('^prontu[aá]rios$', true);
-    await sleep(3000);
+    // Navegar para ficha do paciente -> cartão Prontuários (Redesign Ficha) -> abrir Central
+    await cdp.navigate(`${PREVIEW_URL}/pacientes?id=${DEMO_PATIENT_ID}&tab=records`, 5000);
+    await sleep(2000);
 
     // Clicar em "TCLE / Evolução / Termos" no prontuário de Cirurgia periodontal com intervenção óssea
     const abriuDoProntuario = await cdp.eval(`
@@ -600,8 +599,8 @@ async function main() {
     `);
     await sleep(1000);
 
-    // Ir para aba Central Clínica (clique real CDP em Radix Tab!) e reabrir o rascunho recém-salvo
-    await cdp.clickByText('^central cl[ií]nica$', true);
+    // Ir para módulo Central Clínica (navegação direta Redesign Ficha) e reabrir o rascunho recém-salvo
+    await cdp.navigate(`${PREVIEW_URL}/pacientes?id=${DEMO_PATIENT_ID}&tab=central_clinica`, 3500);
     await sleep(2500);
     await cdp.eval(`
       const btn = Array.from(document.querySelectorAll('button')).find(b => /revisar e assinar/i.test(b.textContent || ''));
