@@ -346,10 +346,34 @@ const OrientacaoPosModal: React.FC<OrientacaoPosModalProps> = ({
   };
 
   const alternarModelo = (modeloId: string) => {
-    const proximos = modelosSelecionadosIds.includes(modeloId)
-      ? modelosSelecionadosIds.filter((id) => id !== modeloId)
-      : [...modelosSelecionadosIds, modeloId];
-    aplicarModelosSelecionados(proximos);
+    setModelosSelecionadosIds((prev) => {
+      const proximos = prev.includes(modeloId)
+        ? prev.filter((id) => id !== modeloId)
+        : [...prev, modeloId];
+      const escolhidos = modelosAtivos.filter((m) => proximos.includes(m.id));
+      if (escolhidos.length === 0) {
+        setConflitos([]);
+        setDuplicidadesRemovidas(0);
+      } else {
+        const { conteudoCombinado, conflitosDetectados, duplicidadesRemovidas: rem } =
+          combinarModelosOrientacoes(escolhidos);
+        setConteudo((curr) => ({
+          ...conteudoCombinado,
+          observacoesProfissional: curr.observacoesProfissional || conteudoCombinado.observacoesProfissional,
+        }));
+        setConflitos(conflitosDetectados);
+        setDuplicidadesRemovidas(rem);
+        setRevisaoConfirmada(false);
+        if (conflitosDetectados.length > 0) {
+          toast.warning(
+            `${conflitosDetectados.length} conflito(s) clínico(s) detectado(s) entre os modelos combinados. Revise antes de emitir.`
+          );
+        } else if (rem > 0) {
+          toast.info(`${escolhidos.length} modelo(s) combinado(s) — ${rem} recomendação(ões) repetida(s) removida(s).`);
+        }
+      }
+      return proximos;
+    });
   };
 
   // Ditado local 100% no navegador via Web Speech API (ZERO envio externo, ZERO armazenamento de áudio)

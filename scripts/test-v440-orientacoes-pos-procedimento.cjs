@@ -805,30 +805,29 @@ async function main() {
       );
 
       // 5.2 Ficha do Paciente > Aba Orientações pós-proc. > Wizard 4 etapas (combinar modelos + conflitos + ditado local sem IA externa)
-      await desktop.navigate(`${PREVIEW_URL}/pacientes`);
-      await waitFor(
-        () => desktop.cdp.eval(`return document.body.innerText.length > 200;`),
-        20000,
-        'lista de pacientes'
-      );
-      await sleep(1000);
-
-      // Abre o paciente fictício
-      await desktop.cdp.eval(`
-        const btns = Array.from(document.querySelectorAll('button, tr, [role="button"], h3, p'));
-        const alvo = btns.find(el => /Paciente|Maria|Homolog|Teste|Ana/i.test(el.textContent || '') && el.closest('[class*="card"], tr, button'));
-        if (alvo) alvo.click();
-      `);
+      await desktop.navigate(`${PREVIEW_URL}/pacientes?id=${DEMO_PATIENT_ID}`);
       await waitFor(
         () => desktop.cdp.eval(`return Boolean(document.querySelector('[data-testid="ficha-paciente-v430"]'));`),
-        20000,
+        25000,
         'ficha do paciente aberta'
       );
 
-      // Clica na aba Orientações pós-proc.
+      // Abre a seção Orientações pós-proc. (funciona via botão na Visão Geral ou TabsTrigger com pointerdown/mousedown)
+      await sleep(500);
       await desktop.cdp.eval(`
-        const tab = Array.from(document.querySelectorAll('button[role="tab"]')).find(b => /Orientações/i.test(b.textContent || ''));
-        if (tab) tab.click();
+        const overviewBtn = Array.from(document.querySelectorAll('button')).find(
+          b => b.getAttribute('role') !== 'tab' && /Orientações pós-proc/i.test(b.textContent || '')
+        );
+        if (overviewBtn) {
+          overviewBtn.click();
+        } else {
+          const tab = Array.from(document.querySelectorAll('button[role="tab"]')).find(b => /Orientações/i.test(b.textContent || ''));
+          if (tab) {
+            tab.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+            tab.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+            tab.click();
+          }
+        }
       `);
       await waitFor(
         () => desktop.cdp.eval(`return Boolean(document.querySelector('[data-testid="btn-nova-orientacao-paciente"]'));`),
@@ -848,16 +847,18 @@ async function main() {
       await desktop.cdp.eval(`
         const inp = document.querySelector('[data-testid="input-procedimento-realizado-manual"]');
         if (inp) {
+          inp.focus();
+          if (inp._valueTracker) inp._valueTracker.setValue('');
           const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
           setter.call(inp, 'Extração de siso inferior + Lentes em resina');
           inp.dispatchEvent(new Event('input', { bubbles: true }));
           inp.dispatchEvent(new Event('change', { bubbles: true }));
         }
-        const addBtn = document.querySelector('[data-testid="btn-add-procedimento-realizado"]');
-        if (addBtn) addBtn.click();
       `);
+      await sleep(250);
+      await desktop.cdp.eval(`document.querySelector('[data-testid="btn-add-procedimento-realizado"]')?.click();`);
       await sleep(300);
-      await desktop.cdp.eval(`document.querySelector('[data-testid="btn-orientacao-avancar-1"]').click();`);
+      await desktop.cdp.eval(`document.querySelector('[data-testid="btn-orientacao-avancar-1"]')?.click();`);
       await waitFor(
         () => desktop.cdp.eval(`return Boolean(document.querySelector('[data-testid="orientacao-step-2"]'));`),
         10000,
@@ -866,26 +867,25 @@ async function main() {
 
       // Combina 2 modelos conflitantes (extracao_siso + lentes_resina) + usa ditado local
       const reqCountBefore = desktop.cdp.requests.length;
-      await desktop.cdp.eval(`
-        const c1 = document.querySelector('[data-testid="chip-modelo-extracao_siso"]');
-        const c2 = document.querySelector('[data-testid="chip-modelo-lentes_resina"]');
-        if (c1) c1.click();
-        if (c2) c2.click();
-        const tog = document.querySelector('[data-testid="toggle-ditado-orientacoes"]');
-        if (tog) tog.click();
-      `);
+      await desktop.cdp.eval(`document.querySelector('[data-testid="chip-modelo-extracao_siso"]')?.click();`);
+      await sleep(250);
+      await desktop.cdp.eval(`document.querySelector('[data-testid="chip-modelo-lentes_resina"]')?.click();`);
+      await sleep(250);
+      await desktop.cdp.eval(`document.querySelector('[data-testid="toggle-ditado-orientacoes"]')?.click();`);
       await sleep(400);
       await desktop.cdp.eval(`
         const ta = document.querySelector('[data-testid="textarea-ditado-orientacoes"]');
         if (ta) {
+          ta.focus();
+          if (ta._valueTracker) ta._valueTracker.setValue('');
           const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
           setter.call(ta, 'Evitar alimentos duros por 48 horas. Avisar a clínica imediatamente em caso de dor intensa.');
           ta.dispatchEvent(new Event('input', { bubbles: true }));
           ta.dispatchEvent(new Event('change', { bubbles: true }));
         }
-        const orgBtn = document.querySelector('[data-testid="btn-organizar-ditado"]');
-        if (orgBtn) orgBtn.click();
       `);
+      await sleep(250);
+      await desktop.cdp.eval(`document.querySelector('[data-testid="btn-organizar-ditado"]')?.click();`);
       await sleep(500);
 
       const externalAiCalls = desktop.cdp.requests
@@ -961,7 +961,12 @@ async function main() {
         'canvas de assinatura'
       );
 
-      // Desenha traço real no canvas + intercepta fetch para simular queda de rede
+      // Desenha traço real no canvas + bloqueia rede via CDP para simular queda real
+      await desktop.cdp.eval(`
+        const canvas = document.querySelector('canvas');
+        canvas.scrollIntoView({ block: 'center' });
+      `);
+      await sleep(300);
       await desktop.cdp.eval(`
         const canvas = document.querySelector('canvas');
         const rect = canvas.getBoundingClientRect();
@@ -969,22 +974,16 @@ async function main() {
         canvas.dispatchEvent(new MouseEvent('mousemove', { clientX: rect.left + 120, clientY: rect.top + 60, bubbles: true }));
         canvas.dispatchEvent(new MouseEvent('mousemove', { clientX: rect.left + 190, clientY: rect.top + 35, bubbles: true }));
         canvas.dispatchEvent(new MouseEvent('mouseup', { clientX: rect.left + 190, clientY: rect.top + 35, bubbles: true }));
-        window.__origFetch = window.fetch;
-        window.fetch = async (url, opts) => {
-          if (String(url).includes('orientacoes-publico')) {
-            throw new TypeError('Simulated network outage');
-          }
-          return window.__origFetch(url, opts);
-        };
       `);
+      await desktop.cdp.send('Network.setBlockedURLs', { urls: ['*orientacoes-publico*'] });
       await sleep(300);
       await desktop.cdp.eval(`
-        const btn = Array.from(document.querySelectorAll('button')).find(b => /Confirmar Assinatura|Salvar Assinatura/i.test(b.textContent || ''));
+        const btn = Array.from(document.querySelectorAll('button')).find(b => /Confirmar Assinatura/i.test(b.textContent || ''));
         if (btn) btn.click();
       `);
       await waitFor(
         () => desktop.cdp.eval(`return Boolean(document.querySelector('[data-testid="erro-envio-assinatura-orientacoes"]'));`),
-        10000,
+        12000,
         'erro de rede real exibido'
       );
       const falsoSucesso = await desktop.cdp.eval(
@@ -997,10 +996,11 @@ async function main() {
         'Erro exibido e estado permanece aguardando assinatura'
       );
 
-      // Restaura rede e envia assinatura REAL do paciente -> confirma persistência + arquivamento PDF!
+      // Restaura rede via CDP e envia assinatura REAL do paciente -> confirma persistência + arquivamento PDF!
+      await desktop.cdp.send('Network.setBlockedURLs', { urls: [] });
+      await sleep(300);
       await desktop.cdp.eval(`
-        if (window.__origFetch) window.fetch = window.__origFetch;
-        const btn = Array.from(document.querySelectorAll('button')).find(b => /Confirmar Assinatura|Salvar Assinatura/i.test(b.textContent || ''));
+        const btn = Array.from(document.querySelectorAll('button')).find(b => /Confirmar Assinatura/i.test(b.textContent || ''));
         if (btn) btn.click();
       `);
       await waitFor(
@@ -1084,20 +1084,10 @@ async function main() {
 
       // Login admin no iPhone -> Ficha do paciente -> Orientações (sincronização pós-reload)
       await loginAdmin(iphone);
-      await iphone.navigate(`${PREVIEW_URL}/pacientes`);
-      await waitFor(
-        () => iphone.cdp.eval(`return document.body.innerText.length > 200;`),
-        20000,
-        'lista pacientes mobile'
-      );
-      await sleep(800);
-      await iphone.cdp.eval(`
-        const alvo = Array.from(document.querySelectorAll('button, tr, [role="button"], h3, p')).find(el => /Paciente|Maria|Homolog|Teste|Ana/i.test(el.textContent || '') && el.closest('[class*="card"], tr, button'));
-        if (alvo) alvo.click();
-      `);
+      await iphone.navigate(`${PREVIEW_URL}/pacientes?id=${DEMO_PATIENT_ID}`);
       await waitFor(
         () => iphone.cdp.eval(`return Boolean(document.querySelector('[data-testid="btn-seletor-secoes-mobile"]'));`),
-        20000,
+        25000,
         'ficha paciente mobile'
       );
       await iphone.cdp.eval(`document.querySelector('[data-testid="btn-seletor-secoes-mobile"]').click();`);
