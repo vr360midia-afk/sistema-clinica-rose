@@ -97,6 +97,12 @@ const mapDocumento = (r: any): DocumentoClinicoCentral => ({
   retencaoMinimaAte: r.retencao_minima_ate || null,
   prontuarioId: r.prontuario_id || null,
   sessaoId: r.sessao_id || null,
+  sessoesIds: Array.isArray(r.sessoes_ids)
+    ? r.sessoes_ids
+    : r.sessao_id
+      ? [r.sessao_id]
+      : [],
+  atendimentoGrupoId: r.atendimento_grupo_id || null,
   tratamentoProcedimentoId: r.tratamento_procedimento_id || null,
   etapaId: r.etapa_id || null,
   orcamentoId: r.orcamento_id || null,
@@ -414,6 +420,8 @@ export function useCentralDocumentosClinicos(pacienteId?: string, enabled = true
       documentoAnteriorId?: string | null;
       prontuarioId?: string | null;
       sessaoId?: string | null;
+      sessoesIds?: string[];
+      atendimentoGrupoId?: string | null;
       tratamentoProcedimentoId?: string | null;
       etapaId?: string | null;
       orcamentoId?: string | null;
@@ -441,6 +449,10 @@ export function useCentralDocumentosClinicos(pacienteId?: string, enabled = true
             paciente_snapshot: params.pacienteSnapshot,
             revisao_clinica_confirmada: params.revisaoClinicaConfirmada,
             revisao_clinica_em: params.revisaoClinicaConfirmada ? nowIso : null,
+            sessoes_ids: Array.from(
+              new Set([...(params.sessoesIds || []), ...(params.sessaoId ? [params.sessaoId] : [])])
+            ),
+            atendimento_grupo_id: params.atendimentoGrupoId ?? undefined,
             atualizado_em: nowIso,
           })
           .eq('id', params.id)
@@ -491,7 +503,11 @@ export function useCentralDocumentosClinicos(pacienteId?: string, enabled = true
           token_expira_em: expira,
           verificacao_identidade_hash: verificacaoHash,
           prontuario_id: params.prontuarioId || null,
-          sessao_id: params.sessaoId || null,
+          sessao_id: params.sessaoId || params.sessoesIds?.[0] || null,
+          sessoes_ids: Array.from(
+            new Set([...(params.sessoesIds || []), ...(params.sessaoId ? [params.sessaoId] : [])])
+          ),
+          atendimento_grupo_id: params.atendimentoGrupoId || null,
           tratamento_procedimento_id: params.tratamentoProcedimentoId || null,
           etapa_id: params.etapaId || null,
           orcamento_id: params.orcamentoId || null,

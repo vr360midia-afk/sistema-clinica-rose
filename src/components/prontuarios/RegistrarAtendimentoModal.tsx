@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -47,6 +47,9 @@ import type { Consulta, Paciente, Prontuario } from '@/types/shared';
 export interface DadosCienciaPosAtendimento {
   prontuario: Prontuario;
   sessaoPrincipal?: SessaoTratamento | null;
+  sessoesCriadas?: SessaoTratamento[];
+  sessoesIds?: string[];
+  atendimentoGrupoId?: string | null;
   procedimentosRealizados: Array<{ id: string; nome: string; dataRealizacao: string; origem: string }>;
   valoresPrePreenchidos: Record<string, string>;
   orcamentoId?: string | null;
@@ -62,6 +65,7 @@ interface RegistrarAtendimentoModalProps {
   consultaVinculada?: Consulta | null;
   procedimentoPreSelecionado?: ProcedimentoTratamento | null;
   etapaPreSelecionadaId?: string | null;
+  atendimentoGrupoIdInicial?: string | null;
   onAtendimentoSalvo?: (resultado: DadosCienciaPosAtendimento) => void;
   onAbrirCienciaSessao?: (dados: DadosCienciaPosAtendimento) => void;
   onAbrirOrientacoesPos?: (dados: DadosCienciaPosAtendimento) => void;
@@ -120,6 +124,7 @@ export const RegistrarAtendimentoModal: React.FC<RegistrarAtendimentoModalProps>
   consultaVinculada,
   procedimentoPreSelecionado,
   etapaPreSelecionadaId,
+  atendimentoGrupoIdInicial,
   onAtendimentoSalvo,
   onAbrirCienciaSessao,
   onAbrirOrientacoesPos,
@@ -150,7 +155,13 @@ export const RegistrarAtendimentoModal: React.FC<RegistrarAtendimentoModalProps>
   const [intercorrencias, setIntercorrencias] = useState('');
   const [condutas, setCondutas] = useState('');
   const [orientacoes, setOrientacoes] = useState('');
+  const [proximosPassos, setProximosPassos] = useState('');
   const [proximoAtendimento, setProximoAtendimento] = useState('');
+  const [atendimentoGrupoIdAtivo, setAtendimentoGrupoIdAtivo] = useState<string | null>(null);
+  const [sessoesAcumuladasAtendimento, setSessoesAcumuladasAtendimento] = useState<
+    Array<{ sessao: SessaoTratamento; procedimentoNome: string; elementos?: string[] }>
+  >([]);
+  const [rascunhoRestaurado, setRascunhoRestaurado] = useState(false);
 
   // Condições pré-existentes / lentes & restaurações (recolhível)
   const [possuiPreexistentes, setPossuiPreexistentes] = useState(false);
@@ -243,7 +254,11 @@ export const RegistrarAtendimentoModal: React.FC<RegistrarAtendimentoModalProps>
     setIntercorrencias('');
     setCondutas('');
     setOrientacoes('');
+    setProximosPassos('');
     setProximoAtendimento('');
+    setAtendimentoGrupoIdAtivo(atendimentoGrupoIdInicial || null);
+    setSessoesAcumuladasAtendimento([]);
+    setRascunhoRestaurado(false);
     setPossuiPreexistentes(false);
     setTipoPreexistente('');
     setDentesPreexistentes('');
@@ -274,14 +289,57 @@ export const RegistrarAtendimentoModal: React.FC<RegistrarAtendimentoModalProps>
       };
     }
     setSelecoesPlano(selecoesIniciais);
+
+    // Restaura rascunho salvo deste paciente se não veio de um procedimento pré-selecionado específico
+    if (patient?.id && !targetProcId && !atendimentoGrupoIdInicial) {
+      try {
+        const rawDraft = sessionStorage.getItem(`atendimento_rascunho_v450_${patient.id}`);
+        if (rawDraft) {
+          const parsed = JSON.parse(rawDraft);
+          if (parsed?.dataAtendimento) setDataAtendimento(parsed.dataAtendimento);
+          if (parsed?.evolucaoClinica) setEvolucaoClinica(parsed.evolucaoClinica);
+          if (parsed?.orientacoes) setOrientacoes(parsed.orientacoes);
+          if (parsed?.proximosPassos) setProximosPassos(parsed.proximosPassos);
+          if (parsed?.proximoAtendimento) setProximoAtendimento(parsed.proximoAtendimento);
+          if (parsed?.selecoesPlano) setSelecoesPlano(parsed.selecoesPlano);
+          if (Array.isArray(parsed?.extras)) setExtras(parsed.extras);
+          setRascunhoRestaurado(true);
+        }
+      } catch (_) {}
+    }
   }, [
     open,
+    patient?.id,
     consultaVinculada?.id,
     procedimentoPreSelecionado?.id,
     etapaPreSelecionadaId,
+    atendimentoGrupoIdInicial,
     dentistas,
     configContrato,
   ]);
+
+  const handleSalvarRascunho = () => {
+    if (!patient?.id) return;
+    try {
+      sessionStorage.setItem(
+        `atendimento_rascunho_v450_${patient.id}`,
+        JSON.stringify({
+          dataAtendimento,
+          evolucaoClinica,
+          orientacoes,
+          proximosPassos,
+          proximoAtendimento,
+          selecoesPlano,
+          extras,
+          salvoEm: new Date().toISOString(),
+        })
+      );
+      toast.success('Rascunho de atendimento salvo! Você pode continuar mais tarde sem perder os dados.');
+      onOpenChange(false);
+    } catch (_) {
+      toast.error('Não foi possível salvar o rascunho localmente.');
+    }
+  };
 
   const toggleProcedimentoPlano = (proc: ProcedimentoTratamento) => {
     setSelecoesPlano((prev) => {
@@ -583,7 +641,15 @@ export const RegistrarAtendimentoModal: React.FC<RegistrarAtendimentoModalProps>
       });
 
       // 2. Registra sessões clínicas vinculadas a cada procedimento do plano selecionado
+      const grupoIdEfetivo =
+        atendimentoGrupoIdAtivo ||
+        (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+      setAtendimentoGrupoIdAtivo(grupoIdEfetivo);
+
       const sessoesCriadas: SessaoTratamento[] = [];
+      const detalhesNovasSessoes: Array<{ sessao: SessaoTratamento; procedimentoNome: string; elementos?: string[] }> = [];
       const profNomeEfetivo = profissionalNome.trim() || 'Dra. Rosângela Santos Pereira';
       const horaAtual = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 
@@ -599,9 +665,11 @@ export const RegistrarAtendimentoModal: React.FC<RegistrarAtendimentoModalProps>
           };
         });
 
+        const elemsProc = parseElementos(sel?.elementosTexto || '');
         const sessao = await registrarSessaoAtendimento({
           tratamento_procedimento_id: proc.id,
           prontuario_id: prontuarioSalvo.id,
+          atendimento_grupo_id: grupoIdEfetivo,
           consulta_id: consultaVinculada?.id || null,
           etapa_id: sel?.etapasIds?.[0] || null,
           etapas_executadas: etapasExec,
@@ -611,7 +679,7 @@ export const RegistrarAtendimentoModal: React.FC<RegistrarAtendimentoModalProps>
           profissional_nome: profNomeEfetivo,
           profissional_cro: profissionalCro.trim() || null,
           quantidade_realizada: qtdSessao,
-          elementos_dentarios: parseElementos(sel?.elementosTexto || ''),
+          elementos_dentarios: elemsProc,
           regiao: regiaoTratada.trim() || null,
           tecnicas: tecnicas.trim() || null,
           materiais: materiais.trim() || null,
@@ -620,43 +688,68 @@ export const RegistrarAtendimentoModal: React.FC<RegistrarAtendimentoModalProps>
           intercorrencias: intercorrencias.trim() || null,
           condutas: condutas.trim() || null,
           orientacoes_fornecidas: orientacoes.trim() || null,
+          proximos_passos: proximosPassos.trim() || null,
           proximo_atendimento: proximoAtendimento.trim() || null,
           concluir_procedimento: Boolean(sel?.marcarConcluido),
         });
         sessoesCriadas.push(sessao);
+        detalhesNovasSessoes.push({
+          sessao,
+          procedimentoNome: proc.procedimento_nome,
+          elementos: elemsProc.length > 0 ? elemsProc : proc.elementos_dentarios,
+        });
       }
 
       // 3. Para procedimentos extras/não planejados: cria registro clínico SEM valor / SEM cobrança financeira automática
       for (const ext of extras) {
+        const elemsExt = parseElementos(ext.elementosTexto);
         const novoProc = await criarProcedimentoClinico({
           procedimento_nome: ext.nome,
           origem_clinica: 'adicional_atendimento',
-          tipo_valor: 'nao_informado',
-          valor_aprovado: null,
-          elementos_dentarios: parseElementos(ext.elementosTexto),
+          tipo_valor: 'gratuito',
+          valor_aprovado: 0,
+          elementos_dentarios: elemsExt,
           regiao: regiaoTratada.trim() || null,
           status: ext.marcarConcluido ? 'concluido' : 'em_tratamento',
           profissional_responsavel_nome: profNomeEfetivo,
           observacoes: ext.justificativa
-            ? `Procedimento adicional realizado em atendimento (${formatarDataBr(dataAtendimento)}). Justificativa: ${ext.justificativa}`
-            : `Procedimento adicional realizado em atendimento (${formatarDataBr(dataAtendimento)}). Sem cobrança financeira automática.`,
+            ? `Procedimento sem cobrança realizado em atendimento (${formatarDataBr(dataAtendimento)}). Justificativa: ${ext.justificativa}`
+            : `Procedimento sem cobrança realizado em atendimento (${formatarDataBr(dataAtendimento)}).`,
         });
         const sessaoExtra = await registrarSessaoAtendimento({
           tratamento_procedimento_id: novoProc.id,
           prontuario_id: prontuarioSalvo.id,
+          atendimento_grupo_id: grupoIdEfetivo,
           consulta_id: consultaVinculada?.id || null,
-          nome_objetivo: `Procedimento adicional: ${ext.nome}`,
+          nome_objetivo: `Procedimento sem cobrança: ${ext.nome}`,
           data_realizada: dataAtendimento,
           hora_realizada: horaAtual,
           profissional_nome: profNomeEfetivo,
           profissional_cro: profissionalCro.trim() || null,
           quantidade_realizada: 1,
-          elementos_dentarios: parseElementos(ext.elementosTexto),
+          elementos_dentarios: elemsExt,
           regiao: regiaoTratada.trim() || null,
           evolucao_clinica: evolucaoClinica.trim() || null,
+          orientacoes_fornecidas: orientacoes.trim() || null,
+          proximos_passos: proximosPassos.trim() || null,
           concluir_procedimento: ext.marcarConcluido,
         });
         sessoesCriadas.push(sessaoExtra);
+        detalhesNovasSessoes.push({
+          sessao: sessaoExtra,
+          procedimentoNome: ext.nome,
+          elementos: elemsExt,
+        });
+      }
+
+      const todasDetalhesAtendimento = [...sessoesAcumuladasAtendimento, ...detalhesNovasSessoes];
+      setSessoesAcumuladasAtendimento(todasDetalhesAtendimento);
+
+      // Limpa rascunho local após persistência oficial bem-sucedida
+      if (patient?.id) {
+        try {
+          sessionStorage.removeItem(`atendimento_rascunho_v450_${patient.id}`);
+        } catch (_) {}
       }
 
       // 4. Atualiza consulta vinculada para "realizado" se marcado
@@ -668,29 +761,63 @@ export const RegistrarAtendimentoModal: React.FC<RegistrarAtendimentoModalProps>
         }
       }
 
+      const todasSessoesIds = Array.from(
+        new Set(todasDetalhesAtendimento.map((d) => d.sessao.id).filter(Boolean))
+      );
+      const linhasMod28 =
+        todasDetalhesAtendimento.length > 0
+          ? todasDetalhesAtendimento.map(
+              (d) =>
+                `• ${d.procedimentoNome} — Sessão ${d.sessao.numero_sessao}${
+                  d.elementos && d.elementos.length > 0 ? ` (Elementos: ${d.elementos.join(', ')})` : ''
+                }`
+            )
+          : nomesRealizados.map((n) => `• ${n}`);
+
       const dadosCiencia: DadosCienciaPosAtendimento = {
         prontuario: prontuarioSalvo,
-        sessaoPrincipal: sessoesCriadas[0] || null,
-        procedimentosRealizados: nomesRealizados.map((nome, idx) => ({
-          id: `atend_${prontuarioSalvo.id}_${idx}`,
-          nome,
-          dataRealizacao: dataAtendimento,
-          origem: 'prontuario',
-        })),
+        sessaoPrincipal: todasDetalhesAtendimento[0]?.sessao || sessoesCriadas[0] || null,
+        sessoesCriadas: todasDetalhesAtendimento.map((d) => d.sessao),
+        sessoesIds: todasSessoesIds,
+        atendimentoGrupoId: grupoIdEfetivo,
+        procedimentosRealizados:
+          todasDetalhesAtendimento.length > 0
+            ? todasDetalhesAtendimento.map((d) => ({
+                id: d.sessao.id,
+                nome: `${d.procedimentoNome} — Sessão ${d.sessao.numero_sessao}`,
+                dataRealizacao: dataAtendimento,
+                origem: 'tratamento',
+              }))
+            : nomesRealizados.map((nome, idx) => ({
+                id: `atend_${prontuarioSalvo.id}_${idx}`,
+                nome,
+                dataRealizacao: dataAtendimento,
+                origem: 'prontuario',
+              })),
         orcamentoId: orcamentoPrincipalId || null,
         tratamentoProcedimentoId: procedimentosSelecionadosLista[0]?.id || null,
         etapaId:
+          todasDetalhesAtendimento.length === 1 &&
           procedimentosSelecionadosLista.length === 1 &&
           selecoesPlano[procedimentosSelecionadosLista[0].id]?.etapasIds?.length === 1
             ? selecoesPlano[procedimentosSelecionadosLista[0].id].etapasIds[0]
             : null,
         modalidadeCiencia:
+          todasDetalhesAtendimento.length === 1 &&
           procedimentosSelecionadosLista.length === 1 &&
           selecoesPlano[procedimentosSelecionadosLista[0].id]?.etapasIds?.length === 1
             ? 'individual_etapa'
             : 'consolidada_sessao',
         valoresPrePreenchidos: {
-          procedimentos_realizados: nomesRealizados.join(', '),
+          modalidade_atendimento:
+            todasDetalhesAtendimento.length > 1
+              ? `Registro unificado de atendimento (${todasDetalhesAtendimento.length} procedimentos/sessões)`
+              : 'Registro de atendimento e ciência dos procedimentos realizados',
+          procedimentos_realizados: linhasMod28.join('\n'),
+          etapas_executadas:
+            etapasExecutadasResumo.length > 0
+              ? etapasExecutadasResumo.map((e) => `${e.procedimentoNome} (${e.etapaNome})`).join('; ')
+              : todasDetalhesAtendimento.map((d) => `${d.procedimentoNome} — Sessão ${d.sessao.numero_sessao}`).join('; '),
           etapas_realizadas:
             etapasExecutadasResumo.length > 0
               ? etapasExecutadasResumo.map((e) => `${e.procedimentoNome} (${e.etapaNome})`).join('; ')
@@ -704,6 +831,13 @@ export const RegistrarAtendimentoModal: React.FC<RegistrarAtendimentoModalProps>
             ]
               .filter(Boolean)
               .join(' — ') || 'Conforme plano clínico',
+          informacoes_atendimento:
+            [
+              evolucaoClinica.trim() || `Atendimento realizado conforme planejamento clínico em ${formatarDataBr(dataAtendimento)}.`,
+              proximosPassos.trim() ? `Próximos passos: ${proximosPassos.trim()}` : '',
+            ]
+              .filter(Boolean)
+              .join('\n'),
           evolucao_resumida:
             evolucaoClinica.trim() ||
             `Atendimento realizado conforme planejamento clínico em ${formatarDataBr(dataAtendimento)}.`,
@@ -713,6 +847,7 @@ export const RegistrarAtendimentoModal: React.FC<RegistrarAtendimentoModalProps>
           orientacoes_fornecidas:
             orientacoes.trim() || 'Orientações clínicas verbais e cuidados pós-atendimento repassados.',
           orientacoes_pos: orientacoes.trim(),
+          data_retorno: proximoAtendimento.trim() || 'A definir conforme evolução clínica.',
           proximo_atendimento: proximoAtendimento.trim() || 'A definir conforme evolução clínica.',
         },
       };
@@ -849,22 +984,47 @@ export const RegistrarAtendimentoModal: React.FC<RegistrarAtendimentoModalProps>
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        className="w-[96vw] max-w-3xl max-h-[92vh] overflow-y-auto p-4 sm:p-6"
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent
+        side="right"
+        className="w-full max-w-full sm:w-[96vw] sm:max-w-[96vw] lg:w-[86vw] lg:max-w-[1160px] h-[100dvh] max-h-[100dvh] p-0 gap-0 border-l border-border/80 bg-background flex flex-col overflow-hidden"
         data-testid="modal-registrar-atendimento"
       >
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-lg">
-            <Stethoscope className="h-5 w-5 text-emerald-600 shrink-0" />
-            {posRegistro ? 'Atendimento registrado com sucesso' : 'Registrar Atendimento'}
-          </DialogTitle>
-          <DialogDescription className="text-xs sm:text-sm">
-            {patient?.nome} • {profissionalNome || 'Profissional responsável'}
-            {profissionalCro ? ` (${profissionalCro})` : ''}
-            {consultaVinculada ? ` • Vinculado à consulta de ${consultaVinculada.hora || ''}` : ''}
-          </DialogDescription>
-        </DialogHeader>
+        <div className="px-4 sm:px-6 pt-[max(0.875rem,env(safe-area-inset-top))] pb-3 border-b border-border/80 bg-card shrink-0">
+          <SheetHeader className="text-left pr-10 space-y-0.5">
+            <SheetTitle className="flex items-center gap-2 text-base sm:text-lg font-bold">
+              <Stethoscope className="h-5 w-5 text-emerald-600 shrink-0" />
+              <span>
+                {posRegistro ? 'Atendimento registrado com sucesso' : 'Registrar Sessão / Atendimento Unificado'}
+              </span>
+            </SheetTitle>
+            <SheetDescription className="text-xs sm:text-sm">
+              {patient?.nome} • {profissionalNome || 'Profissional responsável'}
+              {profissionalCro ? ` (${profissionalCro})` : ''}
+              {consultaVinculada ? ` • Consulta ${consultaVinculada.hora || ''}` : ''}
+              {sessoesAcumuladasAtendimento.length > 0 && !posRegistro
+                ? ` • ${sessoesAcumuladasAtendimento.length} sessão(ões) já incluída(s) neste atendimento`
+                : ''}
+            </SheetDescription>
+          </SheetHeader>
+          {rascunhoRestaurado && !posRegistro && (
+            <div className="mt-2 rounded-lg border border-blue-500/30 bg-blue-500/10 px-2.5 py-1.5 text-[11px] text-blue-800 dark:text-blue-200 flex items-center justify-between gap-2">
+              <span>Rascunho de atendimento restaurado automaticamente.</span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (patient?.id) sessionStorage.removeItem(`atendimento_rascunho_v450_${patient.id}`);
+                  setRascunhoRestaurado(false);
+                }}
+                className="min-h-0 underline font-semibold"
+              >
+                Descartar aviso
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-4 sm:px-6 py-4">
 
         {posRegistro ? (
           <div className="space-y-4 py-2" data-testid="tela-pos-registro-atendimento">
@@ -902,13 +1062,37 @@ export const RegistrarAtendimentoModal: React.FC<RegistrarAtendimentoModalProps>
                 >
                   <FileSignature className="h-4 w-4 mr-2.5 shrink-0" />
                   <div>
-                    <div className="text-sm font-semibold">Revisar, emitir e assinar ciência</div>
+                    <div className="text-sm font-semibold">
+                      Emitir e assinar atendimento ({posRegistro.procedimentosRealizados.length}{' '}
+                      {posRegistro.procedimentosRealizados.length === 1 ? 'item' : 'itens'})
+                    </div>
                     <div className="text-[11px] opacity-90 font-normal">
-                      Registro de Atendimento e Ciência (MOD-28)
+                      Documento único MOD-28 — Assinar agora ou enviar link
                     </div>
                   </div>
                 </Button>
               )}
+
+              <Button
+                type="button"
+                variant="outline"
+                className="h-auto py-3 px-4 justify-start text-left border-emerald-500/40"
+                onClick={() => {
+                  setPosRegistro(null);
+                  setSelecoesPlano({});
+                  setExtras([]);
+                  setEvolucaoClinica('');
+                }}
+                data-testid="btn-pos-atendimento-adicionar-outro"
+              >
+                <Plus className="h-4 w-4 mr-2.5 text-emerald-600 shrink-0" />
+                <div>
+                  <div className="text-sm font-semibold">Registrar outro procedimento neste atendimento</div>
+                  <div className="text-[11px] text-muted-foreground font-normal">
+                    Agrupa no mesmo documento de ciência (sem assinatura duplicada)
+                  </div>
+                </div>
+              </Button>
 
               {onAbrirOrientacoesPos && (
                 <Button
@@ -1290,7 +1474,7 @@ export const RegistrarAtendimentoModal: React.FC<RegistrarAtendimentoModalProps>
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <Label className="text-xs">Orientações fornecidas ao paciente</Label>
                   <Input
@@ -1301,11 +1485,20 @@ export const RegistrarAtendimentoModal: React.FC<RegistrarAtendimentoModalProps>
                   />
                 </div>
                 <div>
-                  <Label className="text-xs">Próximo atendimento / etapa prevista</Label>
+                  <Label className="text-xs">Próximos passos clínicos</Label>
+                  <Input
+                    value={proximosPassos}
+                    onChange={(e) => setProximosPassos(e.target.value)}
+                    placeholder="Ex: Sessão de polimento e acabamento final"
+                    className="h-9 text-sm mt-1"
+                  />
+                </div>
+                <div>
+                  <Label className="text-xs">Retorno previsto</Label>
                   <Input
                     value={proximoAtendimento}
                     onChange={(e) => setProximoAtendimento(e.target.value)}
-                    placeholder="Ex: Retorno em 15 dias para polimento"
+                    placeholder="Ex: 15 dias / 20/12/2026"
                     className="h-9 text-sm mt-1"
                   />
                 </div>
@@ -1437,15 +1630,31 @@ export const RegistrarAtendimentoModal: React.FC<RegistrarAtendimentoModalProps>
               </label>
             )}
 
-            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-3 border-t">
-              <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-                Cancelar
+            </div>
+          )}
+        </div>
+
+        {/* Rodapé fixo do Drawer de Atendimento */}
+        {!posRegistro && (
+          <div className="px-4 sm:px-6 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-border/80 bg-card shrink-0 flex flex-wrap items-center justify-between gap-2">
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} className="h-10 min-h-0">
+              Cancelar
+            </Button>
+            <div className="flex items-center gap-2 flex-wrap">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleSalvarRascunho}
+                data-testid="btn-salvar-rascunho-atendimento"
+                className="h-10 min-h-0 text-xs sm:text-sm"
+              >
+                Salvar rascunho
               </Button>
               <Button
                 type="button"
                 disabled={salvando}
                 onClick={handleSalvarAtendimento}
-                className="bg-emerald-600 hover:bg-emerald-700 text-white"
+                className="h-10 min-h-0 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
                 data-testid="btn-salvar-registrar-atendimento"
               >
                 {salvando ? (
@@ -1456,15 +1665,15 @@ export const RegistrarAtendimentoModal: React.FC<RegistrarAtendimentoModalProps>
                 ) : (
                   <>
                     <CheckCircle2 className="h-4 w-4 mr-2" />
-                    Salvar atendimento
+                    Salvar sessão / atendimento
                   </>
                 )}
               </Button>
             </div>
           </div>
         )}
-      </DialogContent>
-    </Dialog>
+      </SheetContent>
+    </Sheet>
   );
 };
 

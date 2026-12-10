@@ -26,12 +26,14 @@ export type TipoValorProcedimento =
   | 'nao_informado'
   | 'gratuito'
   | 'contratado'
-  | 'adicional_cobrado';
+  | 'adicional_cobrado'
+  | 'incluido_tratamento';
 
 export type OrigemProcedimentoClinico =
   | 'orcamento_aprovado'
   | 'ficha_clinica'
   | 'prontuario_adicional'
+  | 'adicional_atendimento'
   | 'pre_existente'
   | 'manutencao';
 
@@ -112,6 +114,7 @@ export interface ProcedimentoTratamento {
   item_orcamento_index?: number | null;
   quantidade: number;
   quantidade_realizada?: number;
+  sessoes_estimadas?: number | null;
   valor_aprovado?: number | null;
   elementos_dentarios?: string[];
   regiao?: string | null;
@@ -138,6 +141,7 @@ export interface SessaoTratamento {
   clinica_id: string;
   paciente_id: string;
   prontuario_id?: string | null;
+  atendimento_grupo_id?: string | null;
   etapa_id?: string | null;
   etapas_executadas?: Array<{ etapa_id: string; titulo: string; status_apos: StatusEtapaProcedimento }>;
   procedimentos_realizados_detalhes?: Array<{
@@ -166,10 +170,12 @@ export interface SessaoTratamento {
   condutas?: string | null;
   orientacoes_fornecidas?: string | null;
   observacoes_clinicas?: string | null;
+  proximos_passos?: string | null;
   proximo_atendimento?: string | null;
   documento_ciencia_id?: string | null;
   modalidade_assinatura?: 'individual_etapa' | 'consolidada_sessao' | null;
   status_assinatura_doc?: string;
+  justificativa_assinatura_indisponivel?: string | null;
   status: StatusSessaoTratamento;
   justificativa_cancelamento?: string | null;
   consulta_id?: string | null;

@@ -84,6 +84,8 @@ import type { Paciente, Prontuario } from '@/types';
 export interface ReferenciasClinicasDocumento {
   prontuarioId?: string | null;
   sessaoId?: string | null;
+  sessoesIds?: string[];
+  atendimentoGrupoId?: string | null;
   tratamentoProcedimentoId?: string | null;
   etapaId?: string | null;
   orcamentoId?: string | null;
@@ -741,7 +743,16 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
         versao: documentoAtual?.versao || 1,
         documentoAnteriorId: documentoAtual?.documentoAnteriorId || null,
         prontuarioId: referenciasClinicas?.prontuarioId ?? prontuarioVinculado?.id ?? documentoAtual?.prontuarioId ?? null,
-        sessaoId: referenciasClinicas?.sessaoId ?? documentoAtual?.sessaoId ?? null,
+        sessaoId: referenciasClinicas?.sessaoId ?? referenciasClinicas?.sessoesIds?.[0] ?? documentoAtual?.sessaoId ?? null,
+        sessoesIds: Array.from(
+          new Set([
+            ...(referenciasClinicas?.sessoesIds || []),
+            ...(documentoAtual?.sessoesIds || []),
+            ...(referenciasClinicas?.sessaoId ? [referenciasClinicas.sessaoId] : []),
+            ...(documentoAtual?.sessaoId ? [documentoAtual.sessaoId] : []),
+          ])
+        ),
+        atendimentoGrupoId: referenciasClinicas?.atendimentoGrupoId ?? documentoAtual?.atendimentoGrupoId ?? null,
         tratamentoProcedimentoId: referenciasClinicas?.tratamentoProcedimentoId ?? documentoAtual?.tratamentoProcedimentoId ?? null,
         etapaId: referenciasClinicas?.etapaId ?? documentoAtual?.etapaId ?? null,
         orcamentoId: referenciasClinicas?.orcamentoId ?? documentoAtual?.orcamentoId ?? null,
@@ -759,18 +770,25 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
   };
 
   const sincronizarReferenciasAssinatura = async (doc: DocumentoClinicoCentral) => {
-    const sessaoId = doc.sessaoId || referenciasClinicas?.sessaoId;
+    const todasSessoesIds = Array.from(
+      new Set([
+        ...(doc.sessoesIds || []),
+        ...(referenciasClinicas?.sessoesIds || []),
+        ...(doc.sessaoId ? [doc.sessaoId] : []),
+        ...(referenciasClinicas?.sessaoId ? [referenciasClinicas.sessaoId] : []),
+      ].filter(Boolean))
+    );
     const prontId = doc.prontuarioId || referenciasClinicas?.prontuarioId || prontuarioVinculado?.id;
     const statusMap =
       doc.status === 'concluido'
-        ? 'assinado'
+        ? 'ciencia_assinada'
         : doc.status === 'recusa_registrada'
           ? 'recusa_registrada'
           : doc.status === 'assinatura_paciente_pendente'
-            ? 'aguardando_paciente'
-            : 'pendente';
+            ? 'aguardando_assinatura'
+            : 'documento_nao_emitido';
 
-    if (sessaoId) {
+    if (todasSessoesIds.length > 0) {
       try {
         await (supabase as any)
           .from('tratamento_sessoes')
@@ -779,9 +797,9 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
             modalidade_assinatura: doc.modalidadeCiencia || referenciasClinicas?.modalidadeCiencia || 'consolidada_sessao',
             status_assinatura_doc: statusMap,
           })
-          .eq('id', sessaoId);
+          .in('id', todasSessoesIds);
       } catch (e) {
-        console.warn('[CentralDoc] Falha não bloqueante ao vincular ciência na sessão:', e);
+        console.warn('[CentralDoc] Falha não bloqueante ao vincular ciência nas sessões:', e);
       }
     }
     if (prontId) {

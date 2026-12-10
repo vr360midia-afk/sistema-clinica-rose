@@ -173,6 +173,8 @@ export interface DocumentoClinicoCentral {
   retencaoMinimaAte?: string | null;
   prontuarioId?: string | null;
   sessaoId?: string | null;
+  sessoesIds?: string[];
+  atendimentoGrupoId?: string | null;
   tratamentoProcedimentoId?: string | null;
   etapaId?: string | null;
   orcamentoId?: string | null;
@@ -847,14 +849,20 @@ Plano de acompanhamento: {{plano_acompanhamento}}`,
     palavrasChave: ['atendimento', 'sessão', 'etapa', 'ciência', 'procedimentos realizados', 'acompanhamento'],
     corpoTemplate: `Data do atendimento: {{data_procedimento}}
 Modalidade de ciência: {{modalidade_atendimento}}
-Procedimentos efetivamente realizados nesta sessão: {{procedimentos_realizados}}
+Procedimentos e sessões efetivamente realizados neste atendimento:
+{{procedimentos_realizados}}
+
 Etapas executadas: {{etapas_executadas}}
 Elementos dentários / região tratada: {{regiao_tratada}}
-Informações pertinentes ao atendimento: {{informacoes_atendimento}}
-Orientações efetivamente fornecidas: {{orientacoes_fornecidas}}
+Evoluções clínicas e informações pertinentes:
+{{informacoes_atendimento}}
+
+Orientações efetivamente fornecidas:
+{{orientacoes_fornecidas}}
+
 Próximo atendimento previsto: {{data_retorno}}
 
-Nota legal e ética: Este documento registra exclusivamente a ciência do atendimento e dos procedimentos efetivamente realizados nesta data. Não substitui o Termo de Consentimento Livre e Esclarecido (TCLE) obtido previamente, não implica renúncia de direitos, isenção de responsabilidade profissional, garantia automática de resultado, declaração automática de satisfação ou ausência presumida de intercorrências.`,
+Nota legal e ética: Este documento registra exclusivamente a ciência do atendimento e dos procedimentos/sessões efetivamente realizados nesta data. Uma única assinatura aplica-se exclusivamente às sessões e procedimentos expressamente descritos nesta versão imutável. Não substitui o Termo de Consentimento Livre e Esclarecido (TCLE) obtido previamente, autorização de uso de imagem ou demais documentos específicos exigíveis, não implica renúncia de direitos, isenção de responsabilidade profissional, garantia automática de resultado, declaração automática de satisfação ou ausência presumida de intercorrências.`,
     blocoDeclaracao:
       'Declaro ciência de que compareci ao atendimento odontológico nesta data e de que foram realizados os procedimentos e etapas descritos acima, recebendo as orientações correspondentes. Esta manifestação refere-se exclusivamente a este atendimento, sem renúncia a quaisquer direitos legais.',
     camposVariaveis: [

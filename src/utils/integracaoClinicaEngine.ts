@@ -234,9 +234,10 @@ export function agruparPorPlanosDeTratamento(
 
 export const LABELS_TIPO_VALOR: Record<TipoValorProcedimento, string> = {
   nao_informado: 'Valor não informado',
-  gratuito: 'Procedimento gratuito',
+  gratuito: 'Sem cobrança / cortesia',
   contratado: 'Contratado',
   adicional_cobrado: 'Adicional com cobrança',
+  incluido_tratamento: 'Incluído no tratamento',
 };
 
 export const LABELS_STATUS_PROCEDIMENTO: Record<StatusProcedimentoTratamento, string> = {

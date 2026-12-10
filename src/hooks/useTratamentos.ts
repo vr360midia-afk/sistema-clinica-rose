@@ -219,6 +219,7 @@ export function useTratamentos(pacienteId?: string) {
     status?: StatusProcedimentoTratamento;
     profissional_responsavel_nome?: string | null;
     observacoes?: string | null;
+    sessoes_estimadas?: number | null;
     etapas?: EtapaProcedimento[];
     condicao_lente_restauracao?: CondicaoLenteRestauracao | null;
   }) => {
@@ -261,6 +262,33 @@ export function useTratamentos(pacienteId?: string) {
     return sessao;
   };
 
+  const atualizarPlanejamento = async (
+    procedimentoId: string,
+    dados: Parameters<typeof tratamentoService.atualizarPlanejamentoProcedimento>[1]
+  ) => {
+    if (!user?.id) throw new Error('Usuário não autenticado');
+    const updated = await tratamentoService.atualizarPlanejamentoProcedimento(
+      procedimentoId,
+      dados,
+      user.id,
+      user.user_metadata?.nome || user.email?.split('@')[0] || 'Profissional'
+    );
+    await carregar(true);
+    return updated;
+  };
+
+  const registrarAssinaturaIndisponivel = async (sessaoId: string, justificativa: string) => {
+    if (!user?.id) throw new Error('Usuário não autenticado');
+    await tratamentoService.registrarAssinaturaIndisponivelSessao(
+      sessaoId,
+      justificativa,
+      user.id,
+      user.user_metadata?.nome || user.email?.split('@')[0] || 'Profissional'
+    );
+    await carregar(true);
+    toast.success('Justificativa de assinatura indisponível registrada.');
+  };
+
   return {
     procedimentos,
     isLoading,
@@ -269,7 +297,9 @@ export function useTratamentos(pacienteId?: string) {
     sincronizarOrcamento,
     criarProcedimentoClinico,
     atualizarEtapas,
+    atualizarPlanejamento,
     registrarSessaoAtendimento,
+    registrarAssinaturaIndisponivel,
     atualizarStatusProcedimento,
     adicionarSessao,
     reagendarSessao,

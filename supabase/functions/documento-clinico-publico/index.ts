@@ -442,6 +442,42 @@ serve(async (req) => {
         );
       }
 
+      // V4.5.0: Sincroniza automaticamente todas as sessões vinculadas ao documento unificado assinado remotamente
+      try {
+        const sessoesIds = Array.from(
+          new Set([
+            ...(Array.isArray(updated.sessoes_ids) ? updated.sessoes_ids : []),
+            ...(updated.sessao_id ? [updated.sessao_id] : []),
+          ].filter(Boolean))
+        );
+        if (sessoesIds.length > 0) {
+          await supabase
+            .from("tratamento_sessoes")
+            .update({
+              documento_ciencia_id: updated.id,
+              status_assinatura_doc: "ciencia_assinada",
+              atualizado_em: nowIso,
+            })
+            .in("id", sessoesIds);
+        } else {
+          await supabase
+            .from("tratamento_sessoes")
+            .update({
+              status_assinatura_doc: "ciencia_assinada",
+              atualizado_em: nowIso,
+            })
+            .eq("documento_ciencia_id", updated.id);
+        }
+        if (updated.prontuario_id) {
+          await supabase
+            .from("prontuarios")
+            .update({ documento_ciencia_id: updated.id })
+            .eq("id", updated.prontuario_id);
+        }
+      } catch (syncErr) {
+        console.warn("[documento-clinico-publico] Sincronização não bloqueante de sessões:", syncErr);
+      }
+
       return json({
         ok: true,
         jaAssinado: false,

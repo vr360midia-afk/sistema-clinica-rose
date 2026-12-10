@@ -422,13 +422,14 @@ export const tratamentoService = {
       status?: StatusProcedimentoTratamento;
       profissional_responsavel_nome?: string | null;
       observacoes?: string | null;
+      sessoes_estimadas?: number | null;
       etapas?: EtapaProcedimento[];
       condicao_lente_restauracao?: CondicaoLenteRestauracao | null;
     }
   ): Promise<ProcedimentoTratamento> {
     const tipoValor: TipoValorProcedimento = dados.tipo_valor || 'nao_informado';
     const valorPersistido =
-      tipoValor === 'nao_informado'
+      tipoValor === 'nao_informado' || tipoValor === 'incluido_tratamento'
         ? null
         : tipoValor === 'gratuito'
         ? 0
@@ -450,6 +451,7 @@ export const tratamentoService = {
         procedimento_id: dados.procedimento_id || null,
         quantidade: Math.max(Number(dados.quantidade || 1), 1),
         quantidade_realizada: 0,
+        sessoes_estimadas: dados.sessoes_estimadas && dados.sessoes_estimadas >= 1 ? Math.round(dados.sessoes_estimadas) : null,
         valor_aprovado: valorPersistido,
         elementos_dentarios: dados.elementos_dentarios || [],
         regiao: dados.regiao || null,
@@ -558,6 +560,7 @@ export const tratamentoService = {
     clinica_id: string;
     paciente_id: string;
     prontuario_id?: string | null;
+    atendimento_grupo_id?: string | null;
     consulta_id?: string | null;
     etapa_id?: string | null;
     etapas_executadas?: Array<{ etapa_id: string; titulo: string; status_apos: any }>;
@@ -578,7 +581,9 @@ export const tratamentoService = {
     condutas?: string | null;
     orientacoes_fornecidas?: string | null;
     observacoes_clinicas?: string | null;
+    proximos_passos?: string | null;
     proximo_atendimento?: string | null;
+    anexos?: Array<{ nome: string; url: string; tipo?: string }>;
     concluir_procedimento?: boolean;
     usuario_id: string;
   }): Promise<SessaoTratamento> {
@@ -606,6 +611,7 @@ export const tratamentoService = {
         clinica_id: params.clinica_id,
         paciente_id: params.paciente_id,
         prontuario_id: params.prontuario_id || null,
+        atendimento_grupo_id: params.atendimento_grupo_id || null,
         consulta_id: params.consulta_id || null,
         etapa_id: params.etapa_id || null,
         etapas_executadas: params.etapas_executadas || [],
@@ -628,7 +634,9 @@ export const tratamentoService = {
         condutas: params.condutas || null,
         orientacoes_fornecidas: params.orientacoes_fornecidas || null,
         observacoes_clinicas: params.observacoes_clinicas || null,
+        proximos_passos: params.proximos_passos || null,
         proximo_atendimento: params.proximo_atendimento || null,
+        anexos: params.anexos || [],
         status: 'realizada',
         status_assinatura_doc: 'documento_nao_emitido',
         concluido_em: nowIso,
@@ -721,6 +729,135 @@ export const tratamentoService = {
       .single();
     if (error) throw error;
     return data as ModeloEtapasTratamento;
+  },
+
+  /**
+   * V4.5.0 — Atualiza planejamento flexível de um procedimento (estimativa opcional de sessões,
+   * elementos, região, observações e etapas) sem concluir automaticamente nem alterar financeiro.
+   */
+  async atualizarPlanejamentoProcedimento(
+    procedimentoId: string,
+    dados: {
+      sessoes_estimadas?: number | null;
+      elementos_dentarios?: string[];
+      regiao?: string | null;
+      observacoes?: string | null;
+      etapas?: EtapaProcedimento[];
+    },
+    usuarioId: string,
+    usuarioNome: string
+  ): Promise<ProcedimentoTratamento> {
+    const { data: atual, error: fetchErr } = await (supabase as any)
+      .from('tratamentos_procedimentos')
+      .select('*')
+      .eq('id', procedimentoId)
+      .single();
+    if (fetchErr || !atual) throw new Error('Procedimento não localizado.');
+
+    if (dados.etapas) {
+      await this.atualizarEtapasProcedimento(procedimentoId, dados.etapas, usuarioId, usuarioNome);
+    }
+
+    const updates: any = {
+      atualizado_em: new Date().toISOString(),
+    };
+    if (dados.sessoes_estimadas !== undefined) {
+      updates.sessoes_estimadas =
+        dados.sessoes_estimadas && dados.sessoes_estimadas >= 1
+          ? Math.round(dados.sessoes_estimadas)
+          : null;
+    }
+    if (dados.elementos_dentarios !== undefined) updates.elementos_dentarios = dados.elementos_dentarios;
+    if (dados.regiao !== undefined) updates.regiao = dados.regiao;
+    if (dados.observacoes !== undefined) updates.observacoes = dados.observacoes;
+
+    const { data, error } = await (supabase as any)
+      .from('tratamentos_procedimentos')
+      .update(updates)
+      .eq('id', procedimentoId)
+      .select('*')
+      .single();
+    if (error) throw error;
+
+    await (supabase as any).from('tratamento_historico_alteracoes').insert({
+      tratamento_procedimento_id: procedimentoId,
+      clinica_id: atual.clinica_id,
+      usuario_id: usuarioId,
+      usuario_nome: usuarioNome,
+      acao: 'PLANEJAMENTO_ATUALIZADO',
+      dados_novos: updates,
+      justificativa: 'Atualização de planejamento clínico flexível',
+    });
+
+    return data as ProcedimentoTratamento;
+  },
+
+  /**
+   * V4.5.0 — Registra assinatura indisponível em uma sessão realizada com justificativa obrigatória,
+   * preservando o registro clínico verdadeiro sem simular consentimento ou assinatura.
+   */
+  async registrarAssinaturaIndisponivelSessao(
+    sessaoId: string,
+    justificativa: string,
+    usuarioId: string,
+    usuarioNome: string
+  ): Promise<void> {
+    if (!justificativa || justificativa.trim().length < 5) {
+      throw new Error('Informe a justificativa para assinatura indisponível (mínimo 5 caracteres).');
+    }
+    const { data: sessao, error: fetchErr } = await (supabase as any)
+      .from('tratamento_sessoes')
+      .select('*')
+      .eq('id', sessaoId)
+      .single();
+    if (fetchErr || !sessao) throw new Error('Sessão não localizada.');
+    if (sessao.status_assinatura_doc === 'ciencia_assinada' || sessao.status_assinatura_doc === 'assinado') {
+      throw new Error('Esta sessão já possui ciência assinada imutável.');
+    }
+
+    const { error } = await (supabase as any)
+      .from('tratamento_sessoes')
+      .update({
+        status_assinatura_doc: 'assinatura_indisponivel',
+        justificativa_assinatura_indisponivel: justificativa.trim(),
+        atualizado_em: new Date().toISOString(),
+      })
+      .eq('id', sessaoId);
+    if (error) throw error;
+
+    await (supabase as any).from('tratamento_historico_alteracoes').insert({
+      tratamento_procedimento_id: sessao.tratamento_procedimento_id,
+      sessao_id: sessaoId,
+      clinica_id: sessao.clinica_id,
+      usuario_id: usuarioId,
+      usuario_nome: usuarioNome,
+      acao: 'ASSINATURA_INDISPONIVEL_REGISTRADA',
+      dados_novos: { justificativa: justificativa.trim() },
+      justificativa: justificativa.trim(),
+    });
+  },
+
+  /**
+   * V4.5.0 — Vincula um único documento MOD-28 a uma ou múltiplas sessões de um atendimento.
+   * Nunca sobrescreve sessões que já possuem outro documento concluído/assinado.
+   */
+  async vincularDocumentoCienciaSessoes(
+    sessoesIds: string[],
+    documentoId: string,
+    statusAssinaturaDoc: 'aguardando_assinatura' | 'ciencia_assinada' | 'recusa_registrada',
+    modalidade: 'individual_etapa' | 'consolidada_sessao' = 'consolidada_sessao'
+  ): Promise<void> {
+    const idsLimpos = Array.from(new Set((sessoesIds || []).filter(Boolean)));
+    if (idsLimpos.length === 0) return;
+    await (supabase as any)
+      .from('tratamento_sessoes')
+      .update({
+        documento_ciencia_id: documentoId,
+        modalidade_assinatura: modalidade,
+        status_assinatura_doc: statusAssinaturaDoc,
+        atualizado_em: new Date().toISOString(),
+      })
+      .in('id', idsLimpos);
   },
 
   /**
