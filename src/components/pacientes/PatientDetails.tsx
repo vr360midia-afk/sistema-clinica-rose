@@ -85,72 +85,72 @@ const MODULOS_PACIENTE: SecaoPacienteItem[] = [
   {
     id: 'personal',
     label: 'Dados pessoais',
-    descricao: 'Cadastro, contatos, documentos e endereço do paciente',
+    descricao: 'Cadastro, contatos e endereço do paciente',
     Icon: User,
-    accentClass: 'bg-sky-500/12 text-sky-600 dark:text-sky-400',
+    accentClass: 'bg-sky-500/15 text-sky-600 dark:text-sky-400',
   },
   {
     id: 'tratamentos',
     label: 'Ficha clínica',
-    descricao: 'Etapas do tratamento e acompanhamento clínico',
+    descricao: 'Etapas do tratamento e acompanhamento',
     Icon: Activity,
-    accentClass: 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400',
+    accentClass: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400',
   },
   {
     id: 'orcamentos',
     label: 'Orçamentos',
-    descricao: 'Propostas comerciais, aprovações e condições',
+    descricao: 'Propostas comerciais e formas de pagamento',
     Icon: ListChecks,
-    accentClass: 'bg-violet-500/12 text-violet-600 dark:text-violet-400',
+    accentClass: 'bg-violet-500/15 text-violet-600 dark:text-violet-400',
   },
   {
     id: 'contratos',
     label: 'Contratos',
-    descricao: 'Contratos emitidos, assinaturas digitais e PDFs',
+    descricao: 'Emissão, assinaturas digitais e PDFs',
     Icon: FileSignature,
-    accentClass: 'bg-primary/12 text-primary',
+    accentClass: 'bg-primary/15 text-primary',
   },
   {
     id: 'financial',
     label: 'Financeiro',
-    descricao: 'Recebimentos, parcelas, saldo e histórico financeiro',
+    descricao: 'Recebimentos, parcelas e saldo financeiro',
     Icon: DollarSign,
-    accentClass: 'bg-teal-500/12 text-teal-600 dark:text-teal-400',
+    accentClass: 'bg-teal-500/15 text-teal-600 dark:text-teal-400',
   },
   {
     id: 'records',
     label: 'Prontuários',
-    descricao: 'Evoluções clínicas, atendimentos e odontograma',
+    descricao: 'Evoluções clínicas, consultas e odontograma',
     Icon: FileText,
-    accentClass: 'bg-blue-500/12 text-blue-600 dark:text-blue-400',
+    accentClass: 'bg-blue-500/15 text-blue-600 dark:text-blue-400',
   },
   {
     id: 'central_clinica',
     label: 'Central clínica',
-    descricao: 'TCLEs, orientações pós-procedimento, termos e evoluções',
+    descricao: 'TCLEs, orientações pós-proc. e termos',
     Icon: BookOpen,
     accentClass: 'bg-amber-500/15 text-amber-700 dark:text-amber-400',
   },
   {
     id: 'anamnesis',
     label: 'Anamneses',
-    descricao: 'Questionários de saúde, alergias e histórico médico',
+    descricao: 'Questionários de saúde e histórico médico',
     Icon: ClipboardList,
-    accentClass: 'bg-indigo-500/12 text-indigo-600 dark:text-indigo-400',
+    accentClass: 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-400',
   },
   {
     id: 'documents',
     label: 'Documentos e fotos',
-    descricao: 'Arquivos, exames, radiografias e fotografias clínicas',
+    descricao: 'Exames, radiografias e fotos clínicas',
     Icon: FolderOpen,
-    accentClass: 'bg-orange-500/12 text-orange-600 dark:text-orange-400',
+    accentClass: 'bg-orange-500/15 text-orange-600 dark:text-orange-400',
   },
   {
     id: 'clinicos',
     label: 'Histórico e receitas',
-    descricao: 'Receitas, atestados e comprovantes emitidos',
+    descricao: 'Receitas, atestados e comprovantes',
     Icon: Clock,
-    accentClass: 'bg-rose-500/12 text-rose-600 dark:text-rose-400',
+    accentClass: 'bg-rose-500/15 text-rose-600 dark:text-rose-400',
   },
 ];
 
@@ -464,10 +464,10 @@ const PatientDetails = ({ patient, onClose, onEdit, onSchedule, onAddProcediment
                     'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50',
                     // Mobile (< 768px): cartões compactos 88–96px, ícone + título centralizados, sem descrição
                     'h-[92px] p-3 flex flex-col items-center justify-center text-center gap-2',
-                    // Tablet (768–1023px): intermediário elegante
-                    'md:h-[126px] md:p-4 md:items-start md:justify-between md:text-left md:gap-2.5',
-                    // Desktop (>= 1024px): cartões elegantes 142px, ícones 28–32px, títulos 17–18px + descrição curta
-                    'lg:h-[144px] lg:p-5 lg:gap-3'
+                    // Tablet (768–1023px): intermediário elegante sem corte de descrição
+                    'md:h-[132px] md:p-4 md:items-start md:justify-between md:text-left md:gap-2',
+                    // Desktop (>= 1024px): cartões elegantes 144px, ícones 28–32px, títulos 17–18px + descrição curta
+                    'lg:h-[144px] lg:p-5 lg:gap-2.5'
                   )}
                 >
                   <div
