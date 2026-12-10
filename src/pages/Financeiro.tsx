@@ -70,6 +70,9 @@ const Financeiro = () => {
 
   const [showTransactionForm, setShowTransactionForm] = useState(false);
   const [tipoInicialTransacao, setTipoInicialTransacao] = useState<'receita' | 'despesa'>('receita');
+  const [operacaoInicialTransacao, setOperacaoInicialTransacao] = useState<
+    'recebimento' | 'despesa' | 'conta_a_receber' | 'transferencia' | 'escolher' | undefined
+  >(undefined);
   const [editingTransacao, setEditingTransacao] = useState<any | null>(null);
   const [showModalReceber, setShowModalReceber] = useState(false);
   const [transacaoParaReceber, setTransacaoParaReceber] = useState<Transacao | null>(null);
@@ -484,6 +487,7 @@ const Financeiro = () => {
                 onClick={() => {
                   setEditingTransacao(null);
                   setTipoInicialTransacao('despesa');
+                  setOperacaoInicialTransacao('despesa');
                   setShowTransactionForm(true);
                 }}
                 variant="outline"
@@ -512,11 +516,12 @@ const Financeiro = () => {
               actions={[
                 {
                   id: 'nova-receita',
-                  label: 'Nova receita',
+                  label: 'Nova transação',
                   icon: <Plus className="h-4 w-4 text-emerald-600" />,
                   onClick: () => {
                     setEditingTransacao(null);
                     setTipoInicialTransacao('receita');
+                    setOperacaoInicialTransacao('escolher');
                     setShowTransactionForm(true);
                   },
                 },
@@ -603,6 +608,7 @@ const Financeiro = () => {
               onClick={() => {
                 setEditingTransacao(null);
                 setTipoInicialTransacao('despesa');
+                setOperacaoInicialTransacao('despesa');
                 setShowTransactionForm(true);
               }}
               className="bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs h-9 gap-1.5 shadow-sm"
@@ -615,13 +621,15 @@ const Financeiro = () => {
               onClick={() => { 
                 setEditingTransacao(null); 
                 setTipoInicialTransacao('receita');
+                setOperacaoInicialTransacao('escolher');
                 setShowTransactionForm(true); 
               }} 
               variant="outline"
               className="text-xs h-9 gap-1.5 shadow-sm"
+              data-testid="btn-nova-transacao-financeiro"
             >
               <Plus className="h-4 w-4" />
-              Nova Receita
+              Nova Transação
             </Button>
             </div>
           </div>
@@ -1530,13 +1538,16 @@ const Financeiro = () => {
           onClose={() => {
             setShowTransactionForm(false);
             setEditingTransacao(null);
+            setOperacaoInicialTransacao(undefined);
           }}
           onSave={() => {
             setShowTransactionForm(false);
             setEditingTransacao(null);
+            setOperacaoInicialTransacao(undefined);
           }}
           transacao={editingTransacao}
           tipoInicial={tipoInicialTransacao}
+          operacaoInicial={operacaoInicialTransacao}
         />
 
         {/* Modal Rápido de Recebimento PIX / Baixa Direta */}
