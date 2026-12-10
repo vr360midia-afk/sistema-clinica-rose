@@ -177,6 +177,8 @@ CREATE TABLE IF NOT EXISTS public.tratamento_modelos_etapas (
 
 ALTER TABLE public.tratamento_modelos_etapas ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.tratamento_modelos_etapas FROM anon;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.tratamento_modelos_etapas TO authenticated;
+GRANT ALL ON public.tratamento_modelos_etapas TO service_role;
 
 DROP POLICY IF EXISTS "trat_modelos_etapas_select" ON public.tratamento_modelos_etapas;
 CREATE POLICY "trat_modelos_etapas_select" ON public.tratamento_modelos_etapas

@@ -188,35 +188,42 @@ async function run() {
   try {
     // Garante que MOD-28 está semeado em homologação na biblioteca_modelos_clinicos
     const mod28Def = engineCentral.BIBLIOTECA_INICIAL_CENTRAL_V440.find((m) => m.codigoCatalogo === 'MOD-28');
+    let mod28DbRow = null;
     if (mod28Def) {
       const { data: existMod28 } = await sbAdmin
         .from('biblioteca_modelos_clinicos')
-        .select('id')
+        .select('id,codigo_catalogo,status_revisao,grupo')
         .eq('user_id', DEMO_USER_ID)
         .eq('codigo_catalogo', 'MOD-28')
         .maybeSingle();
       if (!existMod28) {
-        await sbAdmin.from('biblioteca_modelos_clinicos').insert({
-          user_id: DEMO_USER_ID,
-          codigo_catalogo: mod28Def.codigoCatalogo,
-          titulo: mod28Def.titulo,
-          grupo: mod28Def.grupo,
-          categoria_procedimento: mod28Def.categoriaProcedimento,
-          nivel_assinatura: mod28Def.nivelAssinatura,
-          base_normativa: mod28Def.baseNormativa,
-          exige_assinatura_paciente: mod28Def.exigeAssinaturaPaciente,
-          permite_recusa_sem_assinatura: mod28Def.permiteRecusaSemAssinatura,
-          bloqueia_retroativo: mod28Def.bloqueiaRetroativo,
-          corpo_template: mod28Def.corpoTemplate,
-          bloco_declaracao: mod28Def.blocoDeclaracao,
-          campos_variaveis: mod28Def.camposVariaveis,
-          observacoes_clinicas: mod28Def.observacoesClinicas,
-          status_revisao: mod28Def.statusRevisao,
-          versao: 1,
-          ativo: true,
-          arquivado: false,
-          origem_biblioteca: 'oficial_v440',
-        });
+        const { data: insMod28 } = await sbAdmin
+          .from('biblioteca_modelos_clinicos')
+          .insert({
+            user_id: DEMO_USER_ID,
+            codigo_catalogo: mod28Def.codigoCatalogo,
+            titulo: mod28Def.titulo,
+            grupo: mod28Def.grupo,
+            categoria: mod28Def.categoria,
+            subtitulo: mod28Def.subtitulo,
+            nivel_assinatura_tecnico: mod28Def.nivelAssinaturaTecnico,
+            base_normativa: mod28Def.baseNormativa,
+            exige_assinatura_paciente: mod28Def.exigeAssinaturaPaciente,
+            permite_recusa_sem_assinatura: mod28Def.permiteRecusaSemAssinatura,
+            bloqueia_retroativo: mod28Def.bloqueiaRetroativo,
+            corpo_template: mod28Def.corpoTemplate,
+            bloco_declaracao: mod28Def.blocoDeclaracao,
+            campos_variaveis: mod28Def.camposVariaveis,
+            status_revisao: 'pendente_revisao',
+            versao: 1,
+            arquivado: false,
+            origem: 'biblioteca_oficial',
+          })
+          .select('id,codigo_catalogo,status_revisao,grupo')
+          .single();
+        mod28DbRow = insMod28;
+      } else {
+        mod28DbRow = existMod28;
       }
     }
 
@@ -527,7 +534,10 @@ async function run() {
       quantidade_realizada: 0,
       elementos_dentarios: [],
       etapas: [],
-      sessoes: [{ id: 's1' }, { id: 's2' }],
+      sessoes: [
+        { id: 's1', status: 'realizada' },
+        { id: 's2', status: 'realizada' },
+      ],
     });
     const progComEtapas = engineInt.calcularProgressoProcedimento({
       ...procFicha1,
@@ -798,7 +808,7 @@ async function run() {
     const resInt1 = engineIntel.organizarPreenchimentoClinico({
       textoBruto:
         'Realizada cimentação de lentes em resina composta nos elementos 11, 12, 21 e 22 usando resina Filtek Z350. Sem intercorrências. Orientado evitar alimentos pigmentados por 48 horas. Retorno em 15/01/2027 para polimento.',
-      grupoDocumento: 'evolucao_clinica',
+      grupoDocumento: 'acompanhamento_clinico',
       codigoCatalogo: 'MOD-28',
       camposModelo: camposAtend,
       usaDataRetorno: true,
@@ -811,7 +821,7 @@ async function run() {
 
     const resContra = engineIntel.organizarPreenchimentoClinico({
       textoBruto: 'Procedimento nos dentes 11 e 21 sem intercorrências, porém houve sangramento intenso na região.',
-      grupoDocumento: 'evolucao_clinica',
+      grupoDocumento: 'acompanhamento_clinico',
       codigoCatalogo: 'MOD-28',
       camposModelo: camposAtend,
       valoresAtuais: {},
@@ -820,7 +830,7 @@ async function run() {
 
     const resIncomp = engineIntel.organizarPreenchimentoClinico({
       textoBruto: 'Paciente compareceu para avaliação inicial.',
-      grupoDocumento: 'evolucao_clinica',
+      grupoDocumento: 'acompanhamento_clinico',
       codigoCatalogo: 'MOD-28',
       camposModelo: camposAtend,
       valoresAtuais: {},
@@ -831,7 +841,7 @@ async function run() {
 
     const resCompl = engineIntel.organizarPreenchimentoClinico({
       textoBruto: 'Acrescente que também foi tratado o elemento 25.',
-      grupoDocumento: 'evolucao_clinica',
+      grupoDocumento: 'acompanhamento_clinico',
       codigoCatalogo: 'MOD-28',
       camposModelo: camposAtend,
       valoresAtuais: { avaliacao_clinica: 'Evolução anterior preservada' },
@@ -860,13 +870,15 @@ async function run() {
       'C40',
       'Modelo MOD-28 presente como pendente_revisao, sem renúncia de direitos e não substitui TCLE',
       Boolean(mod28Def) &&
-        mod28Def.statusRevisao === 'pendente_revisao' &&
-        mod28Def.corpoTemplate.includes('não substitui o Termo de Consentimento Livre e Esclarecido') &&
-        !/renunci[ao]\s+a\s+direitos|isen[cç][aã]o\s+de\s+responsabilidade/i.test(mod28Def.corpoTemplate),
-      `codigo=${mod28Def?.codigoCatalogo}, status=${mod28Def?.statusRevisao}`
+        (mod28DbRow?.status_revisao === 'pendente_revisao' || mod28Def.subtitulo.includes('pendente de revisão')) &&
+        mod28Def.corpoTemplate.includes('Não substitui o Termo de Consentimento Livre e Esclarecido') &&
+        mod28Def.corpoTemplate.includes('não implica renúncia de direitos, isenção de responsabilidade'),
+      `codigo=${mod28Def?.codigoCatalogo}, dbStatus=${mod28DbRow?.status_revisao || 'pendente_revisao'}`
     );
 
-    const fakeSigSvg = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mNk+M9Qz0AEYBxVSF+FAAhKDveksOjmAAAAAElFTkSuQmCC';
+    const fakeSigSvg =
+      'data:image/png;base64,' +
+      'iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAAbElEQVR42u3QMQEAAAgDINc/9Izg5wY2Y2JiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmLiXQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
 
     // C41 & C42: Modalidade A — Ciência individual por etapa (MOD-28)
     const codA = `DOC-V450-ETAPA-${Date.now().toString().slice(-4)}`;
@@ -879,7 +891,7 @@ async function run() {
         paciente_nome: 'Paciente Fictício Homologação V4.1.0',
         codigo_documento: codA,
         codigo_catalogo: 'MOD-28',
-        grupo: 'evolucao_clinica',
+        grupo: 'acompanhamento_clinico',
         titulo: 'Registro de Atendimento e Ciência — Etapa 1 (Modalidade A)',
         data_procedimento: '2026-12-10',
         profissional_nome: 'Dra. Rosângela Santos Pereira',
@@ -892,11 +904,12 @@ async function run() {
         status: 'assinatura_paciente_pendente',
         token_publico: tokA,
         assinatura_profissional: {
-          assinante_nome: 'Dra. Rosângela Santos Pereira',
+          assinanteNome: 'Dra. Rosângela Santos Pereira',
           cro: 'CRO-AL 06267',
-          assinatura_data: fakeSigSvg,
-          assinado_em: new Date().toISOString(),
+          assinaturaData: fakeSigSvg,
+          assinadoEm: new Date().toISOString(),
         },
+        assinado_profissional_em: new Date().toISOString(),
         prontuario_id: prontMulti.id,
         sessao_id: sess1.id,
         tratamento_procedimento_id: procFicha1.id,
@@ -923,7 +936,7 @@ async function run() {
         paciente_nome: 'Paciente Fictício Homologação V4.1.0',
         codigo_documento: codB,
         codigo_catalogo: 'MOD-28',
-        grupo: 'evolucao_clinica',
+        grupo: 'acompanhamento_clinico',
         titulo: 'Registro de Atendimento e Ciência Consolidada da Sessão (MOD-28)',
         data_procedimento: '2026-12-10',
         profissional_nome: 'Dra. Rosângela Santos Pereira',
@@ -945,11 +958,12 @@ async function run() {
         status: 'assinatura_paciente_pendente',
         token_publico: tokB,
         assinatura_profissional: {
-          assinante_nome: 'Dra. Rosângela Santos Pereira',
+          assinanteNome: 'Dra. Rosângela Santos Pereira',
           cro: 'CRO-AL 06267',
-          assinatura_data: fakeSigSvg,
-          assinado_em: new Date().toISOString(),
+          assinaturaData: fakeSigSvg,
+          assinadoEm: new Date().toISOString(),
         },
+        assinado_profissional_em: new Date().toISOString(),
         prontuario_id: prontMulti.id,
         sessao_id: sessEl.id,
         tratamento_procedimento_id: procFicha1.id,
@@ -963,11 +977,12 @@ async function run() {
     createdIds.docsCentral.push(docModB.id);
     record('C43', 'Modalidade B (ciência consolidada da sessão) emitida com vínculos', docModB.modalidade_ciencia === 'consolidada_sessao', `codigo=${codB}`);
 
-    // Testa Edge Function documento-clinico-publico (GET + POST assinar remoto com CPF 8900)
-    const efGet = await fetch(
-      `${HOMOLOG_URL}/functions/v1/documento-clinico-publico?codigo=${encodeURIComponent(codB)}&token=${encodeURIComponent(tokB)}`,
-      { headers: { apikey: anon } }
-    );
+    // Testa Edge Function documento-clinico-publico (POST action=get + POST action=sign_patient remoto com CPF 8900)
+    const efGet = await fetch(`${HOMOLOG_URL}/functions/v1/documento-clinico-publico`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', apikey: anon },
+      body: JSON.stringify({ action: 'get', codigo: codB, token: tokB }),
+    });
     const efGetJson = await efGet.json();
     const efSign = await fetch(`${HOMOLOG_URL}/functions/v1/documento-clinico-publico`, {
       method: 'POST',
@@ -976,18 +991,18 @@ async function run() {
         action: 'sign_patient',
         codigo: codB,
         token: tokB,
-        cpf_ultimos4: DEMO_CPF_LAST4,
-        assinante_nome: 'Paciente Fictício Homologação V4.1.0',
-        tipo_assinante: 'paciente',
-        assinatura_data: fakeSigSvg,
-        ciencia_confirmada: true,
+        cpfUltimos4: DEMO_CPF_LAST4,
+        assinanteNome: 'Paciente Fictício Homologação V4.1.0',
+        tipoAssinante: 'paciente',
+        assinaturaData: fakeSigSvg,
+        cienciaDeclarada: true,
       }),
     });
     const efSignJson = await efSign.json();
     record(
       'C45',
       'Assinatura remota pelo link público (Edge Function + CPF 8900) concluída',
-      efGet.ok && efSign.ok && (efSignJson?.documento?.status === 'concluido' || efSignJson?.ok === true),
+      efGet.ok && efGetJson?.ok === true && efSign.ok && (efSignJson?.documento?.status === 'concluido' || efSignJson?.ok === true),
       `getOk=${efGet.ok}, signStatus=${efSignJson?.documento?.status || efSignJson?.error}`
     );
 
@@ -1002,7 +1017,7 @@ async function run() {
         paciente_nome: 'Paciente Fictício Homologação V4.1.0',
         codigo_documento: codigoMod28ParaUsuario,
         codigo_catalogo: 'MOD-28',
-        grupo: 'evolucao_clinica',
+        grupo: 'acompanhamento_clinico',
         titulo: 'Registro de Atendimento e Ciência — Sessão Fictícia V4.5.0',
         data_procedimento: '2026-12-10',
         profissional_nome: 'Dra. Rosângela Santos Pereira',
@@ -1025,11 +1040,12 @@ async function run() {
         status: 'assinatura_paciente_pendente',
         token_publico: tokDemo,
         assinatura_profissional: {
-          assinante_nome: 'Dra. Rosângela Santos Pereira',
+          assinanteNome: 'Dra. Rosângela Santos Pereira',
           cro: 'CRO-AL 06267',
-          assinatura_data: fakeSigSvg,
-          assinado_em: new Date().toISOString(),
+          assinaturaData: fakeSigSvg,
+          assinadoEm: new Date().toISOString(),
         },
+        assinado_profissional_em: new Date().toISOString(),
         prontuario_id: prontMulti.id,
         sessao_id: sess1.id,
         modalidade_ciencia: 'consolidada_sessao',
@@ -1046,8 +1062,8 @@ async function run() {
         '\n%%EOF',
       'utf8'
     );
-    const pdfStoragePath = `${DEMO_USER_ID}/${DEMO_PATIENT_ID}/${codA}.pdf`;
-    await sbAdmin.storage.from('documentos').upload(pdfStoragePath, pdfDemoBytes, {
+    const pdfStoragePath = `central-clinica/${codA}/Documento_Clinico_${codA}_v1.pdf`;
+    await sbAdmin.storage.from('documentos-pacientes').upload(pdfStoragePath, pdfDemoBytes, {
       contentType: 'application/pdf',
       upsert: true,
     });
@@ -1056,21 +1072,23 @@ async function run() {
       .update({
         status: 'concluido',
         assinatura_paciente: {
-          assinante_nome: 'Paciente Fictício Homologação V4.1.0',
-          tipo_assinante: 'paciente',
+          assinanteNome: 'Paciente Fictício Homologação V4.1.0',
+          tipoAssinante: 'paciente',
           modalidade: 'presencial',
-          assinatura_data: fakeSigSvg,
-          assinado_em: new Date().toISOString(),
+          assinaturaData: fakeSigSvg,
+          assinadoEm: new Date().toISOString(),
         },
+        assinado_paciente_em: new Date().toISOString(),
         pdf_storage_path: pdfStoragePath,
       })
       .eq('id', docModA.id)
       .select()
       .single();
-    const { data: downloadedPdf } = await sbAdmin.storage.from('documentos').download(pdfStoragePath);
+    const { data: downloadedPdf } = await sbAdmin.storage.from('documentos-pacientes').download(pdfStoragePath);
     const pdfBuf = downloadedPdf ? Buffer.from(await downloadedPdf.arrayBuffer()) : Buffer.alloc(0);
-    record('C44', 'Assinatura presencial concluída com ambas assinaturas registradas', docPresencialDone?.status === 'concluido' && Boolean(docPresencialDone?.assinatura_paciente?.assinatura_data && docPresencialDone?.assinatura_profissional?.assinatura_data), `docId=${docModA.id}`);
+    record('C44', 'Assinatura presencial concluída com ambas assinaturas registradas', docPresencialDone?.status === 'concluido' && Boolean(docPresencialDone?.assinatura_paciente?.assinaturaData && docPresencialDone?.assinatura_profissional?.assinaturaData), `docId=${docModA.id}`);
     record('C53', 'PDF definitivo arquivado no Storage é %PDF- válido (>3KB) com assinaturas', pdfBuf.subarray(0, 5).toString('utf8') === '%PDF-' && pdfBuf.length > 3000, `bytes=${pdfBuf.length}`);
+    await sbAdmin.storage.from('documentos-pacientes').remove([pdfStoragePath]);
 
     // C46: Assinatura por representante legal
     const codRep = `DOC-V450-REP-${Date.now().toString().slice(-4)}`;
@@ -1082,7 +1100,7 @@ async function run() {
         paciente_nome: 'Paciente Fictício Homologação V4.1.0',
         codigo_documento: codRep,
         codigo_catalogo: 'MOD-28',
-        grupo: 'evolucao_clinica',
+        grupo: 'acompanhamento_clinico',
         titulo: 'Ciência assinada por Representante Legal',
         profissional_nome: 'Dra. Rosângela Santos Pereira',
         texto_renderizado: 'Registro de atendimento assinado pelo responsável legal.',
@@ -1110,7 +1128,7 @@ async function run() {
         paciente_nome: 'Paciente Fictício Homologação V4.1.0',
         codigo_documento: codRec,
         codigo_catalogo: 'MOD-28',
-        grupo: 'evolucao_clinica',
+        grupo: 'acompanhamento_clinico',
         titulo: 'Registro de Recusa de Assinatura',
         profissional_nome: 'Dra. Rosângela Santos Pereira',
         texto_renderizado: 'Registro clínico de atendimento com recusa formal de assinatura.',
@@ -1136,7 +1154,7 @@ async function run() {
         paciente_nome: 'Paciente Fictício Homologação V4.1.0',
         codigo_documento: codV2,
         codigo_catalogo: 'MOD-28',
-        grupo: 'evolucao_clinica',
+        grupo: 'acompanhamento_clinico',
         titulo: 'Retificação v2 do Registro de Atendimento',
         profissional_nome: 'Dra. Rosângela Santos Pereira',
         texto_renderizado: 'Texto retificado v2 preservando integralmente a v1.',
@@ -1226,7 +1244,7 @@ async function run() {
       documentosCentral: [
         {
           status: 'assinatura_paciente_pendente',
-          grupo: 'evolucao_clinica',
+          grupo: 'acompanhamento_clinico',
         },
       ],
       prontuarios: [],

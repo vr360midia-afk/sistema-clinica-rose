@@ -1267,7 +1267,7 @@ export const RegistrarAtendimentoModal: React.FC<RegistrarAtendimentoModalProps>
 
             {/* 2. Preenchimento Inteligente por Texto e Áudio (100% local, zero invenção) */}
             <PreenchimentoClinicoInteligentePanel
-              grupoDocumento="evolucao_clinica"
+              grupoDocumento="acompanhamento_clinico"
               codigoCatalogo="MOD-28"
               camposModelo={CAMPOS_ATENDIMENTO_INTELIGENTE}
               usaDataRetorno={false}
