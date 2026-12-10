@@ -58,6 +58,9 @@ import {
 import SignatureModal from '@/components/signature/SignatureModal';
 import DigitalSignature, { type SignatureData } from '@/components/signature/DigitalSignature';
 import DocumentoClinicoTextoFormatado from './DocumentoClinicoTextoFormatado';
+import PreenchimentoClinicoInteligentePanel, {
+  type CampoAplicadoInteligente,
+} from './PreenchimentoClinicoInteligentePanel';
 import { extrairProcedimentosEfetivamenteRealizados } from '@/utils/orientacoesPosEngine';
 import { baixarCentralDocumentoClinicoPdf } from '@/utils/centralDocumentosClinicosPdf';
 import {
@@ -204,6 +207,7 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
 
   const textareaNormalRef = useRef<HTMLTextAreaElement | null>(null);
   const textareaFullRef = useRef<HTMLTextAreaElement | null>(null);
+  const camposManuaisRef = useRef<HTMLDivElement | null>(null);
 
   // Ditado local (100% navegador, zero IA externa, zero armazenamento de áudio)
   const [gravandoAudio, setGravandoAudio] = useState(false);
@@ -513,6 +517,70 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
         setTextoManualOverride(sync.textoAtualizado);
         setConflitoManual(null);
       }
+    }
+  };
+
+  // Aplica atomicamente os campos confirmados pelo Preenchimento Clínico Inteligente
+  // Preservando edições manuais, data única e revisão clínica obrigatória!
+  const aplicarCamposDoAssistente = (campos: CampoAplicadoInteligente[]) => {
+    if (!campos || campos.length === 0) return;
+
+    const proximosVars = { ...valoresVariaveis };
+    let novaDataProc = dataProcedimento;
+    let novaDataRet = dataRetorno;
+    const alteracoesParaSync: Array<{ label: string; anterior: string; novo: string }> = [];
+
+    for (const item of campos) {
+      if (item.chave === 'data_procedimento' && item.valorIso) {
+        const antBr = formatarDataBr(novaDataProc);
+        const novBr = formatarDataBr(item.valorIso);
+        novaDataProc = item.valorIso;
+        alteracoesParaSync.push({ label: 'Data do procedimento', anterior: antBr, novo: novBr });
+      } else if (item.chave === 'data_retorno' && item.valorIso) {
+        const antBr = formatarDataBr(novaDataRet);
+        const novBr = formatarDataBr(item.valorIso);
+        novaDataRet = item.valorIso;
+        alteracoesParaSync.push({ label: 'Data de retorno', anterior: antBr, novo: novBr });
+      } else {
+        const ant = String(proximosVars[item.chave] || '');
+        proximosVars[item.chave] = item.valor;
+        alteracoesParaSync.push({ label: item.label, anterior: ant, novo: item.valor });
+      }
+    }
+
+    setValoresVariaveis(proximosVars);
+    if (novaDataProc !== dataProcedimento) setDataProcedimento(novaDataProc);
+    if (novaDataRet !== dataRetorno) setDataRetorno(novaDataRet);
+    setRevisaoConfirmada(false);
+
+    // Se a profissional já havia editado o texto manualmente, aplica sincronização cirúrgica protegida
+    if (personalizacaoManualAtiva && textoManualOverride !== null) {
+      const novoAuto = resolverVariaveisDocumento({
+        template: modeloOriginal,
+        camposVariaveis: camposClinicos,
+        valores: construirValoresCombinados(proximosVars, novaDataProc, novaDataRet),
+      }).textoAoVivoSemPlaceholdersBrutos;
+
+      let textoSync = textoManualOverride;
+      let primeiroConflito: ConflitoManualPendente | null = null;
+
+      for (const alt of alteracoesParaSync) {
+        const sync = sincronizarCampoComTextoManual({
+          textoManualAtual: textoSync,
+          campoLabel: alt.label,
+          valorAnterior: alt.anterior,
+          valorNovo: alt.novo,
+          textoAutoNovo: novoAuto,
+        });
+        if (sync.conflito && sync.conflitoInfo) {
+          if (!primeiroConflito) primeiroConflito = sync.conflitoInfo;
+        } else {
+          textoSync = sync.textoAtualizado;
+        }
+      }
+
+      setTextoManualOverride(textoSync);
+      setConflitoManual(primeiroConflito);
     }
   };
 
@@ -986,7 +1054,7 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
               </div>
             )}
 
-            {/* ETAPA 2: PREENCHER (SEM DUPLICIDADES) + TEXTO AO VIVO PERSONALIZÁVEL */}
+            {/* ETAPA 2: PREENCHER (INTELIGENTE + MANUAL SEM DUPLICIDADES) + TEXTO AO VIVO */}
             {etapa === 2 && (
               <div className="space-y-4" data-testid="central-step-2">
                 {bloqueiaRetroativo && (
@@ -996,6 +1064,23 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
                       <strong>Consentimento Prévio:</strong> Esclarecer e assinar <strong>antes</strong> do procedimento.
                     </p>
                   </div>
+                )}
+
+                {/* Preenchimento Clínico Inteligente (Texto e Áudio — 100% local e revisável) */}
+                {camposClinicos.length > 0 && (
+                  <PreenchimentoClinicoInteligentePanel
+                    grupoDocumento={grupoPrincipal}
+                    codigoCatalogo={codigoCatalogoPrincipal}
+                    camposModelo={camposClinicos}
+                    usaDataRetorno={usaDataRetorno}
+                    valoresAtuais={valoresVariaveis}
+                    dataProcedimentoAtualIso={dataProcedimento}
+                    dataRetornoAtualIso={dataRetorno}
+                    onAplicarCampos={aplicarCamposDoAssistente}
+                    onIrParaManual={() => {
+                      camposManuaisRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }}
+                  />
                 )}
 
                 {/* Seção recolhível — Dados cadastrais preenchidos automaticamente */}
@@ -1076,7 +1161,7 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
                 </div>
 
                 {/* Data ÚNICA do procedimento + Data de retorno opcional */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div ref={camposManuaisRef} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1">
                     <Label htmlFor="central-data-procedimento-unica" className="text-xs font-semibold">
                       Data do procedimento <span className="text-rose-600">*</span>
