@@ -693,8 +693,21 @@ function similaridadeJaccard(a: Set<string>, b: Set<string>): number {
   return union === 0 ? 0 : inter / union;
 }
 
+function extrairChaveConceitoClinico(norm: string): string | null {
+  if (norm.includes('nao faca bochechos') && norm.includes('24 horas')) return 'conceito_sem_bochecho_24h';
+  if (norm.includes('compressa fria externa')) return 'conceito_compressa_fria_externa';
+  if ((norm.includes('tabagismo') || norm.includes('nao fume') || norm.includes('cigarro')) && norm.includes('alcool')) {
+    return 'conceito_sem_cigarro_alcool';
+  }
+  if (norm.includes('alimentos liquidos ou pastosos') || norm.includes('dieta liquida pastosa')) {
+    return 'conceito_dieta_liquida_pastosa_48h';
+  }
+  return null;
+}
+
 function deduplicarLinhas(linhas: string[]): string[] {
   const vistas = new Set<string>();
+  const conceitosVistos = new Set<string>();
   const tokensVistos: Set<string>[] = [];
   const out: string[] = [];
   for (const raw of linhas) {
@@ -702,11 +715,14 @@ function deduplicarLinhas(linhas: string[]): string[] {
     if (!clean) continue;
     const norm = normalizarLinhaComparacao(clean);
     if (!norm || vistas.has(norm)) continue;
+    const conceito = extrairChaveConceitoClinico(norm);
+    if (conceito && conceitosVistos.has(conceito)) continue;
     const toks = extrairTokensSignificativos(norm);
     const duplicataSemantica =
       toks.size >= 4 && tokensVistos.some((prev) => similaridadeJaccard(toks, prev) >= 0.55);
     if (duplicataSemantica) continue;
     vistas.add(norm);
+    if (conceito) conceitosVistos.add(conceito);
     tokensVistos.push(toks);
     out.push(clean);
   }

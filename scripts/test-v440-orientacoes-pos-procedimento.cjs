@@ -243,26 +243,37 @@ async function launchBrowser({ width, height, mobile, userAgent, port, label }) 
 async function loginAdmin(browser) {
   await browser.navigate(`${PREVIEW_URL}/auth`);
   await waitFor(
-    () => browser.cdp.eval(`return Boolean(document.querySelector('input[type="email"]'));`),
-    20000,
+    () =>
+      browser.cdp.eval(
+        `return Boolean(document.querySelector('input[type="email"]') && document.querySelector('input[type="password"]')) || !location.pathname.includes('/auth');`
+      ),
+    25000,
     'tela de login'
   );
+  const onLogin = await browser.cdp.eval(
+    `return location.pathname.includes('/auth') && Boolean(document.querySelector('input[type="password"]'));`
+  );
+  if (!onLogin) return;
+  await browser.cdp.send('Page.bringToFront');
+  await sleep(900);
   await browser.cdp.eval(`
-    const setVal = (sel, val) => {
-      const el = document.querySelector(sel);
+    const setReactInput = (el, val) => {
       if (!el) return;
+      el.focus();
+      const tracker = el._valueTracker;
+      if (tracker) tracker.setValue('');
       const proto = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
       proto.call(el, val);
       el.dispatchEvent(new Event('input', { bubbles: true }));
       el.dispatchEvent(new Event('change', { bubbles: true }));
     };
-    setVal('input[type="email"]', ${JSON.stringify(DEMO_EMAIL)});
-    setVal('input[type="password"]', ${JSON.stringify(DEMO_PASSWORD)});
-    const btn = Array.from(document.querySelectorAll('button')).find(b => /entrar|acessar/i.test(b.textContent || ''));
-    if (btn) btn.click();
+    setReactInput(document.querySelector('input[type="email"]'), ${JSON.stringify(DEMO_EMAIL)});
+    setReactInput(document.querySelector('input[type="password"]'), ${JSON.stringify(DEMO_PASSWORD)});
   `);
+  await sleep(300);
+  await browser.cdp.eval(`document.querySelector('button[type="submit"]')?.click();`);
   await waitFor(
-    () => browser.cdp.eval(`return !window.location.pathname.includes('/auth');`),
+    () => browser.cdp.eval(`return !window.location.pathname.includes('/auth') && (document.body?.innerText?.length || 0) > 80;`),
     25000,
     'autenticação concluída'
   );
