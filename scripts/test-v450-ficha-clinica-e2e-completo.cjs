@@ -158,8 +158,6 @@ const SIG_PNG_BASE64 =
         tipo: 'contrato',
         titulo: 'Contrato de Prestação de Serviços — Lentes em Resina',
         identificador: `CTR-V450-${tag}`,
-        orcamento_id: orc.id,
-        status: 'assinado',
         assinado_em: new Date().toISOString(),
         assinante_nome: pac.nome,
         itens: {
@@ -168,7 +166,7 @@ const SIG_PNG_BASE64 =
           status: 'assinado',
           valorTotal: 6500,
           assinaturaPaciente: { nome: pac.nome, dataHora: new Date().toISOString() },
-          assinaturaClinica: { nome: 'Dra. Rosângela Santos Pereira', dataHora: new Date().toISOString() },
+          assinaturaDentista: { nome: 'Dra. Rosângela Santos Pereira', dataHora: new Date().toISOString() },
         },
       })
       .select('*')
@@ -339,10 +337,15 @@ const SIG_PNG_BASE64 =
       if (ta) setNative(ta, 'Sessão 1: Planejamento estético, seleção de cor BL3 e preparo conservador.');
       document.querySelector('[data-testid="btn-salvar-registrar-atendimento"]')?.click();
     `);
-    await sleep(2500);
+    // Aguarda tela pós-registro aparecer (garante conclusão de todas as escritas no Supabase)
+    for (let w = 0; w < 25; w++) {
+      const ok = await ev(`return Boolean(document.querySelector('[data-testid="tela-pos-registro-atendimento"]'));`);
+      if (ok) break;
+      await sleep(300);
+    }
     // Fecha tela pós-registro (sem exigir assinatura imediata na Sessão 1!)
     await ev(`document.querySelector('[data-testid="modal-registrar-atendimento"] button[class*="absolute"]')?.click();`);
-    await sleep(1200);
+    await sleep(1600);
 
     const aposSessao1 = await ev(`
       return {
@@ -419,7 +422,12 @@ const SIG_PNG_BASE64 =
       if (ta) setNative(ta, 'Sessão 2: Estratificação parcial das lentes superiores + ajuste oclusal e polimento complementar sem cobrança.');
       document.querySelector('[data-testid="btn-salvar-registrar-atendimento"]')?.click();
     `);
-    await sleep(3200);
+    // Aguarda tela pós-registro confirmar todas as 3 sessões salvas no Supabase
+    for (let w = 0; w < 30; w++) {
+      const ok = await ev(`return Boolean(document.querySelector('[data-testid="tela-pos-registro-atendimento"]'));`);
+      if (ok) break;
+      await sleep(350);
+    }
 
     const posAtendUnif = await ev(`
       const t = document.querySelector('[data-testid="tela-pos-registro-atendimento"]')?.textContent || '';
@@ -659,9 +667,13 @@ const SIG_PNG_BASE64 =
       if (ta) setNative(ta, 'Sessão 3: Acabamento estético, brilho final e validação oclusal.');
       document.querySelector('[data-testid="btn-salvar-registrar-atendimento"]')?.click();
     `);
-    await sleep(2200);
+    for (let w = 0; w < 25; w++) {
+      const ok = await ev(`return Boolean(document.querySelector('[data-testid="tela-pos-registro-atendimento"]'));`);
+      if (ok) break;
+      await sleep(300);
+    }
     await ev(`document.querySelector('[data-testid="modal-registrar-atendimento"] button[class*="absolute"]')?.click();`);
-    await sleep(1000);
+    await sleep(1500);
 
     // Conclusão expressa via botão "Finalizar" + confirmação
     await ev(`document.querySelector('[data-testid="btn-finalizar-proc-${procLentesId}"]')?.click();`);

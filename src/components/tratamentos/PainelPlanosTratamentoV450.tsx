@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -107,6 +107,7 @@ import type {
 export interface PainelPlanosTratamentoV450Props {
   patient: any;
   selectedDentes?: string[];
+  refreshTrigger?: number;
   onTabChange?: (tab: string) => void;
   onAbrirRegistrarAtendimento?: (ctx?: {
     orcamentoId?: string | null;
@@ -204,6 +205,7 @@ const ATALHOS_SEM_COBRANCA = [
 export const PainelPlanosTratamentoV450: React.FC<PainelPlanosTratamentoV450Props> = ({
   patient,
   selectedDentes = [],
+  refreshTrigger = 0,
   onTabChange,
   onAbrirRegistrarAtendimento,
   onEmitirCienciaUnificada,
@@ -217,6 +219,7 @@ export const PainelPlanosTratamentoV450: React.FC<PainelPlanosTratamentoV450Prop
     procedimentos,
     isLoading,
     isSyncing,
+    recarregar: recarregarProcedimentos,
     sincronizarOrcamento,
     criarProcedimentoClinico,
     atualizarPlanejamento,
@@ -226,6 +229,13 @@ export const PainelPlanosTratamentoV450: React.FC<PainelPlanosTratamentoV450Prop
     reabrirProcedimento,
     registrarAssinaturaIndisponivel,
   } = useTratamentos(patient?.id);
+
+  // Recarrega instantaneamente quando uma sessão/atendimento ou assinatura MOD-28 for salva pelo pai
+  useEffect(() => {
+    if (refreshTrigger > 0) {
+      void recarregarProcedimentos(true);
+    }
+  }, [refreshTrigger, recarregarProcedimentos]);
   const { orcamentos } = useOrcamentos(patient?.id);
   const { documentos: docsLegado } = useDocumentosClinicos(patient?.id);
   const { documentos: docsCentral } = useCentralDocumentosClinicos(patient?.id, true);

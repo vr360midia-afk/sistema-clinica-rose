@@ -66,6 +66,11 @@ export const PatientEtapasTratamento: React.FC<Props> = ({ patient, onTabChange 
   const [textoAnotacaoRapida, setTextoAnotacaoRapida] = useState('');
 
   // Modais integrados V4.5.0 (Atendimento Unificado, Ciência MOD-28, Orientações)
+  const [refreshTrigger, setRefreshTrigger] = useState(0);
+  const dispararRefreshFicha = () => {
+    setRefreshTrigger((n) => n + 1);
+    void recarregarTratamentos(true);
+  };
   const [atendimentoOpen, setAtendimentoOpen] = useState(false);
   const [atendimentoProcAlvo, setAtendimentoProcAlvo] = useState<ProcedimentoTratamento | null>(null);
   const [atendimentoEtapaAlvoId, setAtendimentoEtapaAlvoId] = useState<string | null>(null);
@@ -268,6 +273,7 @@ export const PatientEtapasTratamento: React.FC<Props> = ({ patient, onTabChange 
         elementos_dentarios: dentes,
         status: 'nao_iniciado',
       });
+      dispararRefreshFicha();
       toast.success('Procedimento adicionado à Ficha Clínica a partir do odontograma.');
     } catch (err: any) {
       toast.error(err?.message || 'Erro ao adicionar procedimento pelo odontograma.');
@@ -312,6 +318,7 @@ export const PatientEtapasTratamento: React.FC<Props> = ({ patient, onTabChange 
           <PainelPlanosTratamentoV450
             patient={patient}
             selectedDentes={selectedDentes}
+            refreshTrigger={refreshTrigger}
             onTabChange={onTabChange}
             onAbrirRegistrarAtendimento={(ctx) => {
               const procEncontrado = ctx?.procedimentoId
@@ -523,14 +530,14 @@ export const PatientEtapasTratamento: React.FC<Props> = ({ patient, onTabChange 
           open={atendimentoOpen}
           onOpenChange={(v) => {
             setAtendimentoOpen(v);
-            if (!v) void recarregarTratamentos(true);
+            if (!v) dispararRefreshFicha();
           }}
           patient={patient}
           procedimentoPreSelecionado={atendimentoProcAlvo}
           etapaPreSelecionadaId={atendimentoEtapaAlvoId}
           atendimentoGrupoIdInicial={atendimentoGrupoIdAlvo}
           onAtendimentoSalvo={() => {
-            void recarregarTratamentos(true);
+            dispararRefreshFicha();
           }}
           onAbrirCienciaSessao={(dados: DadosCienciaPosAtendimento) => {
             setCienciaModalState({
@@ -593,7 +600,7 @@ export const PatientEtapasTratamento: React.FC<Props> = ({ patient, onTabChange 
           open={cienciaModalState.open}
           onOpenChange={(v) => {
             setCienciaModalState((prev) => ({ ...prev, open: v }));
-            if (!v) void recarregarTratamentos(true);
+            if (!v) dispararRefreshFicha();
           }}
           paciente={patient}
           documentoInicial={cienciaModalState.documentoInicial || null}
@@ -603,7 +610,7 @@ export const PatientEtapasTratamento: React.FC<Props> = ({ patient, onTabChange 
           procedimentosPreSelecionados={cienciaModalState.procs}
           dataProcedimentoInicial={cienciaModalState.dataIso}
           onConcluido={() => {
-            void recarregarTratamentos(true);
+            dispararRefreshFicha();
           }}
         />
       )}
