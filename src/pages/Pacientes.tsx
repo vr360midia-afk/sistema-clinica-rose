@@ -255,7 +255,6 @@ const Pacientes = () => {
   };
 
   const handleEditPatient = (patient: any) => {
-    console.log('Editing patient:', patient);
     setEditingPatient(patient);
     setShowForm(true);
     setSelectedPatient(null);

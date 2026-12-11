@@ -804,29 +804,29 @@ async function main() {
         `cards=${libCheck.cards}, overflow=${libCheck.overflow}px`
       );
 
-      // 5.2 Ficha do Paciente > Aba Orientações pós-proc. > Wizard 4 etapas (combinar modelos + conflitos + ditado local sem IA externa)
-      await desktop.navigate(`${PREVIEW_URL}/pacientes?id=${DEMO_PATIENT_ID}`);
+      // 5.2 Ficha do Paciente > Central Clínica unificada > Orientações pós-procedimento (Redesign V4.4/V4.5)
+      await desktop.navigate(`${PREVIEW_URL}/pacientes?id=${DEMO_PATIENT_ID}&tab=central_clinica&sub=orientacoes_pos`);
       await waitFor(
         () => desktop.cdp.eval(`return Boolean(document.querySelector('[data-testid="ficha-paciente-v430"]'));`),
         25000,
         'ficha do paciente aberta'
       );
 
-      // Abre a seção Orientações pós-proc. (funciona via botão na Visão Geral ou TabsTrigger com pointerdown/mousedown)
-      await sleep(500);
+      // Caso não tenha aberto direto em orientacoes_pos, clica no cartão Central Clínica e na subcategoria Orientações Pós-Procedimento
+      await sleep(700);
       await desktop.cdp.eval(`
-        const overviewBtn = Array.from(document.querySelectorAll('button')).find(
-          b => b.getAttribute('role') !== 'tab' && /Orientações pós-proc/i.test(b.textContent || '')
-        );
-        if (overviewBtn) {
-          overviewBtn.click();
-        } else {
-          const tab = Array.from(document.querySelectorAll('button[role="tab"]')).find(b => /Orientações/i.test(b.textContent || ''));
-          if (tab) {
-            tab.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
-            tab.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
-            tab.click();
-          }
+        if (!document.querySelector('[data-testid="btn-nova-orientacao-paciente"]')) {
+          const cardCentral = document.querySelector('[data-testid="card-modulo-central_clinica"]');
+          if (cardCentral) cardCentral.click();
+        }
+      `);
+      await sleep(700);
+      await desktop.cdp.eval(`
+        if (!document.querySelector('[data-testid="btn-nova-orientacao-paciente"]')) {
+          const btnSub = Array.from(document.querySelectorAll('button')).find(
+            b => /Orienta[cç][õo]es p[óo]s/i.test(b.textContent || '')
+          );
+          if (btnSub) btnSub.click();
         }
       `);
       await waitFor(
@@ -1093,25 +1093,25 @@ async function main() {
         path.join(ARTIFACTS_DIR, 'evidencia_v440_ori_04_pagina_publica_iphone_390.png')
       );
 
-      // Login admin no iPhone -> Ficha do paciente -> Orientações (sincronização pós-reload)
+      // Login admin no iPhone -> Ficha do paciente -> Central Clínica > Orientações (Redesign V4.4/V4.5)
       await loginAdmin(iphone);
-      await iphone.navigate(`${PREVIEW_URL}/pacientes?id=${DEMO_PATIENT_ID}`);
+      await iphone.navigate(`${PREVIEW_URL}/pacientes?id=${DEMO_PATIENT_ID}&tab=central_clinica&sub=orientacoes_pos`);
       await waitFor(
-        () => iphone.cdp.eval(`return Boolean(document.querySelector('[data-testid="btn-seletor-secoes-mobile"]'));`),
+        () => iphone.cdp.eval(`return Boolean(document.querySelector('[data-testid="card-modulo-central_clinica"]') || document.querySelector('[data-testid="btn-nova-orientacao-paciente"]') || document.querySelector('[data-testid="card-orientacao-' + ${JSON.stringify(codDemoParaAssinarE2E)} + '"]'));`),
         25000,
         'ficha paciente mobile'
       );
-      await iphone.cdp.eval(`document.querySelector('[data-testid="btn-seletor-secoes-mobile"]').click();`);
-      await waitFor(
-        () => iphone.cdp.eval(`return Boolean(document.querySelector('[data-testid="sheet-secoes-paciente"]'));`),
-        10000,
-        'bottom sheet seções mobile'
-      );
-      await sleep(350);
+      await sleep(500);
       await iphone.cdp.eval(`
-        const sheet = document.querySelector('[data-testid="sheet-secoes-paciente"]');
-        const opt = Array.from(sheet.querySelectorAll('button')).find(b => /Orientações pós-proc/i.test(b.textContent || ''));
-        if (opt) opt.click();
+        const cardCentral = document.querySelector('[data-testid="card-modulo-central_clinica"]');
+        if (cardCentral) cardCentral.click();
+      `);
+      await sleep(600);
+      await iphone.cdp.eval(`
+        if (!document.querySelector('[data-testid="card-orientacao-' + ${JSON.stringify(codDemoParaAssinarE2E)} + '"]')) {
+          const btnSub = Array.from(document.querySelectorAll('button')).find(b => /Orienta[cç][õo]es p[óo]s/i.test(b.textContent || ''));
+          if (btnSub) btnSub.click();
+        }
       `);
       await waitFor(
         () =>

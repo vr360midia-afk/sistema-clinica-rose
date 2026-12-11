@@ -256,11 +256,16 @@ async function loginAdmin(client) {
 
 async function abrirAbaOrcamentosPaciente(client) {
   await waitFor(
-    () => client.eval(`return Boolean(Array.from(document.querySelectorAll('[role="tab"], button')).find((b) => /or[cç]amentos/i.test(b.textContent || '')));`),
+    () => client.eval(`return Boolean(document.querySelector('[data-testid="card-modulo-orcamentos"]') || Array.from(document.querySelectorAll('[role="tab"], button')).find((b) => /or[cç]amentos/i.test(b.textContent || '')));`),
     25000,
     'Aba Orçamentos'
   );
   await client.eval(`
+    const card = document.querySelector('[data-testid="card-modulo-orcamentos"]');
+    if (card) {
+      card.click();
+      return;
+    }
     const t = Array.from(document.querySelectorAll('[role="tab"]')).find((b) => /or[cç]amentos/i.test(b.textContent || ''))
       || Array.from(document.querySelectorAll('button')).find((b) => /^or[cç]amentos$/i.test((b.textContent || '').trim()));
     if (t) {
@@ -268,7 +273,7 @@ async function abrirAbaOrcamentosPaciente(client) {
       t.click();
     }
   `);
-  await sleep(700);
+  await sleep(900);
 }
 
 function bundleModule(entryRelPath) {

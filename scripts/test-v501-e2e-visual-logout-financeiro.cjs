@@ -10,7 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const puppeteer = require('puppeteer-core');
 
-const PREVIEW_V501 = 'https://feature-v5-0-1-estabilizacao.sistema-clinica-rose.pages.dev';
+const PREVIEW_V501 = process.env.PREVIEW_V5_URL || process.env.PREVIEW_URL || 'https://feature-v5-0-2-certificacao.sistema-clinica-rose.pages.dev';
 const PREVIEW_V450 = 'https://feature-v4-5-0-integracao-cl.sistema-clinica-rose.pages.dev';
 const ARTIFACT_DIR = 'C:/Users/Jhonatha/.gemini/antigravity/brain/d908e8a2-cc0c-44d0-a4f9-48be78f766c0';
 const LOGIN = 'homolog.v410@clinicarose.test';

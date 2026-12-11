@@ -1365,7 +1365,7 @@ async function run() {
       const fichaInfo = await cdp.eval(`
         const txt = document.body.innerText || '';
         return {
-          hasPainelV450: txt.includes('Planos de Tratamento') || txt.includes('Procedimento clínico'),
+          hasPainelV450: Boolean(document.querySelector('[data-testid="painel-planos-tratamento-v450"]')) || txt.includes('Central de Acompanhamento Clínico') || txt.includes('Planos de Tratamento') || txt.includes('Procedimento clínico'),
           overflow: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
         };
       `);

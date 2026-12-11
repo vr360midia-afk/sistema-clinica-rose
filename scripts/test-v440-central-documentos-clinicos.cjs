@@ -293,8 +293,9 @@ async function main() {
     const codigos = eng.BIBLIOTECA_INICIAL_CENTRAL_V440.map((m) => m.codigoCatalogo);
     assert(
       1,
-      'Biblioteca contém exatamente 25 modelos documentais editáveis (23 + complementos 26/27 + WhatsApp 28), todos pendentes de revisão clínica e jurídica, preservando MOD-02 e MOD-24 intocados',
-      eng.BIBLIOTECA_INICIAL_CENTRAL_V440.length === 25 &&
+      'Biblioteca contém exatamente 26 modelos documentais editáveis (25 V4.4.0 + MOD-28 Relatório Unificado V4.5.0), todos pendentes de revisão clínica e jurídica, preservando MOD-02 e MOD-24 intocados',
+      eng.BIBLIOTECA_INICIAL_CENTRAL_V440.length === 26 &&
+        codigos.includes('MOD-28') &&
         !codigos.includes('MOD-02') &&
         !codigos.includes('MOD-24') &&
         eng.MODELOS_PRESERVADOS_OFICIAIS.length === 2 &&
@@ -405,8 +406,8 @@ async function main() {
       .eq('is_modelo_inicial', true);
     assert(
       5,
-      'Biblioteca completa (25 modelos documentais) persistida em biblioteca_modelos_clinicos sob RLS',
-      totalBibDb === 25,
+      'Biblioteca completa (26 modelos documentais: 25 V4.4.0 + MOD-28 V4.5.0) persistida em biblioteca_modelos_clinicos sob RLS',
+      totalBibDb === 26,
       `totalAtivosBanco=${totalBibDb}`
     );
 
@@ -662,8 +663,8 @@ async function main() {
       await desktop.cdp.screenshot(path.join(ARTIFACTS_DIR, 'evidencia_v440_central_01_biblioteca_26_modelos_desktop.png'));
       assert(
         11,
-        'Configurações renderiza os 25 modelos editáveis, painel de termos preservados (Lentes/Imagem) e Matriz Normativa com 0px overflow',
-        bibUi.cards === 25 && bibUi.preservados && bibUi.matriz && bibUi.overflow === 0,
+        'Configurações renderiza os 26 modelos editáveis, painel de termos preservados (Lentes/Imagem) e Matriz Normativa com 0px overflow',
+        bibUi.cards === 26 && bibUi.preservados && bibUi.matriz && bibUi.overflow === 0,
         JSON.stringify(bibUi)
       );
 
@@ -772,18 +773,25 @@ async function main() {
       await loginAdmin(iphone);
       await iphone.navigate(`${PREVIEW_URL}/pacientes?id=${DEMO_PATIENT_ID}`);
       await waitFor(
-        () => iphone.cdp.eval(`return Boolean(document.querySelector('[data-testid="btn-seletor-secoes-mobile"]'));`),
+        () => iphone.cdp.eval(`return Boolean(document.querySelector('[data-testid="card-modulo-central_clinica"]') || document.querySelector('[data-testid="btn-seletor-secoes-mobile"]'));`),
         25000,
         'ficha paciente mobile'
       );
-      await iphone.cdp.eval(`document.querySelector('[data-testid="btn-seletor-secoes-mobile"]').click();`);
-      await waitFor(() => iphone.cdp.eval(`return Boolean(document.querySelector('[data-testid="sheet-secoes-paciente"]'));`), 10000, 'sheet seções');
-      await sleep(300);
-      await iphone.cdp.eval(`
-        const sheet = document.querySelector('[data-testid="sheet-secoes-paciente"]');
-        const opt = Array.from(sheet.querySelectorAll('button')).find(b => /Central clínica/i.test(b.textContent || ''));
-        if (opt) opt.click();
+      const viaCard = await iphone.cdp.eval(`
+        const card = document.querySelector('[data-testid="card-modulo-central_clinica"]');
+        if (card) { card.click(); return true; }
+        return false;
       `);
+      if (!viaCard) {
+        await iphone.cdp.eval(`document.querySelector('[data-testid="btn-seletor-secoes-mobile"]').click();`);
+        await waitFor(() => iphone.cdp.eval(`return Boolean(document.querySelector('[data-testid="sheet-secoes-paciente"]'));`), 10000, 'sheet seções');
+        await sleep(300);
+        await iphone.cdp.eval(`
+          const sheet = document.querySelector('[data-testid="sheet-secoes-paciente"]');
+          const opt = Array.from(sheet.querySelectorAll('button')).find(b => /Central clínica/i.test(b.textContent || ''));
+          if (opt) opt.click();
+        `);
+      }
       await waitFor(
         () => iphone.cdp.eval(`return Boolean(document.querySelector('[data-testid="central-doc-card-' + ${JSON.stringify(codTcleAssinarE2E)} + '"]'));`),
         20000,

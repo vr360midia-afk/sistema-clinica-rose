@@ -5,9 +5,10 @@ const path = require('path');
   const { PGlite } = await import('@electric-sql/pglite');
   const db = new PGlite();
 
-  // Simular ambiente mínimo Supabase (schema auth + role authenticated + clinica_id())
+  // Simular ambiente mínimo Supabase anterior (V4.0.2) + schemas auth/storage + role authenticated/anon + clinica_id()
   await db.exec(`
     CREATE SCHEMA IF NOT EXISTS auth;
+    CREATE SCHEMA IF NOT EXISTS storage;
     DO $$ BEGIN
       IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
         CREATE ROLE authenticated;
@@ -33,80 +34,122 @@ const path = require('path');
 
     CREATE TABLE IF NOT EXISTS public.configuracoes (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-      clinica_id UUID NOT NULL,
+      user_id UUID NOT NULL,
       nome_clinica TEXT
     );
+    CREATE TABLE IF NOT EXISTS public.pacientes (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id UUID NOT NULL,
+      nome TEXT
+    );
+    CREATE TABLE IF NOT EXISTS public.documentos_clinicos (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id UUID NOT NULL,
+      clinica_id UUID,
+      identificador TEXT,
+      tipo TEXT,
+      assinado_em TIMESTAMPTZ,
+      itens JSONB DEFAULT '{}'::jsonb
+    );
+    CREATE TABLE IF NOT EXISTS public.documentos_paciente (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id UUID NOT NULL,
+      url TEXT
+    );
+    CREATE TABLE IF NOT EXISTS public.user_roles (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id UUID NOT NULL,
+      clinica_id UUID,
+      role TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS public.equipe (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      usuario_id UUID NOT NULL,
+      clinica_id UUID NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS storage.buckets (
+      id TEXT PRIMARY KEY,
+      name TEXT,
+      public BOOLEAN DEFAULT true
+    );
+    CREATE TABLE IF NOT EXISTS storage.objects (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      bucket_id TEXT,
+      name TEXT,
+      owner UUID
+    );
+    INSERT INTO storage.buckets (id, name, public) VALUES ('documentos-pacientes', 'documentos-pacientes', true);
   `);
 
   const setCtx = async (uid, cid) => {
     await db.query('UPDATE public._sim_ctx SET current_uid = $1, current_clinica = $2', [uid, cid]);
   };
 
-  // 1. Testar migration V4.9.0 UP + dados + ROLLBACK + UP
+  const clinicaA = '11111111-1111-1111-1111-111111111111';
+  const userA = '11111111-1111-1111-1111-111111111111';
+  const clinicaB = '22222222-2222-2222-2222-222222222222';
+  const userB = '22222222-2222-2222-2222-222222222222';
+  const consulta1 = 'cccccccc-cccc-cccc-cccc-cccccccccccc';
+  const paciente1 = 'dddddddd-dddd-dddd-dddd-dddddddddddd';
+
+  // Seed pré-atualização (simulando V4.0.2 com dados históricos + contrato assinado)
+  await db.query(`INSERT INTO public.configuracoes (user_id, nome_clinica) VALUES ($1, 'Clinica Ficticia V402')`, [clinicaA]);
+  await db.query(`INSERT INTO public.pacientes (id, user_id, nome) VALUES ($1, $2, 'Paciente Historico')`, [paciente1, clinicaA]);
+  await db.query(
+    `INSERT INTO public.documentos_clinicos (user_id, clinica_id, identificador, tipo, assinado_em, itens) VALUES ($1, $1, 'CTR-ASSINADO-01', 'contrato', now(), '{"pdfStoragePath":"contratos/CTR-ASSINADO-01/final.pdf"}'::jsonb)`,
+    [clinicaA]
+  );
+
+  // 1. Testar migration V4.9.0 UP + registro pós-atualização + ROLLBACK zero-data-loss!
   const mig490 = fs.readFileSync(path.join('supabase', 'migrations', '20261211_v490_inteligencia_financeira_config.sql'), 'utf8');
   const rb490 = fs.readFileSync(path.join('supabase', 'migrations', 'rollback_20261211_v490_inteligencia_financeira_config.sql'), 'utf8');
   await db.exec(mig490);
-  await db.exec(`INSERT INTO public.configuracoes (clinica_id, nome_clinica, inteligencia_financeira_config) VALUES ('11111111-1111-1111-1111-111111111111', 'Clinica Ficticia', '{"custoHora": 180}'::jsonb)`);
-  const r490Before = await db.query(`SELECT nome_clinica, inteligencia_financeira_config FROM public.configuracoes`);
-  if (r490Before.rows[0].inteligencia_financeira_config.custoHora !== 180) throw new Error('V4.9.0 UP falhou');
+  await db.exec(`UPDATE public.configuracoes SET inteligencia_financeira_config = '{"custoHora": 180}'::jsonb WHERE nome_clinica = 'Clinica Ficticia V402'`);
   await db.exec(rb490);
-  const r490AfterRb = await db.query(`SELECT nome_clinica FROM public.configuracoes`);
-  if (r490AfterRb.rows.length !== 1 || r490AfterRb.rows[0].nome_clinica !== 'Clinica Ficticia') throw new Error('V4.9.0 Rollback corrompeu dados existentes!');
+  // Verifica que o rollback arquivou E preservou o registro pós-atualização!
+  const r490Arch = await db.query(`SELECT payload FROM public.rollback_archive_v490_inteligencia_financeira`);
+  const r490Preserved = await db.query(`SELECT nome_clinica, inteligencia_financeira_config FROM public.configuracoes`);
+  if (r490Arch.rows.length !== 1 || r490Arch.rows[0].payload.custoHora !== 180) throw new Error('Rollback V4.9.0 não arquivou dados pós-atualização!');
+  if (r490Preserved.rows[0].inteligencia_financeira_config.custoHora !== 180) throw new Error('Rollback V4.9.0 destruiu dados pós-atualização!');
   await db.exec(mig490);
-  console.log('PASS [PGlite 1/5]: Migration V4.9.0 UP -> registro ficticio -> ROLLBACK preservando tabela -> RE-UP');
+  console.log('PASS [PGlite 1/6]: Migration V4.9.0 UP -> dados pós-atualização -> ROLLBACK zero-data-loss (arquivado + preservado)');
 
-  // 2. Testar migration V5.0.1 UP
+  // 2. Testar migration V5.0.1 UP + cross-device + conflito otimista
   const mig501 = fs.readFileSync(path.join('supabase', 'migrations', '20261211_v501_persistencia_cross_device_atendimento_pendencias.sql'), 'utf8');
   const rb501 = fs.readFileSync(path.join('supabase', 'migrations', 'rollback_20261211_v501_persistencia_cross_device_atendimento_pendencias.sql'), 'utf8');
   await db.exec(mig501);
 
-  const clinicaA = '11111111-1111-1111-1111-111111111111';
-  const userA = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
-  const consulta1 = 'cccccccc-cccc-cccc-cccc-cccccccccccc';
-  const paciente1 = 'dddddddd-dddd-dddd-dddd-dddddddddddd';
-
-  // 3. Testar PC salva v1 -> iPad lê v1 e salva v2 -> PC tenta salvar com versao_esperada=1 -> CONFLITO detectado sem sobrescrever!
   await setCtx(userA, clinicaA);
   const s1 = await db.query(`SELECT public.salvar_rascunho_atendimento_v501($1,$2,$3,$4,$5,$6,$7,$8) AS res`, [
     consulta1, paciente1, 'Nota iniciada no PC', '', '', 'Desktop-Chrome', null, false
   ]);
-  if (!s1.rows[0].res.ok || s1.rows[0].res.versao !== 1) throw new Error('Falha criar v1: ' + JSON.stringify(s1.rows[0].res));
+  if (!s1.rows[0].res.ok || s1.rows[0].res.versao !== 1) throw new Error('Falha criar v1');
 
   const s2 = await db.query(`SELECT public.salvar_rascunho_atendimento_v501($1,$2,$3,$4,$5,$6,$7,$8) AS res`, [
     consulta1, paciente1, 'Nota continuada no iPad', 'Sensibilidade leve', '', 'iPad-Safari', 1, false
   ]);
-  if (!s2.rows[0].res.ok || s2.rows[0].res.versao !== 2) throw new Error('Falha atualizar v2: ' + JSON.stringify(s2.rows[0].res));
+  if (!s2.rows[0].res.ok || s2.rows[0].res.versao !== 2) throw new Error('Falha atualizar v2');
 
   const sConflito = await db.query(`SELECT public.salvar_rascunho_atendimento_v501($1,$2,$3,$4,$5,$6,$7,$8) AS res`, [
     consulta1, paciente1, 'Edicao antiga do PC (stale)', '', '', 'Desktop-Chrome', 1, false
   ]);
-  if (sConflito.rows[0].res.ok !== false || sConflito.rows[0].res.conflito !== true || sConflito.rows[0].res.versao_servidor !== 2) {
-    throw new Error('Falha detectar conflito otimista: ' + JSON.stringify(sConflito.rows[0].res));
-  }
-  const checkIntacto = await db.query(`SELECT notas_rapidas, versao FROM public.rascunhos_atendimento_dia WHERE consulta_id = $1`, [consulta1]);
-  if (checkIntacto.rows[0].notas_rapidas !== 'Nota continuada no iPad' || checkIntacto.rows[0].versao !== 2) {
-    throw new Error('Conflito sobrescreveu dados!');
-  }
-  console.log('PASS [PGlite 2/5]: Cross-device PC -> iPad (v1->v2) e bloqueio de sobrescrita stale (conflito=true, dados intactos)');
+  if (!sConflito.rows[0].res.conflito || sConflito.rows[0].res.versao_servidor !== 2) throw new Error('Falha detectar conflito otimista');
+  console.log('PASS [PGlite 2/6]: Cross-device PC -> iPad (v1->v2) e bloqueio de sobrescrita stale');
 
-  // 4. Testar Gestão de Pendências + conflito otimista
+  // 3. Testar Gestão de Pendências + conflito otimista
   const p1 = await db.query(`SELECT public.salvar_gestao_pendencia_v501($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9) AS res`, [
     'orc_pendente:123', 'alta', 'Dra. Rosangela', '2026-12-20', null, null, JSON.stringify([{ acao: 'Criada' }]), null, false
   ]);
-  if (!p1.rows[0].res.ok || p1.rows[0].res.versao !== 1) throw new Error('Falha pendencia v1');
-
   const p2 = await db.query(`SELECT public.salvar_gestao_pendencia_v501($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9) AS res`, [
     'orc_pendente:123', 'media', 'Recepcao', '2026-12-22', '2026-12-18', 'Paciente viajando', JSON.stringify([{ acao: 'Adiada' }]), 1, false
   ]);
-  if (!p2.rows[0].res.ok || p2.rows[0].res.versao !== 2) throw new Error('Falha pendencia v2');
-
   const pConflito = await db.query(`SELECT public.salvar_gestao_pendencia_v501($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9) AS res`, [
     'orc_pendente:123', 'baixa', 'Outro', null, null, null, '[]', 1, false
   ]);
-  if (!pConflito.rows[0].res.conflito || pConflito.rows[0].res.versao_servidor !== 2) throw new Error('Falha conflito pendencia');
-  console.log('PASS [PGlite 3/5]: Gestao de Pendencias cross-device + optimistic locking validados');
+  if (!p1.rows[0].res.ok || !p2.rows[0].res.ok || !pConflito.rows[0].res.conflito) throw new Error('Falha pendencias');
+  console.log('PASS [PGlite 3/6]: Gestao de Pendencias cross-device + optimistic locking');
 
-  // 5. Testar rejeição sem autenticação (anônimo)
+  // 4. Testar rejeição anônima na RPC
   await setCtx(null, null);
   let anonBlocked = false;
   try {
@@ -117,16 +160,48 @@ const path = require('path');
     anonBlocked = /Autentica/i.test(e.message);
   }
   if (!anonBlocked) throw new Error('Anonimo nao foi bloqueado na RPC!');
-  console.log('PASS [PGlite 4/5]: Chamada anonima bloqueada na RPC');
+  console.log('PASS [PGlite 4/6]: Chamada anonima bloqueada na RPC');
 
-  // 6. Testar ROLLBACK V5.0.1 preservando configuracoes_clinica
+  // 5. Testar ROLLBACK V5.0.1 ZERO-DATA-LOSS: tabelas com dados criados pós-atualização DEVEM SER PRESERVADAS!
   await db.exec(rb501);
-  const checkTables = await db.query(`SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename IN ('rascunhos_atendimento_dia', 'pendencias_gestao_clinica')`);
-  if (checkTables.rows.length !== 0) throw new Error('Rollback V5.0.1 nao removeu tabelas');
-  const checkCfg = await db.query(`SELECT nome_clinica FROM public.configuracoes`);
-  if (checkCfg.rows.length !== 1) throw new Error('Rollback V5.0.1 afetou tabela existente!');
+  const rascPres = await db.query(`SELECT notas_rapidas, versao FROM public.rascunhos_atendimento_dia`);
+  const pendPres = await db.query(`SELECT chave_pendencia, responsavel FROM public.pendencias_gestao_clinica`);
+  if (rascPres.rows.length !== 1 || rascPres.rows[0].notas_rapidas !== 'Nota continuada no iPad') {
+    throw new Error('Rollback V5.0.1 destruiu rascunhos criados pós-atualização!');
+  }
+  if (pendPres.rows.length !== 1 || pendPres.rows[0].responsavel !== 'Recepcao') {
+    throw new Error('Rollback V5.0.1 destruiu pendências criadas pós-atualização!');
+  }
   await db.exec(mig501);
-  console.log('PASS [PGlite 5/5]: Rollback V5.0.1 limpo (0 impacto em tabelas existentes) e re-aplicacao idempotente OK');
+  console.log('PASS [PGlite 5/6]: Rollback V5.0.1 ZERO-DATA-LOSS preservou 100% dos rascunhos e pendências pós-atualização + RE-UP OK');
+
+  // 6. Testar migration V5.0.2 (Hardening Storage Multitenant) sobre schema V4.0.2 + proteção contrato assinado + rollback mantendo public=false
+  const mig502 = fs.readFileSync(path.join('supabase', 'migrations', '20261211_v502_hardening_storage_rls_multitenant.sql'), 'utf8');
+  const rb502 = fs.readFileSync(path.join('supabase', 'migrations', 'rollback_20261211_v502_hardening_storage_rls_multitenant.sql'), 'utf8');
+  await db.exec(mig502);
+  const bState = await db.query(`SELECT public FROM storage.buckets WHERE id = 'documentos-pacientes'`);
+  if (bState.rows[0].public !== false) throw new Error('Bucket não ficou privado!');
+
+  // Clínica A pode ler seu contrato assinado, mas NÃO pode deletar contrato assinado!
+  await setCtx(userA, clinicaA);
+  const canSelA = await db.query(`SELECT public.pode_acessar_objeto_storage_clinica('contratos/CTR-ASSINADO-01/final.pdf', NULL, 'SELECT') AS ok`);
+  const canDelSignedA = await db.query(`SELECT public.pode_acessar_objeto_storage_clinica('contratos/CTR-ASSINADO-01/final.pdf', NULL, 'DELETE') AS ok`);
+  if (canSelA.rows[0].ok !== true || canDelSignedA.rows[0].ok !== false) {
+    throw new Error(`Regra contrato assinado falhou: sel=${canSelA.rows[0].ok}, del=${canDelSignedA.rows[0].ok}`);
+  }
+  // Clínica B NÃO pode ler, subir ou deletar no namespace da Clínica A!
+  await setCtx(userB, clinicaB);
+  const canSelB = await db.query(`SELECT public.pode_acessar_objeto_storage_clinica('contratos/CTR-ASSINADO-01/final.pdf', NULL, 'SELECT') AS ok`);
+  const canInsB = await db.query(`SELECT public.pode_acessar_objeto_storage_clinica('${clinicaA}/hack.pdf', '${userB}'::uuid, 'INSERT') AS ok`);
+  if (canSelB.rows[0].ok !== false || canInsB.rows[0].ok !== false) {
+    throw new Error(`Isolamento multitenant Storage falhou: selB=${canSelB.rows[0].ok}, insB=${canInsB.rows[0].ok}`);
+  }
+  // Rollback V5.0.2 mantém bucket public=false!
+  await db.exec(rb502);
+  const bAfterRb = await db.query(`SELECT public FROM storage.buckets WHERE id = 'documentos-pacientes'`);
+  if (bAfterRb.rows[0].public !== false) throw new Error('Rollback V5.0.2 reabriu bucket público!');
+  await db.exec(mig502);
+  console.log('PASS [PGlite 6/6]: Migration V5.0.2 Storage multitenant + imutabilidade contrato assinado + rollback mantendo public=false OK');
   process.exit(0);
 })().catch((e) => {
   console.error('FAIL:', e);

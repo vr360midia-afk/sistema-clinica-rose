@@ -594,21 +594,25 @@ async function runPart2RealBrowserTests() {
     );
     const loggedIn = 'authenticated';
 
-    // 2. Navegar ao paciente de demonstração e abrir aba Orçamentos -> Editar Plano Demonstração V4.1.0
-    await client.send('Page.navigate', { url: `${PREVIEW_URL}/pacientes?id=${DEMO_PATIENT_ID}` });
+    // 2. Navegar ao paciente de demonstração e abrir módulo Orçamentos (adaptado ao Redesign V4.4/V4.5: card-modulo-orcamentos / tab=orcamentos)
+    await client.send('Page.navigate', { url: `${PREVIEW_URL}/pacientes?id=${DEMO_PATIENT_ID}&tab=orcamentos` });
     await waitFor(
-      () => client.eval(`return Boolean(Array.from(document.querySelectorAll('[role="tab"]')).find(b => /or[cç]amentos/i.test(b.textContent || '')));`),
+      () => client.eval(`return Boolean(document.querySelector('[data-testid="card-modulo-orcamentos"]') || document.body?.innerText?.includes('Lentes em Resina + Clareamento') || Array.from(document.querySelectorAll('[role="tab"]')).find(b => /or[cç]amentos/i.test(b.textContent || '')));`),
       25000,
-      'Aba Orçamentos'
+      'Módulo Orçamentos'
     );
     await client.eval(`
+      const card = document.querySelector('[data-testid="card-modulo-orcamentos"]');
+      if (card) { card.click(); return; }
       const tab = Array.from(document.querySelectorAll('[role="tab"]')).find(b => /or[cç]amentos/i.test(b.textContent || ''));
-      tab?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-      tab?.click();
+      if (tab) {
+        tab.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+        tab.click();
+      }
     `);
     await waitFor(
       () => client.eval(`return Boolean(document.body?.innerText?.includes('Lentes em Resina + Clareamento'));`),
-      15000,
+      20000,
       'Card do orçamento de demonstração'
     );
 
@@ -631,9 +635,9 @@ async function runPart2RealBrowserTests() {
       return false;
     `);
     await waitFor(
-      () => client.eval(`return Boolean(document.querySelector('[data-testid="forma-valor-0"]'));`),
+      () => client.eval(`return Boolean(document.querySelector('[role="dialog"] input[inputmode="decimal"]') || document.querySelector('[data-testid="etapa-orcamento-1"]'));`),
       20000,
-      'ConstrutorPagamentoUniversal com data-testid="forma-valor-0"'
+      'Drawer de edição de orçamento aberto na Etapa 1 (Procedimentos)'
     );
     await sleep(400);
 
@@ -667,10 +671,12 @@ async function runPart2RealBrowserTests() {
       `);
     };
 
-    // Marca o primeiro CampoMoedaBRL do primeiro procedimento (item do orçamento) para testes tecla-por-tecla
+    // Marca o primeiro CampoMoedaBRL VISÍVEL do primeiro procedimento (item do orçamento) na Etapa 1
+    // (no Drawer V4.5.0 existem versões mobile sm:hidden e desktop hidden sm:flex, então filtramos offsetParent !== null)
     const itemInputReady = await client.eval(`
       const dlg = document.querySelector('[role="dialog"]');
-      const inputs = Array.from((dlg || document).querySelectorAll('input[inputmode="decimal"]'));
+      const inputs = Array.from((dlg || document).querySelectorAll('input[inputmode="decimal"]'))
+        .filter((el) => el.offsetParent !== null && !el.disabled && !el.readOnly);
       if (inputs.length === 0) return false;
       inputs[0].setAttribute('data-e2e-item-val', '1');
       return true;
@@ -827,6 +833,23 @@ async function runPart2RealBrowserTests() {
     await sleep(300);
 
     // === TESTES REAIS DE PERCENTUAIS, SINCRONIZAÇÃO, MODOS E BLOQUEIOS NO CONSTRUTOR DE PROPOSTAS ===
+    // Drawer V4.5.0: avança para Etapa 2 (Condições de pagamento)
+    await client.eval(`
+      const etapa2 = document.querySelector('[data-testid="etapa-orcamento-2"]');
+      if (etapa2) etapa2.click();
+    `);
+    await sleep(600);
+    await client.eval(`
+      if (!document.querySelector('[data-testid="forma-valor-0"]')) {
+        const btnComb = Array.from(document.querySelectorAll('button')).find(b => /combinar formas|modo avan[cç]ado|composi[cç][aã]o completa/i.test(b.textContent || ''));
+        if (btnComb) btnComb.click();
+      }
+    `);
+    await waitFor(
+      () => client.eval(`return Boolean(document.querySelector('[data-testid="forma-valor-0"]'));`),
+      15000,
+      'ConstrutorPagamentoUniversal com data-testid="forma-valor-0"'
+    );
     const temConstrutor = await client.eval(`return Boolean(document.querySelector('[data-testid="forma-percentual-0"]'));`);
     if (!temConstrutor) {
       await client.eval(`
@@ -987,31 +1010,43 @@ async function runPart2RealBrowserTests() {
     await client.eval(`document.querySelector('[data-testid="atalho-perc-0-40"]')?.click();`);
     await sleep(250);
     await client.eval(`
-      const dlg = document.querySelector('[role="dialog"]');
-      const btnSalvar = Array.from((dlg || document).querySelectorAll('button')).find(b => /salvar altera[çc][õo]es|atualizar or[çc]amento|salvar or[çc]amento/i.test(b.textContent || ''));
+      let btnSalvar = document.querySelector('[data-testid="btn-salvar-orcamento"]');
+      if (!btnSalvar) {
+        const etapa3 = document.querySelector('[data-testid="etapa-orcamento-3"]');
+        if (etapa3) etapa3.click();
+      }
+    `);
+    await sleep(400);
+    await client.eval(`
+      const btnSalvar = document.querySelector('[data-testid="btn-salvar-orcamento"]')
+        || Array.from(document.querySelectorAll('button')).find(b => /salvar altera[çc][õo]es|atualizar or[çc]amento|salvar or[çc]amento/i.test(b.textContent || ''));
       if (btnSalvar) { btnSalvar.scrollIntoView({ block: 'center' }); btnSalvar.click(); }
     `);
     await waitFor(
-      () => client.eval(`return !document.querySelector('[data-testid="forma-valor-0"]');`),
+      () => client.eval(`return !document.querySelector('[data-testid="forma-valor-0"]') && !document.querySelector('[data-testid="btn-salvar-orcamento"]');`),
       15000,
       'Fechamento do modal após salvar orçamento'
     );
     await sleep(800);
-    // Recarrega a página completamente e reabre o orçamento salvo
-    await client.send('Page.navigate', { url: `${PREVIEW_URL}/pacientes?id=${DEMO_PATIENT_ID}` });
+    // Recarrega a página completamente e reabre o orçamento salvo (Redesign V4.4/V4.5: tab=orcamentos / card-modulo-orcamentos)
+    await client.send('Page.navigate', { url: `${PREVIEW_URL}/pacientes?id=${DEMO_PATIENT_ID}&tab=orcamentos` });
     await waitFor(
-      () => client.eval(`return Boolean(Array.from(document.querySelectorAll('[role="tab"]')).find(b => /or[cç]amentos/i.test(b.textContent || '')));`),
+      () => client.eval(`return Boolean(document.querySelector('[data-testid="card-modulo-orcamentos"]') || document.body?.innerText?.includes('Lentes em Resina + Clareamento') || Array.from(document.querySelectorAll('[role="tab"]')).find(b => /or[cç]amentos/i.test(b.textContent || '')));`),
       25000,
-      'Aba Orçamentos após reload'
+      'Módulo Orçamentos após reload'
     );
     await client.eval(`
+      const card = document.querySelector('[data-testid="card-modulo-orcamentos"]');
+      if (card) { card.click(); return; }
       const tab = Array.from(document.querySelectorAll('[role="tab"]')).find(b => /or[cç]amentos/i.test(b.textContent || ''));
-      tab?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-      tab?.click();
+      if (tab) {
+        tab.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+        tab.click();
+      }
     `);
     await waitFor(
       () => client.eval(`return Boolean(document.body?.innerText?.includes('Lentes em Resina + Clareamento'));`),
-      15000,
+      20000,
       'Card orçamento após reload'
     );
     await client.eval(`
@@ -1026,6 +1061,18 @@ async function runPart2RealBrowserTests() {
         node = node.parentElement;
       }
       return false;
+    `);
+    await sleep(900);
+    await client.eval(`
+      const etapa2 = document.querySelector('[data-testid="etapa-orcamento-2"]');
+      if (etapa2) etapa2.click();
+    `);
+    await sleep(600);
+    await client.eval(`
+      if (!document.querySelector('[data-testid="forma-valor-0"]')) {
+        const btnComb = Array.from(document.querySelectorAll('button')).find(b => /combinar formas|modo avan[cç]ado|composi[cç][aã]o completa/i.test(b.textContent || ''));
+        if (btnComb) btnComb.click();
+      }
     `);
     await waitFor(
       () => client.eval(`return Boolean(document.querySelector('[data-testid="forma-valor-0"]'));`),
