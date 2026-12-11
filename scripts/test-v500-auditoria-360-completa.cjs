@@ -257,7 +257,9 @@ function assertTest(name, cond, details = '') {
     }
 
     // 3. V4.7.0 — Jornada Inteligente do Paciente + Galeria Antes × Depois (Paciente 15)
-    const linkP15 = seed?.cenarios?.[14]?.linkSistema;
+    const linkP15 = seed?.cenarios?.[14]?.linkSistema
+      ? seed.cenarios[14].linkSistema.replace(/^https?:\/\/[^/]+/, PREVIEW)
+      : null;
     if (linkP15) {
       await send('Page.navigate', { url: linkP15 });
       await sleep(4000);
@@ -397,7 +399,7 @@ function assertTest(name, cond, details = '') {
     // 7. Segurança: Link público de orçamento NÃO expõe custos/margens/metas
     if (seed?.cenarios?.[3]?.linkPublico) {
       await setViewport(390, 844, true);
-      await send('Page.navigate', { url: seed.cenarios[3].linkPublico });
+      await send('Page.navigate', { url: seed.cenarios[3].linkPublico.replace(/^https?:\/\/[^/]+/, PREVIEW) });
       await sleep(3800);
       const secPub = await ev(`
         const txt = (document.body.innerText || '').toLowerCase();
