@@ -161,16 +161,31 @@ function assertTest(name, cond, details = '') {
     await send('Runtime.enable');
     await setViewport(1440, 900, false);
 
-    // 1. Login
+    // 1. Login (aguarda input[type=email] montar no cold start do Preview)
     await send('Page.navigate', { url: PREVIEW + '/auth' });
-    await sleep(4000);
+    for (let i = 0; i < 30; i++) {
+      const ready = await ev(`return Boolean(document.querySelector('input[type=email]'));`);
+      if (ready) break;
+      await sleep(400);
+    }
+    await sleep(600);
     await ev(`
       const s=(e,v)=>{const p=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;if(e._valueTracker)e._valueTracker.setValue('__');p.call(e,v);e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));};
       s(document.querySelector('input[type=email]'),'homolog.v410@clinicarose.test');
       s(document.querySelector('input[type=password]'),'HomologV410!2026#Safe');
+      await new Promise(r => setTimeout(r, 300));
       Array.from(document.querySelectorAll('button')).find(b=>/entrar|acessar/i.test(b.textContent||''))?.click();
     `);
-    await sleep(5000);
+    for (let i = 0; i < 30; i++) {
+      await sleep(500);
+      const st = await ev(`return { path: window.location.pathname, err: document.querySelector('[role="alert"], [data-sonner-toast]')?.textContent || '' };`);
+      if (st?.path && st.path !== '/auth') {
+        console.log('Login OK -> redirecionado para:', st.path);
+        break;
+      }
+      if (i === 29) console.error('Login permaneceu em /auth:', JSON.stringify(st));
+    }
+    await sleep(1500);
 
     // 2. V4.6.0 — Central de Atendimento do Dia
     const t0Atend = Date.now();

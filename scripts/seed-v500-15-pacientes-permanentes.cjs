@@ -651,8 +651,8 @@ const SVG_DEPOIS =
   ]);
   // 2 fotografias fictícias SVG (Antes e Depois) para testar o comparador da Galeria V4.7.0!
   await sb.from('documentos_paciente').insert([
-    { user_id: HOMOLOG_USER_ID, paciente_id: p15.id, nome: 'Foto Inicial (Antes) — Sorriso Fictício.svg', tipo: 'foto', url: SVG_ANTES, descricao: 'Fotografia inicial de avaliação (fictícia)', criado_em: new Date(Date.now() - 40 * 86400000).toISOString() },
-    { user_id: HOMOLOG_USER_ID, paciente_id: p15.id, nome: 'Foto Final (Depois) — Resultado Fictício.svg', tipo: 'foto', url: SVG_DEPOIS, descricao: 'Fotografia final pós-polimento (fictícia)', criado_em: new Date(Date.now() - 3 * 86400000).toISOString() },
+    { user_id: HOMOLOG_USER_ID, paciente_id: p15.id, nome: 'Foto Inicial (Antes) — Sorriso Fictício.svg', tipo: 'foto', url: SVG_ANTES, criado_em: new Date(Date.now() - 40 * 86400000).toISOString() },
+    { user_id: HOMOLOG_USER_ID, paciente_id: p15.id, nome: 'Foto Final (Depois) — Resultado Fictício.svg', tipo: 'foto', url: SVG_DEPOIS, criado_em: new Date(Date.now() - 3 * 86400000).toISOString() },
   ]);
   await sb.from('consultas').insert({
     user_id: HOMOLOG_USER_ID, paciente_id: p15.id, paciente_nome: p15.nome, data: addDays(7), hora: '16:00', duracao: 45, procedimento: 'Retorno de revisão final', status: 'confirmado',

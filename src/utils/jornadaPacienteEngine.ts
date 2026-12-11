@@ -200,8 +200,9 @@ export function classificarFotosClinicas(documentosPaciente: any[]): FotoClinica
       return (
         tipo.includes('foto') ||
         tipo.includes('imagem') ||
-        /\.(jpg|jpeg|png|webp|gif|heic)(\?|$)/i.test(url) ||
-        /\.(jpg|jpeg|png|webp|gif|heic)$/i.test(nome)
+        url.startsWith('data:image/') ||
+        /\.(jpg|jpeg|png|webp|gif|heic|svg)(\?|$)/i.test(url) ||
+        /\.(jpg|jpeg|png|webp|gif|heic|svg)$/i.test(nome)
       );
     })
     .map((d) => {

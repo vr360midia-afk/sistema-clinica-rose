@@ -90,9 +90,9 @@ const ModoAtendimentoWorkspace: React.FC<{
   const { consultas, prontuarios, anamneses, documentos, transacoes } = useDentalSystem();
   const { configuracoes } = useConfiguracoes();
   const paciente = item.paciente || { id: item.pacienteId, nome: item.pacienteNome };
-  const { tratamentos } = useTratamentos(paciente?.id);
-  const { orcamentos } = useOrcamentos(paciente?.id);
-  const { documentos: docsCentrais } = useCentralDocumentosClinicos(paciente?.id);
+  const { procedimentos: tratamentos = [] } = useTratamentos(paciente?.id);
+  const { orcamentos = [] } = useOrcamentos(paciente?.id);
+  const { documentos: docsCentrais = [] } = useCentralDocumentosClinicos(paciente?.id);
 
   // Rascunho seguro com recuperação após reload
   const [notasRapidas, setNotasRapidas] = useState('');

@@ -6,11 +6,11 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { 
-  DollarSign, TrendingUp, TrendingDown, Plus, CreditCard, Receipt, 
-  Pencil, Trash2, Handshake, Target, CheckCircle2, QrCode, Search, 
+import {
+  DollarSign, TrendingUp, TrendingDown, Plus, CreditCard, Receipt,
+  Pencil, Trash2, Handshake, Target, CheckCircle2, QrCode, Search,
   Filter, Clock, Check, AlertCircle, ArrowUpRight, ArrowDownRight, Wallet,
-  ArrowRightLeft, ChevronRight, ChevronLeft, Calendar, FileSpreadsheet, FileText, Building2, LayoutGrid, Eye, Sparkles, MoreHorizontal
+  ArrowRightLeft, ChevronRight, ChevronLeft, Calendar, FileSpreadsheet, FileText, Building2, LayoutGrid, Eye, Sparkles, MoreHorizontal, BarChart3
 } from 'lucide-react';
 import { MobileBottomSheet } from '@/components/mobile/MobileDesignSystem';
 import TransactionForm from '@/components/financeiro/TransactionForm';
@@ -43,12 +43,12 @@ import { useOrcamentos } from '@/hooks/useOrcamentos';
 import { useMaquinasCartao, calcularTaxaCartao, sanitizarTaxaCartaoTransacao } from '@/hooks/useMaquinasCartao';
 import { calcularSaldosOrcamentos } from '@/utils/orcamentoSaldo';
 import { calcularPosicaoFinanceiraDetalhada } from '@/utils/sincronizacaoFinanceira';
-import { 
-  calcularResumoFinanceiroMes, 
-  isDataNoMesString, 
+import {
+  calcularResumoFinanceiroMes,
+  isDataNoMesString,
   isDataNoMesAno,
-  ehTransacaoPaga, 
-  ehTransacaoPendente 
+  ehTransacaoPaga,
+  ehTransacaoPendente
 } from '@/utils/financeiroCalculos';
 import { toast } from 'sonner';
 import { formatMoney } from '@/utils/exportCsv';
@@ -305,7 +305,7 @@ const Financeiro = () => {
   const totalFechadoMes = resumoFinanceiro.vendasFechadas;
 
   // Projeção (Orçamentos em Aberto criados/atualizados no Mês Selecionado)
-  const orcamentosPendentes = (orcamentos || []).filter(o => 
+  const orcamentosPendentes = (orcamentos || []).filter(o =>
     o && String(o.status || '').toLowerCase() !== 'aprovado' && String(o.status || '').toLowerCase() !== 'recusado' && isDataNoMesString(o.atualizadoEm || o.criadoEm, selectedMonth)
   );
   const totalProjecao = orcamentosPendentes.reduce((sum, o) => sum + Number(o?.total || 0), 0);
@@ -432,8 +432,8 @@ const Financeiro = () => {
                 <ChevronLeft className="h-4 w-4" />
               </Button>
 
-              <div 
-                onClick={handleAbrirPicker} 
+              <div
+                onClick={handleAbrirPicker}
                 className="relative flex items-center gap-1.5 px-2.5 py-1 rounded cursor-pointer hover:bg-muted/60 transition-colors select-none"
                 title="Clique para escolher qualquer mês no calendário"
               >
@@ -555,83 +555,83 @@ const Financeiro = () => {
 
             {/* Ações Desktop / Tablet */}
             <div className="hidden sm:flex flex-wrap items-center gap-2">
-            <Button
-              onClick={() => setModalRelatorioOpen(true)}
-              variant="outline"
-              className="border-indigo-500/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/10 font-semibold text-xs h-9 gap-1.5 shadow-sm"
-              title="Gerar relatório executivo mensal com demonstrativo contábil e exportação para Excel ou PDF"
-            >
-              <FileSpreadsheet className="h-4 w-4 text-indigo-500" />
-              <span>Relatório Executivo</span>
-            </Button>
+              <Button
+                onClick={() => setModalRelatorioOpen(true)}
+                variant="outline"
+                className="border-indigo-500/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/10 font-semibold text-xs h-9 gap-1.5 shadow-sm"
+                title="Gerar relatório executivo mensal com demonstrativo contábil e exportação para Excel ou PDF"
+              >
+                <FileSpreadsheet className="h-4 w-4 text-indigo-500" />
+                <span>Relatório Executivo</span>
+              </Button>
 
-            <Button
-              onClick={() => setModalNotaFiscalMensalOpen(true)}
-              variant="outline"
-              className="border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 font-semibold text-xs h-9 gap-1.5 shadow-sm"
-              title="Exportar dados do mês e de cada paciente para emissão de Nota Fiscal (NFS-e)"
-            >
-              <FileText className="h-4 w-4 text-amber-500" />
-              <span>Exportar Nota Fiscal</span>
-            </Button>
+              <Button
+                onClick={() => setModalNotaFiscalMensalOpen(true)}
+                variant="outline"
+                className="border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 font-semibold text-xs h-9 gap-1.5 shadow-sm"
+                title="Exportar dados do mês e de cada paciente para emissão de Nota Fiscal (NFS-e)"
+              >
+                <FileText className="h-4 w-4 text-amber-500" />
+                <span>Exportar Nota Fiscal</span>
+              </Button>
 
-            <Button
-              onClick={() => setActiveTab('contas')}
-              variant="outline"
-              className="border-primary/40 text-primary hover:bg-primary/10 font-semibold text-xs h-9 gap-1.5 shadow-sm"
-              title="Abrir painel V4 de Contas Financeiras, Marco Zero e Conciliação Bancária"
-            >
-              <Building2 className="h-4 w-4 text-primary" />
-              <span>Contas & Conciliação</span>
-            </Button>
+              <Button
+                onClick={() => setActiveTab('contas')}
+                variant="outline"
+                className="border-primary/40 text-primary hover:bg-primary/10 font-semibold text-xs h-9 gap-1.5 shadow-sm"
+                title="Abrir painel V4 de Contas Financeiras, Marco Zero e Conciliação Bancária"
+              >
+                <Building2 className="h-4 w-4 text-primary" />
+                <span>Contas & Conciliação</span>
+              </Button>
 
-            <Button
-              onClick={() => {
-                setTransacaoParaReceber(null);
-                setShowModalReceber(true);
-              }}
-              className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs h-9 gap-1.5 shadow-sm"
-            >
-              <QrCode className="h-4 w-4" />
-              Receber c/ PIX (Caixa)
-            </Button>
+              <Button
+                onClick={() => {
+                  setTransacaoParaReceber(null);
+                  setShowModalReceber(true);
+                }}
+                className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs h-9 gap-1.5 shadow-sm"
+              >
+                <QrCode className="h-4 w-4" />
+                Receber c/ PIX (Caixa)
+              </Button>
 
-            <Button
-              onClick={() => setModalScannerDespesaOpen(true)}
-              className="bg-gradient-to-r from-purple-600 via-indigo-600 to-blue-600 hover:from-purple-700 hover:to-blue-700 text-white font-semibold text-xs h-9 gap-1.5 shadow-sm transition-all"
-              title="Tirar foto ou anexar nota fiscal/cupom (Dental, Motoboy, Prótese) para lançar com IA Gemini"
-            >
-              <Sparkles className="h-4 w-4" />
-              <span>Escanear Nota / Cupom (IA)</span>
-            </Button>
+              <Button
+                onClick={() => setModalScannerDespesaOpen(true)}
+                className="bg-gradient-to-r from-purple-600 via-indigo-600 to-blue-600 hover:from-purple-700 hover:to-blue-700 text-white font-semibold text-xs h-9 gap-1.5 shadow-sm transition-all"
+                title="Tirar foto ou anexar nota fiscal/cupom (Dental, Motoboy, Prótese) para lançar com IA Gemini"
+              >
+                <Sparkles className="h-4 w-4" />
+                <span>Escanear Nota / Cupom (IA)</span>
+              </Button>
 
-            <Button
-              onClick={() => {
-                setEditingTransacao(null);
-                setTipoInicialTransacao('despesa');
-                setOperacaoInicialTransacao('despesa');
-                setShowTransactionForm(true);
-              }}
-              className="bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs h-9 gap-1.5 shadow-sm"
-            >
-              <TrendingDown className="h-4 w-4" />
-              Lançar Despesa
-            </Button>
+              <Button
+                onClick={() => {
+                  setEditingTransacao(null);
+                  setTipoInicialTransacao('despesa');
+                  setOperacaoInicialTransacao('despesa');
+                  setShowTransactionForm(true);
+                }}
+                className="bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs h-9 gap-1.5 shadow-sm"
+              >
+                <TrendingDown className="h-4 w-4" />
+                Lançar Despesa
+              </Button>
 
-            <Button 
-              onClick={() => { 
-                setEditingTransacao(null); 
-                setTipoInicialTransacao('receita');
-                setOperacaoInicialTransacao('escolher');
-                setShowTransactionForm(true); 
-              }} 
-              variant="outline"
-              className="text-xs h-9 gap-1.5 shadow-sm"
-              data-testid="btn-nova-transacao-financeiro"
-            >
-              <Plus className="h-4 w-4" />
-              Nova Transação
-            </Button>
+              <Button
+                onClick={() => {
+                  setEditingTransacao(null);
+                  setTipoInicialTransacao('receita');
+                  setOperacaoInicialTransacao('escolher');
+                  setShowTransactionForm(true);
+                }}
+                variant="outline"
+                className="text-xs h-9 gap-1.5 shadow-sm"
+                data-testid="btn-nova-transacao-financeiro"
+              >
+                <Plus className="h-4 w-4" />
+                Nova Transação
+              </Button>
             </div>
           </div>
         </div>
@@ -785,7 +785,7 @@ const Financeiro = () => {
             </CardContent>
           </Card>
         </div>
- 
+
         {/* Posição Financeira Detalhada por Natureza (Item 13) */}
         <Card className="border-slate-200/80 dark:border-slate-800 bg-card/80">
           <button
@@ -935,11 +935,10 @@ const Financeiro = () => {
                     <div
                       key={conta.id}
                       onClick={() => setFiltroConta(isSelected ? 'todas' : conta.id)}
-                      className={`p-2.5 rounded-lg border cursor-pointer transition-all select-none ${
-                        isSelected
-                          ? 'bg-primary/15 border-primary shadow-sm ring-1 ring-primary'
-                          : 'bg-card hover:bg-muted/40 hover:border-primary/40'
-                      }`}
+                      className={`p-2.5 rounded-lg border cursor-pointer transition-all select-none ${isSelected
+                        ? 'bg-primary/15 border-primary shadow-sm ring-1 ring-primary'
+                        : 'bg-card hover:bg-muted/40 hover:border-primary/40'
+                        }`}
                       title={`Clique para filtrar lançamentos de ${conta.nome}`}
                     >
                       <div className="flex items-center justify-between gap-1 mb-1">
@@ -1086,9 +1085,8 @@ const Financeiro = () => {
                       variant={filtroTipo === f.id ? 'default' : 'outline'}
                       size="sm"
                       onClick={() => setFiltroTipo(f.id as any)}
-                      className={`h-7 text-xs px-2.5 rounded-full ${
-                        filtroTipo === f.id ? 'font-bold' : 'text-muted-foreground'
-                      }`}
+                      className={`h-7 text-xs px-2.5 rounded-full ${filtroTipo === f.id ? 'font-bold' : 'text-muted-foreground'
+                        }`}
                     >
                       {f.label}
                     </Button>
@@ -1219,11 +1217,10 @@ const Financeiro = () => {
                                     <Button
                                       size="sm"
                                       variant="ghost"
-                                      className={`h-6 px-1.5 text-[10px] gap-1 ${
-                                        isReceita
-                                          ? 'text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50'
-                                          : 'text-rose-600 hover:text-rose-700 hover:bg-rose-50'
-                                      }`}
+                                      className={`h-6 px-1.5 text-[10px] gap-1 ${isReceita
+                                        ? 'text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50'
+                                        : 'text-rose-600 hover:text-rose-700 hover:bg-rose-50'
+                                        }`}
                                       onClick={() => {
                                         setTransacaoParaReceber(transacao);
                                         setShowModalReceber(true);
@@ -1285,17 +1282,15 @@ const Financeiro = () => {
                       return (
                         <div
                           key={transacao.id}
-                          className={`flex flex-col sm:flex-row sm:items-center justify-between p-3 rounded-lg border transition-all gap-3 ${
-                            isPago ? 'bg-card hover:bg-muted/30' : 'bg-amber-500/5 border-amber-500/30'
-                          }`}
+                          className={`flex flex-col sm:flex-row sm:items-center justify-between p-3 rounded-lg border transition-all gap-3 ${isPago ? 'bg-card hover:bg-muted/30' : 'bg-amber-500/5 border-amber-500/30'
+                            }`}
                         >
                           <div className="flex items-start sm:items-center gap-3 min-w-0">
                             <div
-                              className={`p-2 rounded-lg shrink-0 ${
-                                isReceita
-                                  ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                                  : 'bg-red-500/10 text-red-600 dark:text-red-400'
-                              }`}
+                              className={`p-2 rounded-lg shrink-0 ${isReceita
+                                ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                                : 'bg-red-500/10 text-red-600 dark:text-red-400'
+                                }`}
                             >
                               {isReceita ? <ArrowUpRight className="h-5 w-5" /> : <ArrowDownRight className="h-5 w-5" />}
                             </div>
