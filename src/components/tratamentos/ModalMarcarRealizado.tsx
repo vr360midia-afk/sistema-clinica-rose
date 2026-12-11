@@ -55,6 +55,7 @@ export const ModalMarcarRealizado: React.FC<ModalMarcarRealizadoProps> = ({
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
         let url = '';
+        let uploadedPath: string | undefined;
         try {
           const ext = file.name.split('.').pop() || 'jpg';
           const fileName = `${pacienteId || 'geral'}/conclusao_${Date.now()}_${i}.${ext}`;
@@ -64,10 +65,11 @@ export const ModalMarcarRealizado: React.FC<ModalMarcarRealizadoProps> = ({
 
           if (upErr) throw upErr;
 
-          const { data: urlData } = supabase.storage
+          const { data: signedData } = await supabase.storage
             .from('documentos-pacientes')
-            .getPublicUrl(fileName);
-          url = urlData.publicUrl;
+            .createSignedUrl(fileName, 3600);
+          url = signedData?.signedUrl || fileName;
+          uploadedPath = fileName;
         } catch (storageErr) {
           // Fallback seguro em base64
           url = await new Promise<string>((resolve, reject) => {
@@ -81,6 +83,7 @@ export const ModalMarcarRealizado: React.FC<ModalMarcarRealizadoProps> = ({
         novas.push({
           id: `foto_conclusao_${Date.now()}_${i}_${Math.random().toString(36).substring(2, 6)}`,
           url,
+          storagePath: uploadedPath,
           nome: file.name.replace(/\.[^/.]+$/, ''),
           data: new Date().toISOString(),
           tipo: 'conclusao',
