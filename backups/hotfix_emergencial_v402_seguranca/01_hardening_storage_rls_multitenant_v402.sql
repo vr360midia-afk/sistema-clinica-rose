@@ -1,16 +1,18 @@
 -- ============================================================================
--- Migration V5.0.2 (Segurança Crítica — ALTERAÇÃO DE POLÍTICAS DE ACESSO)
+-- Migration V5.0.2 (Segurança Crítica — IDEMPOTENTE / ALTERAÇÃO DE POLÍTICAS DE ACESSO)
 -- Endurecimento completo do bucket privado `documentos-pacientes`:
 --   1. Garante bucket `public = false` (bloqueia /object/public/ por URL direta)
 --   2. Substitui políticas permissivas/genéricas por autorização granular por:
 --      - Clínica (`public.clinica_id()`)
 --      - Usuário autenticado (`auth.uid()`)
 --      - Função/Role (admin/profissional exigido para UPDATE/DELETE)
---      - Vínculo documental oficial (contratos, central clínica, orientações,
---        documentos do paciente e prefixo da clínica)
+--      - Vínculo documental oficial (contratos atuais e legados/retificados,
+--        inclusive registros com dc.user_id IS NULL vinculados via paciente_id,
+--        central clínica, orientações, documentos do paciente e prefixo da clínica)
 --      - Proteção contra alteração/exclusão de contratos já assinados
---   3. 100% compatível tanto com Produção V4.0.2 quanto com V5.0.2
---      (verifica dinamicamente existência de tabelas V4.4+ via to_regclass).
+--   3. 100% IDEMPOTENTE: segura para reexecução mesmo quando o Hotfix V4.0.3
+--      já foi aplicado anteriormente na produção (CREATE INDEX IF NOT EXISTS,
+--      CREATE OR REPLACE FUNCTION, DROP POLICY IF EXISTS + CREATE POLICY).
 --   4. Preserva links públicos legítimos (Edge Functions via service_role + Signed URL).
 -- ============================================================================
 
@@ -18,7 +20,7 @@ UPDATE storage.buckets
    SET public = false
  WHERE id = 'documentos-pacientes';
 
--- Índices leves para tornar a validação RLS de Storage sub-milissegundo (evita full-scan JSONB em listagens)
+-- Índices leves para validação RLS sub-milissegundo (incluindo contratos com user_id NULL)
 CREATE INDEX IF NOT EXISTS idx_docs_clinicos_storage_user_ident
   ON public.documentos_clinicos (user_id, lower(identificador))
   WHERE identificador IS NOT NULL;
@@ -26,6 +28,30 @@ CREATE INDEX IF NOT EXISTS idx_docs_clinicos_storage_user_ident
 CREATE INDEX IF NOT EXISTS idx_docs_clinicos_storage_user_path
   ON public.documentos_clinicos (user_id, (itens->>'pdfStoragePath'))
   WHERE (itens->>'pdfStoragePath') IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_docs_clinicos_storage_user_contratoid
+  ON public.documentos_clinicos (user_id, lower(itens->>'contratoId'))
+  WHERE (itens->>'contratoId') IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_docs_clinicos_storage_user_pdfpath
+  ON public.documentos_clinicos (user_id, (itens->>'pdfPath'))
+  WHERE (itens->>'pdfPath') IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_docs_clinicos_storage_ident
+  ON public.documentos_clinicos (lower(identificador))
+  WHERE identificador IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_docs_clinicos_storage_contratoid
+  ON public.documentos_clinicos (lower(itens->>'contratoId'))
+  WHERE (itens->>'contratoId') IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_docs_clinicos_storage_path
+  ON public.documentos_clinicos ((itens->>'pdfStoragePath'))
+  WHERE (itens->>'pdfStoragePath') IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_docs_clinicos_storage_pdfpath
+  ON public.documentos_clinicos ((itens->>'pdfPath'))
+  WHERE (itens->>'pdfPath') IS NOT NULL;
 
 CREATE OR REPLACE FUNCTION public.pode_acessar_objeto_storage_clinica(
   p_object_name TEXT,
@@ -64,7 +90,6 @@ BEGIN
   v_prefixo := split_part(p_object_name, '/', 1);
   v_seg2 := split_part(p_object_name, '/', 2);
 
-  -- 2. Verifica pertencimento estrito à clínica do usuário autenticado (somente consultas indexadas!)
   -- 2a. Prefixo é o próprio clinica_id ou user_id autenticado
   IF v_prefixo = v_clinica::text OR v_prefixo = v_uid::text THEN
     v_pertence := TRUE;
@@ -94,22 +119,44 @@ BEGIN
     ) INTO v_pertence;
   END IF;
 
-  -- 2d. Namespace `contratos/...`: vínculo indexado em public.documentos_clinicos da clínica
+  -- 2d. Namespace `contratos/...`: cobertura 100% dos contratos atuais e legados (via user_id, clinica_id OU paciente_id)
   IF NOT v_pertence AND p_object_name LIKE 'contratos/%' THEN
     IF v_seg2 <> '' THEN
       SELECT EXISTS (
         SELECT 1
           FROM public.documentos_clinicos dc
-         WHERE dc.user_id = v_clinica
-           AND lower(dc.identificador) = lower(v_seg2)
+         WHERE (
+           lower(dc.identificador) = lower(v_seg2)
+           OR lower(dc.itens->>'contratoId') = lower(v_seg2)
+         )
+           AND (
+             dc.user_id = v_clinica
+             OR dc.clinica_id = v_clinica
+             OR EXISTS (
+               SELECT 1 FROM public.pacientes p
+                WHERE p.id = dc.paciente_id
+                  AND p.user_id = v_clinica
+             )
+           )
       ) INTO v_pertence;
     END IF;
     IF NOT v_pertence THEN
       SELECT EXISTS (
         SELECT 1
           FROM public.documentos_clinicos dc
-         WHERE dc.user_id = v_clinica
-           AND (dc.itens->>'pdfStoragePath') = p_object_name
+         WHERE (
+           (dc.itens->>'pdfStoragePath') = p_object_name
+           OR (dc.itens->>'pdfPath') = p_object_name
+         )
+           AND (
+             dc.user_id = v_clinica
+             OR dc.clinica_id = v_clinica
+             OR EXISTS (
+               SELECT 1 FROM public.pacientes p
+                WHERE p.id = dc.paciente_id
+                  AND p.user_id = v_clinica
+             )
+           )
       ) INTO v_pertence;
     END IF;
     IF NOT v_pertence AND v_seg2 ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
@@ -117,7 +164,15 @@ BEGIN
         SELECT 1
           FROM public.documentos_clinicos dc
          WHERE dc.id = v_seg2::uuid
-           AND (dc.user_id = v_clinica OR dc.clinica_id = v_clinica)
+           AND (
+             dc.user_id = v_clinica
+             OR dc.clinica_id = v_clinica
+             OR EXISTS (
+               SELECT 1 FROM public.pacientes p
+                WHERE p.id = dc.paciente_id
+                  AND p.user_id = v_clinica
+             )
+           )
       ) INTO v_pertence;
     END IF;
   END IF;
@@ -150,7 +205,7 @@ BEGIN
     v_pertence := COALESCE(v_tmp, FALSE);
   END IF;
 
-  -- 2g. Fallback legado: referência explícita em public.documentos_paciente da clínica (somente se não for prefixo já tratado)
+  -- 2g. Fallback legado: referência explícita em public.documentos_paciente da clínica
   IF NOT v_pertence
      AND p_object_name NOT LIKE 'contratos/%'
      AND p_object_name NOT LIKE 'central-clinica/%'
@@ -159,7 +214,14 @@ BEGIN
     SELECT EXISTS (
       SELECT 1
         FROM public.documentos_paciente dp
-       WHERE dp.user_id = v_clinica
+       WHERE (
+         dp.user_id = v_clinica
+         OR EXISTS (
+           SELECT 1 FROM public.pacientes p
+            WHERE p.id = dp.paciente_id
+              AND p.user_id = v_clinica
+         )
+       )
          AND dp.url LIKE '%' || p_object_name || '%'
     ) INTO v_pertence;
   END IF;
@@ -174,7 +236,6 @@ BEGIN
   END IF;
 
   IF upper(coalesce(p_operacao, '')) IN ('UPDATE', 'DELETE') THEN
-    -- Verifica papel/função somente para mutações/exclusões (economiza query em SELECT)
     IF v_uid = v_clinica THEN
       v_eh_admin_prof := TRUE;
     ELSE
@@ -196,11 +257,23 @@ BEGIN
       SELECT EXISTS (
         SELECT 1
           FROM public.documentos_clinicos dc
-         WHERE dc.user_id = v_clinica
-           AND dc.assinado_em IS NOT NULL
+         WHERE (
+           dc.user_id = v_clinica
+           OR dc.clinica_id = v_clinica
+           OR EXISTS (
+             SELECT 1 FROM public.pacientes p
+              WHERE p.id = dc.paciente_id
+                AND p.user_id = v_clinica
+           )
+         )
+           AND (
+             dc.assinado_em IS NOT NULL
+             OR lower(coalesce(dc.itens->>'status', '')) LIKE '%assinad%'
+           )
            AND (
              (dc.itens->>'pdfStoragePath') = p_object_name
-             OR (v_seg2 <> '' AND lower(dc.identificador) = lower(v_seg2))
+             OR (dc.itens->>'pdfPath') = p_object_name
+             OR (v_seg2 <> '' AND (lower(dc.identificador) = lower(v_seg2) OR lower(dc.itens->>'contratoId') = lower(v_seg2)))
            )
       ) INTO v_contrato_assinado;
       IF v_contrato_assinado THEN

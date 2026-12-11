@@ -791,13 +791,13 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
 
       if (upErr) throw upErr;
 
-      const { data: urlData } = supabase.storage
+      const { data: signedData } = await supabase.storage
         .from('documentos-pacientes')
-        .getPublicUrl(fileName);
+        .createSignedUrl(fileName, 3600);
 
       const novaFoto: FotoPlanejamento = {
         id: String(Date.now()),
-        url: urlData.publicUrl,
+        url: signedData?.signedUrl || fileName,
         storagePath: fileName,
         titulo: file.name.replace(/\.[^/.]+$/, ''),
         descricao: '',

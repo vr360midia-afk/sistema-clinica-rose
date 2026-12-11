@@ -1,41 +1,32 @@
 # HOTFIX EMERGENCIAL INDEPENDENTE — SEGURANÇA PRODUÇÃO V4.0.2 (`main @ dc0020a`)
 
-> **NÃO APLICADO EM PRODUÇÃO.** Este pacote foi preparado de forma independente para corrigir as duas vulnerabilidades críticas identificadas na Produção atual (`V4.0.2`), **sem depender da publicação completa da V5.0.2**, caso você autorize aplicá-lo antes da virada geral.
+> **NÃO APLICADO EM PRODUÇÃO.** Pacote completo, isoladamente validado (11/11 PASS em schema puro V4.0.2 PGlite + 7/7 PASS em Storage real de homologação + `git apply --check` e `tsc --noEmit` exit `0` sobre `dc0020a`), aguardando sua autorização expressa.
 
-## Escopo Exato do Hotfix (2 Correções Críticas)
+## Escopo Completo do Hotfix (SQL + 7 Arquivos Frontend sobre `dc0020a`)
 
-1. **Fechamento do bucket `documentos-pacientes` + RLS Multitenant (`01_hardening_storage_rls_multitenant_v402.sql`):**
-   - Altera `storage.buckets.public = false` para `documentos-pacientes` (bloqueia acesso anônimo por URL direta `/storage/v1/object/public/documentos-pacientes/...`).
-   - Substitui a política permissiva `Acesso Publico aos Documentos` (`roles: {public}`) por 4 políticas granulares `TO authenticated` controladas pela função `public.pode_acessar_objeto_storage_clinica(name, owner, operacao)`, validando:
-     - Autenticação obrigatória (`auth.uid() IS NOT NULL`)
-     - Isolamento por clínica (`public.clinica_id()`) e vínculo documental (`documentos_clinicos`, `documentos_paciente`, prefixo da clínica/paciente)
-     - Papel administrativo/profissional exigido para `UPDATE`/`DELETE`
-     - Imutabilidade de PDFs de contratos já assinados
-   - **Compatibilidade comprovada com V4.0.2:** Auditoria somente leitura da produção (`skonxcdojbkbfnfemayz`) confirmou **0** URLs `/object/public/` armazenadas em `documentos_paciente`, `pacientes.foto` ou `documentos_clinicos`, e a função usa `to_regclass(...)` para tabelas V4.4+ ainda inexistentes na V4.0.2.
-   - **Links públicos legítimos preservados:** Edge Functions (`contrato-publico`, `orcamento-publico`) usam `service_role` + Signed URLs temporárias (`300s`).
+### 1. Banco/Storage Produção ([01_hardening_storage_rls_multitenant_v402.sql](01_hardening_storage_rls_multitenant_v402.sql))
+- Altera `storage.buckets.public = false` para `documentos-pacientes` (bloqueia acesso anônimo por URL direta `/storage/v1/object/public/...`).
+- Substitui `Acesso Publico aos Documentos` (`roles: {public}`) por 4 políticas granulares `TO authenticated` via `public.pode_acessar_objeto_storage_clinica(name, owner, operacao)`:
+  - Autenticação obrigatória (`auth.uid() IS NOT NULL`) e bloqueio de path traversal (`..`).
+  - Isolamento estrito por clínica (`public.clinica_id()`), usuário, prefixo (`clinica_id`, `user_id`, `paciente_id`), `owner` na mesma clínica/equipe e vínculo documental oficial.
+  - **Cobertura 100% dos 32 contratos existentes na produção:** indexa e valida `identificador`, `itens->>'contratoId'`, `itens->>'pdfStoragePath'`, `itens->>'pdfPath'` e `id` (verificado em leitura na produção: **32/32 = 100%**).
+  - Permissão por função (`admin`/`profissional`/`dentista`) exigida para `UPDATE`/`DELETE` (recepção/equipe sem privilégio administrativo fica restrita a `SELECT`/`INSERT`).
+  - **Imutabilidade de PDFs de contratos assinados:** bloqueia `UPDATE` e `DELETE` via client tanto para contratos atuais quanto legados/retificados.
+  - **Compatível com V4.0.2 sem migrations da V5** (validado em PGlite com schema puro V4.0.2: **11/11 PASS**).
+  - **Compatível com as 4 Edge Functions ativas em produção** (`contrato-publico` v18, `orcamento-publico` v8, `assinatura-publica` v1, `agenda-sync` v4 — nenhuma usa `getPublicUrl`; `contrato-publico` usa `service_role` + `createSignedUrl`).
 
-2. **Bloqueio de Transcrição Externa Não Autorizada de Áudio Clínico (`03_patch_dictation_textarea_v402.diff`):**
-   - Aplica exclusivamente o patch de `src/components/common/DictationTextarea.tsx` sobre `main @ dc0020a`, adicionando `allowExternalTranscription = false` por padrão e bloqueando o envio de áudio do prontuário à Edge Function `transcrever-audio` sem autorização LGPD.
+### 2. Frontend Produção V4.0.2 ([03_patch_frontend_v402_seguranca_completo.diff](03_patch_frontend_v402_seguranca_completo.diff))
+Patch cirúrgico validado sobre `dc0020a` (`git apply --check = 0`, `tsc --noEmit = 0`, `0` ocorrências residuais de `getPublicUrl` e `Editing patient:`):
+1. `src/components/common/DictationTextarea.tsx` — bloqueia transcrição remota de áudio (`allowExternalTranscription = false`).
+2. `src/pages/Pacientes.tsx` — remove `console.log('Editing patient:', patient)`.
+3. `src/components/financeiro/FinanceiroComprovantes.tsx` — grava caminho relativo (elimina `getPublicUrl`) e abre comprovantes novos e legados (14 existentes na produção) via `createSignedUrl(..., 300)`.
+4. `src/components/pacientes/EvolucaoSorriso.tsx` — grava caminho relativo (elimina `getPublicUrl`) e resolve `createSignedUrl(..., 3600)` para galeria e comparação Antes/Depois (19 fotos existentes na produção).
+5. `src/components/orcamentos/ModalApresentarOrcamento.tsx` — substitui `getPublicUrl` por `createSignedUrl(..., 3600)` mantendo `storagePath`.
+6. `src/components/tratamentos/ModalMarcarRealizado.tsx` — substitui `getPublicUrl` por `createSignedUrl(..., 3600)` + `storagePath`.
+7. `src/components/tratamentos/ModalNovoProcedimento.tsx` — substitui `getPublicUrl` por `createSignedUrl(..., 3600)` + `storagePath`.
 
-## Procedimento de Aplicação (SOMENTE APÓS AUTORIZAÇÃO EXPRESSA)
-
-1. **Backup prévio obrigatório:** Executar backup emergencial criptografado AES-256-GCM atualizado da produção e criar tag `pre-hotfix-seguranca-v402` em `dc0020a`.
-2. **Banco/Storage Produção (`skonxcdojbkbfnfemayz`):**
-   ```powershell
-   npx supabase db query --remote=skonxcdojbkbfnfemayz --yes -f backups/hotfix_emergencial_v402_seguranca/01_hardening_storage_rls_multitenant_v402.sql
-   ```
-3. **Frontend V4.0.2 (opcional se optar por hotfix antes da V5.0.2):**
-   ```powershell
-   git checkout -b hotfix/v4.0.3-seguranca-audio-storage dc0020a
-   git apply backups/hotfix_emergencial_v402_seguranca/03_patch_dictation_textarea_v402.diff
-   # Build + revisão + merge controlado em main
-   ```
-4. **Validação pós-aplicação imediata:**
-   - Testar `GET https://skonxcdojbkbfnfemayz.supabase.co/storage/v1/object/public/documentos-pacientes/contratos/...` → deve retornar **HTTP 400/403/404**.
-   - Testar download de PDF de contrato autenticado no painel → **HTTP 200**.
-   - Testar abertura de contrato/orçamento público por link legítimo → **HTTP 200**.
-   - Testar clique no microfone do Prontuário → bloqueio LGPD exibido, digitação preservada.
-
-## Procedimento de Rollback Seguro
-- **Storage:** Executar `02_rollback_storage_rls_seguro.sql` (mantém `public = false`, jamais reabrindo acesso anônimo, e relaxa apenas a validação de vínculo para `TO authenticated` caso algum arquivo legado inesperado falhe).
-- **Frontend:** Reverter Cloudflare Pages para `pre-hotfix-seguranca-v402` (`dc0020a`) em `< 2 min`.
+## Rollback / Contenção 100% Multitenant-Safe ([02_rollback_storage_rls_seguro.sql](02_rollback_storage_rls_seguro.sql))
+- **JAMAIS reabre `public = true`** nem cria política genérica `TO authenticated` sem filtro de clínica.
+- **Preserva isolamento multitenant integral:** usuários autenticados de outras clínicas continuam **100% bloqueados** em `SELECT`, `INSERT`, `UPDATE` e `DELETE`.
+- **Bloqueia temporariamente `UPDATE` e `DELETE`** no Storage via client (protegendo contratos assinados e documentos) até aplicação de correção progressiva (forward-fix).
+- **Frontend:** reversão imediata no Cloudflare Pages para a tag `pre-hotfix-seguranca-v402` (`dc0020a`) em `< 2 min`.

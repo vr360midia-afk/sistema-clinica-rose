@@ -712,15 +712,15 @@ const TransactionForm = ({
         const path = `${user?.id || 'clinica'}/comprovantes/${safeName}`;
         const { error } = await supabase.storage.from('documentos-pacientes').upload(path, file, { upsert: false });
         if (error) throw error;
-        const { data: pub } = supabase.storage.from('documentos-pacientes').getPublicUrl(path);
-        if (pub?.publicUrl) novasUrls.push(pub.publicUrl);
-        if (pacienteSelId && pub?.publicUrl) {
+        // Salva caminho relativo no bucket privado (URL assinada gerada sob demanda ao abrir)
+        novasUrls.push(path);
+        if (pacienteSelId) {
           try {
             await addDocumento({
               pacienteId: pacienteSelId,
               tipo: 'outro',
               nome: `Comprovante - ${file.name}`,
-              arquivo: pub.publicUrl,
+              arquivo: path,
               tamanho: file.size,
               descricao: descricao || 'Comprovante financeiro',
             });
@@ -734,6 +734,28 @@ const TransactionForm = ({
     } finally {
       setUploading(false);
       e.target.value = '';
+    }
+  };
+
+  const handleOpenComprovante = async (rawRef: string) => {
+    try {
+      if (!rawRef) return;
+      if (rawRef.startsWith('data:') || (rawRef.startsWith('http') && !rawRef.includes('documentos-pacientes/'))) {
+        window.open(rawRef, '_blank', 'noopener,noreferrer');
+        return;
+      }
+      const cleanPath = rawRef
+        .replace(/^.*?documentos-pacientes\//, '')
+        .split('?')[0]
+        .replace(/^\/+/, '')
+        .trim();
+      const { data, error } = await supabase.storage.from('documentos-pacientes').createSignedUrl(cleanPath, 300);
+      if (error || !data?.signedUrl) {
+        throw error || new Error('Não foi possível gerar link temporário seguro.');
+      }
+      window.open(data.signedUrl, '_blank', 'noopener,noreferrer');
+    } catch (err: any) {
+      toast.error(err?.message || 'Não foi possível abrir o comprovante.');
     }
   };
 
@@ -2464,15 +2486,14 @@ const TransactionForm = ({
                                   key={idx}
                                   className="inline-flex items-center gap-1.5 rounded-md border bg-background px-2 py-1 text-[11px]"
                                 >
-                                  <a
-                                    href={url}
-                                    target="_blank"
-                                    rel="noreferrer"
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenComprovante(url)}
                                     className="inline-flex items-center gap-1 text-primary hover:underline"
                                   >
                                     <Eye className="h-3 w-3" />
                                     Anexo {idx + 1}
-                                  </a>
+                                  </button>
                                   <button
                                     type="button"
                                     onClick={() =>

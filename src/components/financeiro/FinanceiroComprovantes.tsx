@@ -41,13 +41,12 @@ export const FinanceiroComprovantes = ({ patient }: { patient: any }) => {
 
       if (uploadError) throw uploadError;
 
-      const { data: urlData } = supabase.storage.from(BUCKET).getPublicUrl(fileName);
-
+      // Salva o caminho relativo no bucket privado (sem expor URL pública)
       await saveDocumento({
         pacienteId: patient.id,
         tipo: 'comprovante',
         nome: file.name,
-        arquivo: urlData.publicUrl,
+        arquivo: fileName,
         tamanho: file.size,
       });
 
@@ -57,6 +56,28 @@ export const FinanceiroComprovantes = ({ patient }: { patient: any }) => {
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleOpenComprovante = async (arquivo: string) => {
+    try {
+      if (!arquivo) return;
+      if (arquivo.startsWith('data:') || (arquivo.startsWith('http') && !arquivo.includes('documentos-pacientes/'))) {
+        window.open(arquivo, '_blank', 'noopener,noreferrer');
+        return;
+      }
+      const cleanPath = arquivo
+        .replace(/^.*?documentos-pacientes\//, '')
+        .split('?')[0]
+        .replace(/^\/+/, '')
+        .trim();
+      const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(cleanPath, 300);
+      if (error || !data?.signedUrl) {
+        throw error || new Error('Não foi possível gerar link temporário seguro.');
+      }
+      window.open(data.signedUrl, '_blank', 'noopener,noreferrer');
+    } catch (error: any) {
+      toast.error('Erro ao abrir comprovante', { description: error?.message || 'Falha ao assinar URL privada.' });
     }
   };
 
@@ -127,7 +148,7 @@ export const FinanceiroComprovantes = ({ patient }: { patient: any }) => {
                   </div>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
-                  <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => window.open(doc.arquivo, '_blank')}>
+                  <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => handleOpenComprovante(doc.arquivo)}>
                     <Eye className="h-4 w-4" />
                   </Button>
                   <Button size="icon" variant="ghost" className="h-8 w-8 text-destructive hover:text-destructive hover:bg-destructive/10" onClick={() => handleDelete(doc)}>

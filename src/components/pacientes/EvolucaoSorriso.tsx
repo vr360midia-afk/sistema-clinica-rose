@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { ImageIcon, SplitSquareHorizontal, UploadCloud } from 'lucide-react';
@@ -11,10 +11,38 @@ export const EvolucaoSorriso = ({ patient }: { patient: any }) => {
   const [uploading, setUploading] = useState(false);
   const [viewMode, setViewMode] = useState<'grid' | 'compare'>('grid');
   const [compareImages, setCompareImages] = useState<string[]>([]);
+  const [signedUrls, setSignedUrls] = useState<Record<string, string>>({});
 
   const fotos = documentos.filter(
-    (d) => d.pacienteId === patient.id && (d.tipo === 'foto' || d.tipo === 'outro') && d.arquivo.match(/\.(jpeg|jpg|gif|png)$/i)
+    (d) => d.pacienteId === patient.id && (d.tipo === 'foto' || d.tipo === 'outro') && d.arquivo.match(/\.(jpeg|jpg|gif|png|webp)(\?.*)?$/i)
   );
+
+  useEffect(() => {
+    let active = true;
+    const resolveUrls = async () => {
+      const next: Record<string, string> = {};
+      for (const f of fotos) {
+        const raw = f.arquivo || '';
+        if (!raw) continue;
+        if (raw.startsWith('data:') || (raw.startsWith('http') && !raw.includes('documentos-pacientes/'))) {
+          next[f.id] = raw;
+          continue;
+        }
+        const cleanPath = raw
+          .replace(/^.*?documentos-pacientes\//, '')
+          .split('?')[0]
+          .replace(/^\/+/, '')
+          .trim();
+        const { data } = await supabase.storage.from('documentos-pacientes').createSignedUrl(cleanPath, 3600);
+        if (data?.signedUrl) next[f.id] = data.signedUrl;
+      }
+      if (active) setSignedUrls(next);
+    };
+    if (fotos.length > 0) resolveUrls();
+    return () => {
+      active = false;
+    };
+  }, [fotos.map((f) => `${f.id}:${f.arquivo}`).join('|')]);
 
   const uploadFoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -31,13 +59,12 @@ export const EvolucaoSorriso = ({ patient }: { patient: any }) => {
 
       if (uploadError) throw uploadError;
 
-      const { data: urlData } = supabase.storage.from('documentos-pacientes').getPublicUrl(fileName);
-
+      // Salva o caminho relativo no bucket privado (URLs assinadas resolvidas sob demanda)
       await saveDocumento({
         pacienteId: patient.id,
         tipo: 'foto',
         nome: file.name,
-        arquivo: urlData.publicUrl,
+        arquivo: fileName,
         tamanho: file.size,
       });
 
@@ -107,10 +134,10 @@ export const EvolucaoSorriso = ({ patient }: { patient: any }) => {
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
                 {fotos.map((foto) => (
                   <div key={foto.id} className="relative group rounded-lg overflow-hidden border">
-                    <img 
-                      src={foto.arquivo} 
-                      alt={foto.nome} 
-                      className="w-full h-32 object-cover transition-transform group-hover:scale-105" 
+                    <img
+                      src={signedUrls[foto.id] || ''}
+                      alt={foto.nome}
+                      className="w-full h-32 object-cover transition-transform group-hover:scale-105"
                     />
                     <div className="absolute inset-x-0 bottom-0 bg-black/50 p-2 text-white text-xs backdrop-blur-sm truncate">
                       {new Date(foto.criadoEm || '').toLocaleDateString('pt-BR')}
@@ -123,17 +150,20 @@ export const EvolucaoSorriso = ({ patient }: { patient: any }) => {
                 <p className="text-sm text-muted-foreground text-center">Selecione 2 fotos para visualizar o Antes e Depois.</p>
                 
                 <div className="flex overflow-x-auto gap-2 pb-2">
-                  {fotos.map((foto) => (
-                    <div 
-                      key={foto.id} 
-                      onClick={() => toggleCompare(foto.arquivo)}
+                  {fotos.map((foto) => {
+                    const resolvedSrc = signedUrls[foto.id] || '';
+                    return (
+                    <div
+                      key={foto.id}
+                      onClick={() => resolvedSrc && toggleCompare(resolvedSrc)}
                       className={`shrink-0 cursor-pointer rounded-md overflow-hidden border-2 transition-all ${
-                        compareImages.includes(foto.arquivo) ? 'border-indigo-600 scale-105' : 'border-transparent'
+                        resolvedSrc && compareImages.includes(resolvedSrc) ? 'border-indigo-600 scale-105' : 'border-transparent'
                       }`}
                     >
-                      <img src={foto.arquivo} className="w-20 h-20 object-cover" />
+                      <img src={resolvedSrc} className="w-20 h-20 object-cover" />
                     </div>
-                  ))}
+                  );
+                  })}
                 </div>
 
                 {compareImages.length === 2 && (

@@ -1,0 +1,306 @@
+diff --git a/src/components/common/DictationTextarea.tsx b/src/components/common/DictationTextarea.tsx
+index 8d805df..daf091a 100644
+--- a/src/components/common/DictationTextarea.tsx
++++ b/src/components/common/DictationTextarea.tsx
+@@ -13,6 +13,8 @@ interface DictationTextareaProps {
+   placeholder?: string;
+   rows?: number;
+   className?: string;
++  /** Política estrita de privacidade clínica (LGPD): transcrição externa bloqueada por padrão. */
++  allowExternalTranscription?: boolean;
+ }
+ 
+ const MAX_SECONDS = 120;
+@@ -27,6 +29,7 @@ export const DictationTextarea: React.FC<DictationTextareaProps> = ({
+   placeholder,
+   rows = 3,
+   className,
++  allowExternalTranscription = false,
+ }) => {
+   const [recording, setRecording] = useState(false);
+   const [transcribing, setTranscribing] = useState(false);
+@@ -119,6 +122,13 @@ export const DictationTextarea: React.FC<DictationTextareaProps> = ({
+   }, [value, onChange, stopRecording]);
+ 
+   const toggle = () => {
++    if (!allowExternalTranscription) {
++      toast.info('Transcrição remota de áudio desativada por privacidade clínica (LGPD)', {
++        description:
++          'Para proteger dados sensíveis do prontuário, o envio de voz a servidores externos permanece bloqueado. Utilize a digitação manual.',
++      });
++      return;
++    }
+     if (transcribing) return;
+     if (recording) stopRecording();
+     else startRecording();
+diff --git a/src/components/financeiro/FinanceiroComprovantes.tsx b/src/components/financeiro/FinanceiroComprovantes.tsx
+index 1867013..3c92070 100644
+--- a/src/components/financeiro/FinanceiroComprovantes.tsx
++++ b/src/components/financeiro/FinanceiroComprovantes.tsx
+@@ -41,13 +41,12 @@ export const FinanceiroComprovantes = ({ patient }: { patient: any }) => {
+ 
+       if (uploadError) throw uploadError;
+ 
+-      const { data: urlData } = supabase.storage.from(BUCKET).getPublicUrl(fileName);
+-
++      // Salva o caminho relativo no bucket privado (sem expor URL pública)
+       await saveDocumento({
+         pacienteId: patient.id,
+         tipo: 'comprovante',
+         nome: file.name,
+-        arquivo: urlData.publicUrl,
++        arquivo: fileName,
+         tamanho: file.size,
+       });
+ 
+@@ -60,6 +59,28 @@ export const FinanceiroComprovantes = ({ patient }: { patient: any }) => {
+     }
+   };
+ 
++  const handleOpenComprovante = async (arquivo: string) => {
++    try {
++      if (!arquivo) return;
++      if (arquivo.startsWith('data:') || (arquivo.startsWith('http') && !arquivo.includes('documentos-pacientes/'))) {
++        window.open(arquivo, '_blank', 'noopener,noreferrer');
++        return;
++      }
++      const cleanPath = arquivo
++        .replace(/^.*?documentos-pacientes\//, '')
++        .split('?')[0]
++        .replace(/^\/+/, '')
++        .trim();
++      const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(cleanPath, 300);
++      if (error || !data?.signedUrl) {
++        throw error || new Error('Não foi possível gerar link temporário seguro.');
++      }
++      window.open(data.signedUrl, '_blank', 'noopener,noreferrer');
++    } catch (error: any) {
++      toast.error('Erro ao abrir comprovante', { description: error?.message || 'Falha ao assinar URL privada.' });
++    }
++  };
++
+   const handleDelete = async (doc: any) => {
+     const autorizado = await requireMasterPassword('O comprovante será movido para a lixeira por 30 dias.');
+     if (!autorizado) return;
+@@ -127,7 +148,7 @@ export const FinanceiroComprovantes = ({ patient }: { patient: any }) => {
+                   </div>
+                 </div>
+                 <div className="flex items-center gap-1 shrink-0">
+-                  <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => window.open(doc.arquivo, '_blank')}>
++                  <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => handleOpenComprovante(doc.arquivo)}>
+                     <Eye className="h-4 w-4" />
+                   </Button>
+                   <Button size="icon" variant="ghost" className="h-8 w-8 text-destructive hover:text-destructive hover:bg-destructive/10" onClick={() => handleDelete(doc)}>
+diff --git a/src/components/orcamentos/ModalApresentarOrcamento.tsx b/src/components/orcamentos/ModalApresentarOrcamento.tsx
+index 7af792f..58adfa1 100644
+--- a/src/components/orcamentos/ModalApresentarOrcamento.tsx
++++ b/src/components/orcamentos/ModalApresentarOrcamento.tsx
+@@ -748,13 +748,13 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
+ 
+       if (upErr) throw upErr;
+ 
+-      const { data: urlData } = supabase.storage
++      const { data: signedData } = await supabase.storage
+         .from('documentos-pacientes')
+-        .getPublicUrl(fileName);
++        .createSignedUrl(fileName, 3600);
+ 
+       const novaFoto: FotoPlanejamento = {
+         id: String(Date.now()),
+-        url: urlData.publicUrl,
++        url: signedData?.signedUrl || fileName,
+         storagePath: fileName,
+         titulo: file.name.replace(/\.[^/.]+$/, ''),
+         descricao: '',
+diff --git a/src/components/pacientes/EvolucaoSorriso.tsx b/src/components/pacientes/EvolucaoSorriso.tsx
+index e9e1f70..eb0c40d 100644
+--- a/src/components/pacientes/EvolucaoSorriso.tsx
++++ b/src/components/pacientes/EvolucaoSorriso.tsx
+@@ -1,4 +1,4 @@
+-import React, { useState } from 'react';
++import React, { useEffect, useState } from 'react';
+ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
+ import { Button } from '@/components/ui/button';
+ import { ImageIcon, SplitSquareHorizontal, UploadCloud } from 'lucide-react';
+@@ -11,11 +11,39 @@ export const EvolucaoSorriso = ({ patient }: { patient: any }) => {
+   const [uploading, setUploading] = useState(false);
+   const [viewMode, setViewMode] = useState<'grid' | 'compare'>('grid');
+   const [compareImages, setCompareImages] = useState<string[]>([]);
++  const [signedUrls, setSignedUrls] = useState<Record<string, string>>({});
+ 
+   const fotos = documentos.filter(
+-    (d) => d.pacienteId === patient.id && (d.tipo === 'foto' || d.tipo === 'outro') && d.arquivo.match(/\.(jpeg|jpg|gif|png)$/i)
++    (d) => d.pacienteId === patient.id && (d.tipo === 'foto' || d.tipo === 'outro') && d.arquivo.match(/\.(jpeg|jpg|gif|png|webp)(\?.*)?$/i)
+   );
+ 
++  useEffect(() => {
++    let active = true;
++    const resolveUrls = async () => {
++      const next: Record<string, string> = {};
++      for (const f of fotos) {
++        const raw = f.arquivo || '';
++        if (!raw) continue;
++        if (raw.startsWith('data:') || (raw.startsWith('http') && !raw.includes('documentos-pacientes/'))) {
++          next[f.id] = raw;
++          continue;
++        }
++        const cleanPath = raw
++          .replace(/^.*?documentos-pacientes\//, '')
++          .split('?')[0]
++          .replace(/^\/+/, '')
++          .trim();
++        const { data } = await supabase.storage.from('documentos-pacientes').createSignedUrl(cleanPath, 3600);
++        if (data?.signedUrl) next[f.id] = data.signedUrl;
++      }
++      if (active) setSignedUrls(next);
++    };
++    if (fotos.length > 0) resolveUrls();
++    return () => {
++      active = false;
++    };
++  }, [fotos.map((f) => `${f.id}:${f.arquivo}`).join('|')]);
++
+   const uploadFoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+     const file = e.target.files?.[0];
+     if (!file) return;
+@@ -31,13 +59,12 @@ export const EvolucaoSorriso = ({ patient }: { patient: any }) => {
+ 
+       if (uploadError) throw uploadError;
+ 
+-      const { data: urlData } = supabase.storage.from('documentos-pacientes').getPublicUrl(fileName);
+-
++      // Salva o caminho relativo no bucket privado (URLs assinadas resolvidas sob demanda)
+       await saveDocumento({
+         pacienteId: patient.id,
+         tipo: 'foto',
+         nome: file.name,
+-        arquivo: urlData.publicUrl,
++        arquivo: fileName,
+         tamanho: file.size,
+       });
+ 
+@@ -108,7 +135,7 @@ export const EvolucaoSorriso = ({ patient }: { patient: any }) => {
+                 {fotos.map((foto) => (
+                   <div key={foto.id} className="relative group rounded-lg overflow-hidden border">
+                     <img 
+-                      src={foto.arquivo} 
++                      src={signedUrls[foto.id] || ''} 
+                       alt={foto.nome} 
+                       className="w-full h-32 object-cover transition-transform group-hover:scale-105" 
+                     />
+@@ -123,17 +150,20 @@ export const EvolucaoSorriso = ({ patient }: { patient: any }) => {
+                 <p className="text-sm text-muted-foreground text-center">Selecione 2 fotos para visualizar o Antes e Depois.</p>
+                 
+                 <div className="flex overflow-x-auto gap-2 pb-2">
+-                  {fotos.map((foto) => (
++                  {fotos.map((foto) => {
++                    const resolvedSrc = signedUrls[foto.id] || '';
++                    return (
+                     <div 
+                       key={foto.id} 
+-                      onClick={() => toggleCompare(foto.arquivo)}
++                      onClick={() => resolvedSrc && toggleCompare(resolvedSrc)}
+                       className={`shrink-0 cursor-pointer rounded-md overflow-hidden border-2 transition-all ${
+-                        compareImages.includes(foto.arquivo) ? 'border-indigo-600 scale-105' : 'border-transparent'
++                        resolvedSrc && compareImages.includes(resolvedSrc) ? 'border-indigo-600 scale-105' : 'border-transparent'
+                       }`}
+                     >
+-                      <img src={foto.arquivo} className="w-20 h-20 object-cover" />
++                      <img src={resolvedSrc} className="w-20 h-20 object-cover" />
+                     </div>
+-                  ))}
++                  );
++                  })}
+                 </div>
+ 
+                 {compareImages.length === 2 && (
+diff --git a/src/components/tratamentos/ModalMarcarRealizado.tsx b/src/components/tratamentos/ModalMarcarRealizado.tsx
+index aa736a2..f8aa886 100644
+--- a/src/components/tratamentos/ModalMarcarRealizado.tsx
++++ b/src/components/tratamentos/ModalMarcarRealizado.tsx
+@@ -55,6 +55,7 @@ export const ModalMarcarRealizado: React.FC<ModalMarcarRealizadoProps> = ({
+       for (let i = 0; i < files.length; i++) {
+         const file = files[i];
+         let url = '';
++        let uploadedPath: string | undefined;
+         try {
+           const ext = file.name.split('.').pop() || 'jpg';
+           const fileName = `${pacienteId || 'geral'}/conclusao_${Date.now()}_${i}.${ext}`;
+@@ -64,10 +65,11 @@ export const ModalMarcarRealizado: React.FC<ModalMarcarRealizadoProps> = ({
+ 
+           if (upErr) throw upErr;
+ 
+-          const { data: urlData } = supabase.storage
++          const { data: signedData } = await supabase.storage
+             .from('documentos-pacientes')
+-            .getPublicUrl(fileName);
+-          url = urlData.publicUrl;
++            .createSignedUrl(fileName, 3600);
++          url = signedData?.signedUrl || fileName;
++          uploadedPath = fileName;
+         } catch (storageErr) {
+           // Fallback seguro em base64
+           url = await new Promise<string>((resolve, reject) => {
+@@ -81,6 +83,7 @@ export const ModalMarcarRealizado: React.FC<ModalMarcarRealizadoProps> = ({
+         novas.push({
+           id: `foto_conclusao_${Date.now()}_${i}_${Math.random().toString(36).substring(2, 6)}`,
+           url,
++          storagePath: uploadedPath,
+           nome: file.name.replace(/\.[^/.]+$/, ''),
+           data: new Date().toISOString(),
+           tipo: 'conclusao',
+diff --git a/src/components/tratamentos/ModalNovoProcedimento.tsx b/src/components/tratamentos/ModalNovoProcedimento.tsx
+index a8d2752..c563bf0 100644
+--- a/src/components/tratamentos/ModalNovoProcedimento.tsx
++++ b/src/components/tratamentos/ModalNovoProcedimento.tsx
+@@ -42,6 +42,7 @@ import { supabase } from '@/integrations/supabase/client';
+ export interface FotoProcedimento {
+   id: string;
+   url: string;
++  storagePath?: string;
+   nome?: string;
+   data?: string;
+   tipo?: string;
+@@ -408,6 +409,7 @@ export const ModalNovoProcedimento: React.FC<ModalNovoProcedimentoProps> = ({
+       for (let i = 0; i < files.length; i++) {
+         const file = files[i];
+         let url = '';
++        let uploadedPath: string | undefined;
+         try {
+           const ext = file.name.split('.').pop() || 'jpg';
+           const fileName = `${pacienteId || 'geral'}/proc_${Date.now()}_${i}.${ext}`;
+@@ -417,10 +419,11 @@ export const ModalNovoProcedimento: React.FC<ModalNovoProcedimentoProps> = ({
+ 
+           if (upErr) throw upErr;
+ 
+-          const { data: urlData } = supabase.storage
++          const { data: signedData } = await supabase.storage
+             .from('documentos-pacientes')
+-            .getPublicUrl(fileName);
+-          url = urlData.publicUrl;
++            .createSignedUrl(fileName, 3600);
++          url = signedData?.signedUrl || fileName;
++          uploadedPath = fileName;
+         } catch (storageErr) {
+           // Fallback seguro em base64
+           url = await new Promise<string>((resolve, reject) => {
+@@ -434,6 +437,7 @@ export const ModalNovoProcedimento: React.FC<ModalNovoProcedimentoProps> = ({
+         novasFotos.push({
+           id: `foto_${Date.now()}_${i}_${Math.random().toString(36).substring(2, 6)}`,
+           url,
++          storagePath: uploadedPath,
+           nome: file.name.replace(/\.[^/.]+$/, ''),
+           data: new Date().toISOString(),
+           tipo: 'clinica',
+diff --git a/src/pages/Pacientes.tsx b/src/pages/Pacientes.tsx
+index 302f6c3..616b4f1 100644
+--- a/src/pages/Pacientes.tsx
++++ b/src/pages/Pacientes.tsx
+@@ -249,7 +249,6 @@ const Pacientes = () => {
+   };
+ 
+   const handleEditPatient = (patient: any) => {
+-    console.log('Editing patient:', patient);
+     setEditingPatient(patient);
+     setShowForm(true);
+     setSelectedPatient(null);
