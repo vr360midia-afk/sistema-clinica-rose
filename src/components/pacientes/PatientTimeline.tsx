@@ -20,6 +20,11 @@ import { useDentalSystem } from '@/context/DentalSystemContext';
 import { useOrcamentos } from '@/hooks/useOrcamentos';
 import { useTratamentos } from '@/hooks/useTratamentos';
 import { useCentralDocumentosClinicos } from '@/hooks/useCentralDocumentosClinicos';
+import { useDocumentosClinicos } from '@/hooks/useDocumentosClinicos';
+import { Button } from '@/components/ui/button';
+import { Image as ImageIcon, Search, UserPlus } from 'lucide-react';
+import { calcularResumoInteligentePaciente } from '@/utils/jornadaPacienteEngine';
+import GaleriaInteligenteFotos from '@/components/pacientes/GaleriaInteligenteFotos';
 import EmptyState from '@/components/common/EmptyState';
 import TransactionForm from '@/components/financeiro/TransactionForm';
 import ConsultaModal from '@/components/agenda/ConsultaModal';
@@ -32,6 +37,7 @@ interface PatientTimelineProps {
 }
 
 type TipoEventoTimeline =
+  | 'cadastro'
   | 'consulta'
   | 'prontuario'
   | 'sessao'
@@ -56,6 +62,7 @@ type TimelineItem = {
 };
 
 const config = {
+  cadastro: { icon: UserPlus, label: 'Cadastro / Início', color: 'text-indigo-500' },
   consulta: { icon: Calendar, label: 'Consulta', color: 'text-blue-500' },
   prontuario: { icon: FileText, label: 'Atendimento / Prontuário', color: 'text-emerald-500' },
   sessao: { icon: Activity, label: 'Sessão de tratamento', color: 'text-teal-500' },
@@ -80,14 +87,19 @@ const PatientTimeline = ({ patient }: PatientTimelineProps) => {
   const [editProntuario, setEditProntuario] = useState<any>(null);
   const [editTransacao, setEditTransacao] = useState<any>(null);
 
-  // Filtros integrados V4.5.0
+  // Filtros integrados V4.5.0 / V4.7.0
+  const [subVisaoJornada, setSubVisaoJornada] = useState<'timeline' | 'galeria'>('timeline');
   const [filtroTipo, setFiltroTipo] = useState<string>('todos');
   const [filtroPlano, setFiltroPlano] = useState<string>('todos');
   const [filtroProfissional, setFiltroProfissional] = useState<string>('todos');
+  const [filtroPeriodo, setFiltroPeriodo] = useState<string>('todos');
+  const [filtroBuscaTexto, setFiltroBuscaTexto] = useState<string>('');
   const [filtroBuscaData, setFiltroBuscaData] = useState<string>('');
+  const [limitePagina, setLimitePagina] = useState<number>(25);
 
   const { consultas, prontuarios, transacoes, anamneses, documentos } = useDentalSystem();
   const { orcamentos } = useOrcamentos(patient?.id);
+  const { documentos: docsClinicosLegado } = useDocumentosClinicos(patient?.id);
   const { procedimentos: tratamentos } = useTratamentos(patient?.id);
   const { documentos: docsCentral } = useCentralDocumentosClinicos(patient?.id, Boolean(patient?.id));
 
@@ -293,10 +305,45 @@ const PatientTimeline = ({ patient }: PatientTimelineProps) => {
         })
       );
 
+    if (patient?.criado_em || patient?.createdAt || patient?.dataCadastro) {
+      const dtCad = new Date(patient.criado_em || patient.createdAt || patient.dataCadastro);
+      if (!isNaN(dtCad.getTime())) {
+        list.push({
+          id: `cad-${patient.id}`,
+          dataEfetiva: dtCad,
+          tipo: 'cadastro',
+          titulo: 'Cadastro na clínica',
+          descricao: patient.origem ? `Origem: ${patient.origem}` : 'Início do relacionamento com a clínica',
+          badge: patient.status || 'Ativo',
+        });
+      }
+    }
+
     return list
       .filter((i) => !isNaN(i.dataEfetiva.getTime()))
       .sort((a, b) => b.dataEfetiva.getTime() - a.dataEfetiva.getTime());
-  }, [consultas, prontuarios, tratamentos, transacoes, orcamentos, docsCentral, anamneses, documentos, patient?.id]);
+  }, [consultas, prontuarios, tratamentos, transacoes, orcamentos, docsCentral, anamneses, documentos, patient?.id, patient?.criado_em, patient?.createdAt, patient?.dataCadastro, patient?.origem, patient?.status]);
+
+  const resumoJornada = useMemo(
+    () =>
+      calcularResumoInteligentePaciente({
+        paciente: patient,
+        consultas,
+        prontuarios,
+        anamneses,
+        orcamentos,
+        tratamentos,
+        documentosCentrais: docsCentral,
+        documentosClinicos: docsClinicosLegado || [],
+        transacoes,
+      }),
+    [patient, consultas, prontuarios, anamneses, orcamentos, tratamentos, docsCentral, docsClinicosLegado, transacoes]
+  );
+
+  const fotosPaciente = useMemo(
+    () => (documentos || []).filter((d) => d && d.pacienteId === patient?.id),
+    [documentos, patient?.id]
+  );
 
   const opcoesPlanos = useMemo(() => {
     const mapa = new Map<string, string>();
@@ -315,17 +362,29 @@ const PatientTimeline = ({ patient }: PatientTimelineProps) => {
   }, [items]);
 
   const itensFiltrados = useMemo(() => {
+    const q = filtroBuscaTexto.trim().toLowerCase();
+    const agoraMs = Date.now();
+    const diasLimite =
+      filtroPeriodo === '30d' ? 30 : filtroPeriodo === '90d' ? 90 : filtroPeriodo === '365d' ? 365 : 0;
+
     return items.filter((item) => {
       if (filtroTipo !== 'todos' && item.tipo !== filtroTipo) return false;
       if (filtroPlano !== 'todos' && item.planoId !== filtroPlano) return false;
       if (filtroProfissional !== 'todos' && item.profissional !== filtroProfissional) return false;
+      if (diasLimite > 0 && agoraMs - item.dataEfetiva.getTime() > diasLimite * 86400000) return false;
       if (filtroBuscaData) {
         const iso = item.dataEfetiva.toISOString().slice(0, 10);
         if (!iso.startsWith(filtroBuscaData)) return false;
       }
+      if (q) {
+        const texto = `${item.titulo} ${item.descricao || ''} ${item.planoLabel || ''} ${item.profissional || ''} ${item.badge || ''} ${item.dataEfetiva.toLocaleDateString('pt-BR')}`.toLowerCase();
+        if (!texto.includes(q)) return false;
+      }
       return true;
     });
-  }, [items, filtroTipo, filtroPlano, filtroProfissional, filtroBuscaData]);
+  }, [items, filtroTipo, filtroPlano, filtroProfissional, filtroPeriodo, filtroBuscaData, filtroBuscaTexto]);
+
+  const itensPaginados = useMemo(() => itensFiltrados.slice(0, limitePagina), [itensFiltrados, limitePagina]);
 
   if (items.length === 0) {
     return (
@@ -340,14 +399,147 @@ const PatientTimeline = ({ patient }: PatientTimelineProps) => {
   return (
     <>
       <div className="space-y-4" data-testid="timeline-clinica-unificada">
-        {/* Filtros integrados: Tipo, Plano de Tratamento, Profissional e Data */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 rounded-xl border bg-muted/20 p-2.5">
+        {/* Resumo Inteligente da Jornada V4.7.0 (Clínico e Financeiro estritamente separados) */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3" data-testid="resumo-inteligente-jornada-v470">
+          <Card className="border-emerald-500/30">
+            <CardContent className="p-3.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                  Resumo Clínico & Relacionamento
+                </span>
+                <Badge variant="outline" className="text-[10px]">
+                  Relacionamento: {resumoJornada.clinico.tempoRelacionamentoLabel}
+                </Badge>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                <div className="rounded-lg bg-muted/40 p-2">
+                  <p className="text-[10px] text-muted-foreground">Tratamentos</p>
+                  <p className="font-bold text-foreground">
+                    {resumoJornada.clinico.tratamentosContratados} contrat.
+                  </p>
+                  <p className="text-[10px] text-muted-foreground">
+                    {resumoJornada.clinico.tratamentosEmAndamento} ativos • {resumoJornada.clinico.tratamentosConcluidos} concl.
+                  </p>
+                </div>
+                <div className="rounded-lg bg-muted/40 p-2">
+                  <p className="text-[10px] text-muted-foreground">Sessões</p>
+                  <p className="font-bold text-foreground">
+                    {resumoJornada.clinico.sessoesRealizadas} realiz.
+                  </p>
+                  <p className="text-[10px] text-muted-foreground">
+                    {resumoJornada.clinico.sessoesPendentes} planej.
+                  </p>
+                </div>
+                <div className="rounded-lg bg-muted/40 p-2">
+                  <p className="text-[10px] text-muted-foreground">Atendimentos</p>
+                  <p className="font-semibold text-foreground truncate">
+                    Últ.: {resumoJornada.clinico.ultimoAtendimento || '—'}
+                  </p>
+                  <p className="text-[10px] text-emerald-700 dark:text-emerald-300 truncate">
+                    Próx.: {resumoJornada.clinico.proximoAtendimento || 'Sem agenda'}
+                  </p>
+                </div>
+                <div className="rounded-lg bg-muted/40 p-2">
+                  <p className="text-[10px] text-muted-foreground">Pendências</p>
+                  <p className="font-bold text-amber-600 dark:text-amber-400">
+                    {resumoJornada.clinico.pendenciasClinicas} clín. • {resumoJornada.clinico.pendenciasDocumentais} doc.
+                  </p>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card className="border-teal-500/30">
+            <CardContent className="p-3.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-teal-700 dark:text-teal-300">
+                  Resumo Financeiro (Independente do Clínico)
+                </span>
+                {resumoJornada.financeiro.parcelasVencidas > 0 && (
+                  <Badge variant="destructive" className="text-[10px]">
+                    {resumoJornada.financeiro.parcelasVencidas} vencida(s)
+                  </Badge>
+                )}
+              </div>
+              <div className="grid grid-cols-3 gap-2 text-xs">
+                <div className="rounded-lg bg-muted/40 p-2">
+                  <p className="text-[10px] text-muted-foreground">Total Contratado</p>
+                  <p className="font-bold text-foreground">{formatMoney(resumoJornada.financeiro.totalContratado)}</p>
+                </div>
+                <div className="rounded-lg bg-muted/40 p-2">
+                  <p className="text-[10px] text-muted-foreground">Total Recebido</p>
+                  <p className="font-bold text-emerald-600 dark:text-emerald-400">
+                    {formatMoney(resumoJornada.financeiro.totalRecebido)}
+                  </p>
+                </div>
+                <div className="rounded-lg bg-muted/40 p-2">
+                  <p className="text-[10px] text-muted-foreground">Saldo Financeiro</p>
+                  <p className="font-bold text-foreground">{formatMoney(resumoJornada.financeiro.saldoFinanceiro)}</p>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+
+        {/* Alternador: Linha do Tempo Unificada vs Galeria Inteligente de Fotos */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex rounded-lg border bg-muted/40 p-1 gap-1">
+            <button
+              type="button"
+              onClick={() => setSubVisaoJornada('timeline')}
+              data-testid="btn-subvisao-timeline-v470"
+              className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5 ${
+                subVisaoJornada === 'timeline'
+                  ? 'bg-background text-foreground shadow-2xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <History className="h-3.5 w-3.5" />
+              Linha do Tempo ({items.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubVisaoJornada('galeria')}
+              data-testid="btn-subvisao-galeria-v470"
+              className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5 ${
+                subVisaoJornada === 'galeria'
+                  ? 'bg-background text-foreground shadow-2xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <ImageIcon className="h-3.5 w-3.5" />
+              Galeria de Fotos (Antes × Depois)
+            </button>
+          </div>
+        </div>
+
+        {subVisaoJornada === 'galeria' ? (
+          <GaleriaInteligenteFotos documentosPaciente={fotosPaciente} pacienteNome={patient?.nome} />
+        ) : (
+        <>
+        {/* Busca inteligente + Filtros integrados: Tipo, Período, Plano, Profissional e Data */}
+        <div className="space-y-2 rounded-xl border bg-muted/20 p-2.5">
+          <div className="relative">
+            <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+            <Input
+              value={filtroBuscaTexto}
+              onChange={(e) => {
+                setFiltroBuscaTexto(e.target.value);
+                setLimitePagina(25);
+              }}
+              placeholder="Buscar no histórico (procedimento, documento, termo, data...)"
+              className="h-8 pl-8 text-xs bg-background"
+              data-testid="timeline-busca-inteligente"
+            />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
           <Select value={filtroTipo} onValueChange={setFiltroTipo}>
             <SelectTrigger className="h-8 text-xs bg-background" data-testid="timeline-filtro-tipo">
               <SelectValue placeholder="Todos os eventos" />
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="todos" className="text-xs">Todos os tipos ({items.length})</SelectItem>
+              <SelectItem value="cadastro" className="text-xs">Cadastro / Início</SelectItem>
               <SelectItem value="prontuario" className="text-xs">Atendimentos / Prontuários</SelectItem>
               <SelectItem value="sessao" className="text-xs">Sessões de tratamento</SelectItem>
               <SelectItem value="documento_clinico" className="text-xs">Central Clínica / Assinaturas</SelectItem>
@@ -356,6 +548,18 @@ const PatientTimeline = ({ patient }: PatientTimelineProps) => {
               <SelectItem value="anamnese" className="text-xs">Anamneses</SelectItem>
               <SelectItem value="documento" className="text-xs">Documentos e Fotos</SelectItem>
               <SelectItem value="transacao" className="text-xs">Financeiro</SelectItem>
+            </SelectContent>
+          </Select>
+
+          <Select value={filtroPeriodo} onValueChange={setFiltroPeriodo}>
+            <SelectTrigger className="h-8 text-xs bg-background" data-testid="timeline-filtro-periodo">
+              <SelectValue placeholder="Todo o período" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="todos" className="text-xs">Todo o período</SelectItem>
+              <SelectItem value="30d" className="text-xs">Últimos 30 dias</SelectItem>
+              <SelectItem value="90d" className="text-xs">Últimos 90 dias</SelectItem>
+              <SelectItem value="365d" className="text-xs">Último ano</SelectItem>
             </SelectContent>
           </Select>
 
@@ -390,6 +594,7 @@ const PatientTimeline = ({ patient }: PatientTimelineProps) => {
             className="h-8 text-xs bg-background"
             title="Filtrar por mês/ano"
           />
+          </div>
         </div>
 
         {itensFiltrados.length === 0 ? (
@@ -400,7 +605,7 @@ const PatientTimeline = ({ patient }: PatientTimelineProps) => {
           <div className="relative pl-5 sm:pl-6">
             <div className="absolute left-2 top-1 bottom-1 w-px bg-border" />
             <div className="space-y-3">
-              {itensFiltrados.map((item) => {
+              {itensPaginados.map((item) => {
                 const { icon: Icon, label, color } = config[item.tipo];
                 const mostrarRegistroDistinto =
                   item.dataRegistro && !mesmaDataCalendario(item.dataEfetiva, item.dataRegistro);
@@ -449,7 +654,22 @@ const PatientTimeline = ({ patient }: PatientTimelineProps) => {
                 );
               })}
             </div>
+            {itensFiltrados.length > limitePagina && (
+              <div className="flex justify-center pt-3">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setLimitePagina((n) => n + 25)}
+                  className="h-9 text-xs"
+                >
+                  Carregar mais eventos ({itensFiltrados.length - limitePagina} restantes)
+                </Button>
+              </div>
+            )}
           </div>
+        )}
+        </>
         )}
       </div>
       {editTransacao && (
