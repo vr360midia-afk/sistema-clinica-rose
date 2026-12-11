@@ -644,12 +644,16 @@ async function runPart2BrowserAndDb24_25() {
     await client.eval(`document.querySelector('button[type="submit"]')?.click();`);
     await waitFor(() => client.eval(`return !location.pathname.includes('/auth') && (document.body?.innerText?.length || 0) > 80;`), 25000, 'Pós-login');
 
-    await client.send('Page.navigate', { url: `${PREVIEW_URL}/pacientes?id=${DEMO_PATIENT_ID}` });
-    await waitFor(() => client.eval(`return Boolean(Array.from(document.querySelectorAll('[role="tab"]')).find(b => /or[cç]amentos/i.test(b.textContent || '')));`), 25000, 'Aba Orçamentos');
+    await client.send('Page.navigate', { url: `${PREVIEW_URL}/pacientes?id=${DEMO_PATIENT_ID}&tab=orcamentos` });
+    await waitFor(() => client.eval(`return Boolean(document.querySelector('[data-testid="card-modulo-orcamentos"]') || Array.from(document.querySelectorAll('button')).find(b => /^novo$/i.test((b.textContent || '').trim())) || Array.from(document.querySelectorAll('[role="tab"]')).find(b => /or[cç]amentos/i.test(b.textContent || '')));`), 25000, 'Aba Orçamentos');
     await client.eval(`
+      const card = document.querySelector('[data-testid="card-modulo-orcamentos"]');
+      if (card) { card.click(); return; }
       const tab = Array.from(document.querySelectorAll('[role="tab"]')).find(b => /or[cç]amentos/i.test(b.textContent || ''));
-      tab?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-      tab?.click();
+      if (tab) {
+        tab.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+        tab.click();
+      }
     `);
     await waitFor(() => client.eval(`return Boolean(Array.from(document.querySelectorAll('button')).find(b => /^novo$/i.test((b.textContent || '').trim())));`), 20000, 'Botão Novo');
     await client.eval(`Array.from(document.querySelectorAll('button')).find(b => /^novo$/i.test((b.textContent || '').trim()))?.click();`);
@@ -683,20 +687,34 @@ async function runPart2BrowserAndDb24_25() {
 
     const tituloUnico = `E2E V421 3 Propostas ${Date.now().toString().slice(-5)}`;
     await client.eval(`
+      const etapa1 = document.querySelector('[data-testid="etapa-orcamento-1"]');
+      if (etapa1 && !document.querySelector('input[maxlength="120"]')) etapa1.click();
+    `);
+    await sleep(300);
+    await client.eval(`
       const dlg = document.querySelector('[role="dialog"]');
-      const inpTit = dlg.querySelector('input[maxlength="120"]');
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-      setter.call(inpTit, ${JSON.stringify(tituloUnico)});
-      inpTit.dispatchEvent(new Event('input', { bubbles: true }));
+      const inpTit = (dlg || document).querySelector('input[maxlength="120"]');
+      if (inpTit) {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        setter.call(inpTit, ${JSON.stringify(tituloUnico)});
+        inpTit.dispatchEvent(new Event('input', { bubbles: true }));
+      }
     `);
     await sleep(150);
     await client.eval(`
-      const dlg = document.querySelector('[role="dialog"]');
-      const btnSalvar = Array.from(dlg.querySelectorAll('button')).find(b => /salvar or[cç]amento/i.test(b.textContent || ''));
+      if (!document.querySelector('[data-testid="btn-salvar-orcamento"]')) {
+        const etapa3 = document.querySelector('[data-testid="etapa-orcamento-3"]');
+        if (etapa3) etapa3.click();
+      }
+    `);
+    await sleep(350);
+    await client.eval(`
+      const btnSalvar = document.querySelector('[data-testid="btn-salvar-orcamento"]')
+        || Array.from(document.querySelectorAll('button')).find(b => /salvar or[cç]amento/i.test(b.textContent || ''));
       btnSalvar?.scrollIntoView({ block: 'center' });
       btnSalvar?.click();
     `);
-    await waitFor(() => client.eval(`return !document.querySelector('[data-testid="orcamento-inteligente-panel"]');`), 15000, 'Modal salvo');
+    await waitFor(() => client.eval(`return !document.querySelector('[data-testid="btn-salvar-orcamento"]') && !document.querySelector('[data-testid="orcamento-inteligente-panel"]');`), 15000, 'Modal salvo');
     await sleep(700);
 
     const { data: orcDb } = await adminSb
@@ -711,12 +729,16 @@ async function runPart2BrowserAndDb24_25() {
     }
 
     // Recarrega página e reabre o orçamento salvo confirmando 2 itens + 3 propostas preservadas!
-    await client.send('Page.navigate', { url: `${PREVIEW_URL}/pacientes?id=${DEMO_PATIENT_ID}` });
-    await waitFor(() => client.eval(`return Boolean(Array.from(document.querySelectorAll('[role="tab"]')).find(b => /or[cç]amentos/i.test(b.textContent || '')));`), 25000, 'Aba pós-reload');
+    await client.send('Page.navigate', { url: `${PREVIEW_URL}/pacientes?id=${DEMO_PATIENT_ID}&tab=orcamentos` });
+    await waitFor(() => client.eval(`return Boolean(document.querySelector('[data-testid="card-modulo-orcamentos"]') || document.body?.innerText?.includes(${JSON.stringify(tituloUnico)}) || Array.from(document.querySelectorAll('[role="tab"]')).find(b => /or[cç]amentos/i.test(b.textContent || '')));`), 25000, 'Aba pós-reload');
     await client.eval(`
+      const card = document.querySelector('[data-testid="card-modulo-orcamentos"]');
+      if (card) { card.click(); return; }
       const tab = Array.from(document.querySelectorAll('[role="tab"]')).find(b => /or[cç]amentos/i.test(b.textContent || ''));
-      tab?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-      tab?.click();
+      if (tab) {
+        tab.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+        tab.click();
+      }
     `);
     await waitFor(() => client.eval(`return Boolean(document.body?.innerText?.includes(${JSON.stringify(tituloUnico)}));`), 15000, 'Orçamento visível pós-reload');
 

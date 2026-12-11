@@ -18,6 +18,15 @@ UPDATE storage.buckets
    SET public = false
  WHERE id = 'documentos-pacientes';
 
+-- Índices leves para tornar a validação RLS de Storage sub-milissegundo (evita full-scan JSONB em listagens)
+CREATE INDEX IF NOT EXISTS idx_docs_clinicos_storage_user_ident
+  ON public.documentos_clinicos (user_id, lower(identificador))
+  WHERE identificador IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_docs_clinicos_storage_user_path
+  ON public.documentos_clinicos (user_id, (itens->>'pdfStoragePath'))
+  WHERE (itens->>'pdfStoragePath') IS NOT NULL;
+
 CREATE OR REPLACE FUNCTION public.pode_acessar_objeto_storage_clinica(
   p_object_name TEXT,
   p_owner UUID,
@@ -55,27 +64,13 @@ BEGIN
   v_prefixo := split_part(p_object_name, '/', 1);
   v_seg2 := split_part(p_object_name, '/', 2);
 
-  -- 2. Verifica papel/função (dono da clínica ou role admin/profissional/dentista)
-  IF v_uid = v_clinica THEN
-    v_eh_admin_prof := TRUE;
-  ELSE
-    SELECT EXISTS (
-      SELECT 1
-        FROM public.user_roles ur
-       WHERE ur.user_id = v_uid
-         AND (ur.clinica_id = v_clinica OR ur.clinica_id IS NULL)
-         AND lower(coalesce(ur.role::text, '')) IN ('admin', 'administrador', 'dentista', 'profissional', 'owner')
-    ) INTO v_eh_admin_prof;
-  END IF;
-
-  -- 3. Verifica pertencimento estrito à clínica do usuário autenticado
-  -- 3a. Prefixo é o próprio clinica_id ou user_id autenticado
+  -- 2. Verifica pertencimento estrito à clínica do usuário autenticado (somente consultas indexadas!)
+  -- 2a. Prefixo é o próprio clinica_id ou user_id autenticado
   IF v_prefixo = v_clinica::text OR v_prefixo = v_uid::text THEN
     v_pertence := TRUE;
   END IF;
 
-  -- 3b. Owner do objeto pertence à mesma clínica (somente para leitura/alteração/exclusão de objetos já existentes,
-  -- NUNCA para INSERT, pois no INSERT o owner é sempre o próprio remetente e o namespace precisa pertencer à clínica!)
+  -- 2b. Owner do objeto pertence à mesma clínica (somente para SELECT/UPDATE/DELETE, nunca INSERT)
   IF NOT v_pertence AND upper(coalesce(p_operacao, '')) <> 'INSERT' AND p_owner IS NOT NULL THEN
     IF p_owner = v_uid OR p_owner = v_clinica THEN
       v_pertence := TRUE;
@@ -89,74 +84,83 @@ BEGIN
     END IF;
   END IF;
 
-  -- 3c. Prefixo é um paciente_id pertencente à clínica
+  -- 2c. Prefixo é um paciente_id pertencente à clínica
   IF NOT v_pertence AND v_prefixo ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
     SELECT EXISTS (
       SELECT 1
         FROM public.pacientes p
-       WHERE p.id::text = v_prefixo
+       WHERE p.id = v_prefixo::uuid
          AND p.user_id = v_clinica
     ) INTO v_pertence;
   END IF;
 
-  -- 3d. Namespace `contratos/...`: vínculo obrigatório em public.documentos_clinicos da clínica
+  -- 2d. Namespace `contratos/...`: vínculo indexado em public.documentos_clinicos da clínica
   IF NOT v_pertence AND p_object_name LIKE 'contratos/%' THEN
-    SELECT EXISTS (
-      SELECT 1
-        FROM public.documentos_clinicos dc
-       WHERE (dc.user_id = v_clinica OR dc.clinica_id = v_clinica)
-         AND (
-           coalesce(dc.itens->>'pdfStoragePath', '') = p_object_name
-           OR coalesce(dc.itens->>'pdf_storage_path', '') = p_object_name
-           OR coalesce(dc.itens->>'pdfUrl', '') LIKE '%' || p_object_name
-           OR (v_seg2 <> '' AND lower(coalesce(dc.identificador, '')) = lower(v_seg2))
-           OR (v_seg2 <> '' AND lower(coalesce(dc.itens->>'contratoId', '')) = lower(v_seg2))
-           OR (v_seg2 <> '' AND dc.id::text = v_seg2)
-         )
-    ) INTO v_pertence;
+    IF v_seg2 <> '' THEN
+      SELECT EXISTS (
+        SELECT 1
+          FROM public.documentos_clinicos dc
+         WHERE dc.user_id = v_clinica
+           AND lower(dc.identificador) = lower(v_seg2)
+      ) INTO v_pertence;
+    END IF;
+    IF NOT v_pertence THEN
+      SELECT EXISTS (
+        SELECT 1
+          FROM public.documentos_clinicos dc
+         WHERE dc.user_id = v_clinica
+           AND (dc.itens->>'pdfStoragePath') = p_object_name
+      ) INTO v_pertence;
+    END IF;
+    IF NOT v_pertence AND v_seg2 ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
+      SELECT EXISTS (
+        SELECT 1
+          FROM public.documentos_clinicos dc
+         WHERE dc.id = v_seg2::uuid
+           AND (dc.user_id = v_clinica OR dc.clinica_id = v_clinica)
+      ) INTO v_pertence;
+    END IF;
   END IF;
 
-  -- 3e. Namespace `central-clinica/...`: vínculo obrigatório em documentos_clinicos_central (V4.4+)
+  -- 2e. Namespace `central-clinica/...`: vínculo em documentos_clinicos_central (V4.4+)
   IF NOT v_pertence AND p_object_name LIKE 'central-clinica/%' AND to_regclass('public.documentos_clinicos_central') IS NOT NULL THEN
     EXECUTE
       'SELECT EXISTS (
          SELECT 1
            FROM public.documentos_clinicos_central d
           WHERE d.user_id = $1
-            AND (
-              coalesce(d.pdf_storage_path, '''') = $2
-              OR ($3 <> '''' AND lower(coalesce(d.codigo_documento, '''')) = lower($3))
-            )
+            AND (d.pdf_storage_path = $2 OR ($3 <> '''' AND lower(d.codigo_documento) = lower($3)))
        )'
       INTO v_tmp
       USING v_clinica, p_object_name, v_seg2;
     v_pertence := COALESCE(v_tmp, FALSE);
   END IF;
 
-  -- 3f. Namespace `orientacoes/...`: vínculo obrigatório em orientacoes_pos_procedimento (V4.4+)
+  -- 2f. Namespace `orientacoes/...`: vínculo em orientacoes_pos_procedimento (V4.4+)
   IF NOT v_pertence AND p_object_name LIKE 'orientacoes/%' AND to_regclass('public.orientacoes_pos_procedimento') IS NOT NULL THEN
     EXECUTE
       'SELECT EXISTS (
          SELECT 1
            FROM public.orientacoes_pos_procedimento o
           WHERE o.user_id = $1
-            AND (
-              coalesce(o.pdf_storage_path, '''') = $2
-              OR ($3 <> '''' AND lower(coalesce(o.codigo_documento, '''')) = lower($3))
-            )
+            AND (o.pdf_storage_path = $2 OR ($3 <> '''' AND lower(o.codigo_documento) = lower($3)))
        )'
       INTO v_tmp
       USING v_clinica, p_object_name, v_seg2;
     v_pertence := COALESCE(v_tmp, FALSE);
   END IF;
 
-  -- 3g. Fallback legado: referência explícita em public.documentos_paciente da clínica
-  IF NOT v_pertence AND to_regclass('public.documentos_paciente') IS NOT NULL THEN
+  -- 2g. Fallback legado: referência explícita em public.documentos_paciente da clínica (somente se não for prefixo já tratado)
+  IF NOT v_pertence
+     AND p_object_name NOT LIKE 'contratos/%'
+     AND p_object_name NOT LIKE 'central-clinica/%'
+     AND p_object_name NOT LIKE 'orientacoes/%'
+     AND to_regclass('public.documentos_paciente') IS NOT NULL THEN
     SELECT EXISTS (
       SELECT 1
         FROM public.documentos_paciente dp
        WHERE dp.user_id = v_clinica
-         AND coalesce(dp.url, '') LIKE '%' || p_object_name || '%'
+         AND dp.url LIKE '%' || p_object_name || '%'
     ) INTO v_pertence;
   END IF;
 
@@ -164,13 +168,25 @@ BEGIN
     RETURN FALSE;
   END IF;
 
-  -- 4. Autorização por operação e função
+  -- 3. Autorização por operação e função
   IF upper(coalesce(p_operacao, '')) IN ('SELECT', 'INSERT') THEN
     RETURN TRUE;
   END IF;
 
   IF upper(coalesce(p_operacao, '')) IN ('UPDATE', 'DELETE') THEN
-    -- Exige perfil administrativo ou profissional responsável
+    -- Verifica papel/função somente para mutações/exclusões (economiza query em SELECT)
+    IF v_uid = v_clinica THEN
+      v_eh_admin_prof := TRUE;
+    ELSE
+      SELECT EXISTS (
+        SELECT 1
+          FROM public.user_roles ur
+         WHERE ur.user_id = v_uid
+           AND (ur.clinica_id = v_clinica OR ur.clinica_id IS NULL)
+           AND lower(coalesce(ur.role::text, '')) IN ('admin', 'administrador', 'dentista', 'profissional', 'owner')
+      ) INTO v_eh_admin_prof;
+    END IF;
+
     IF NOT v_eh_admin_prof THEN
       RETURN FALSE;
     END IF;
@@ -180,13 +196,11 @@ BEGIN
       SELECT EXISTS (
         SELECT 1
           FROM public.documentos_clinicos dc
-         WHERE (dc.user_id = v_clinica OR dc.clinica_id = v_clinica)
+         WHERE dc.user_id = v_clinica
            AND dc.assinado_em IS NOT NULL
            AND (
-             coalesce(dc.itens->>'pdfStoragePath', '') = p_object_name
-             OR coalesce(dc.itens->>'pdf_storage_path', '') = p_object_name
-             OR (v_seg2 <> '' AND lower(coalesce(dc.identificador, '')) = lower(v_seg2))
-             OR (v_seg2 <> '' AND lower(coalesce(dc.itens->>'contratoId', '')) = lower(v_seg2))
+             (dc.itens->>'pdfStoragePath') = p_object_name
+             OR (v_seg2 <> '' AND lower(dc.identificador) = lower(v_seg2))
            )
       ) INTO v_contrato_assinado;
       IF v_contrato_assinado THEN

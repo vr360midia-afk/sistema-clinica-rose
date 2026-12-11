@@ -768,16 +768,20 @@ async function runBrowserSession({ email, password, mobile, port, label }) {
 }
 
 async function openBudgetApprovalModal(client, orcTitle) {
-  await client.send('Page.navigate', { url: `${PREVIEW_URL}/pacientes?id=${DEMO_PATIENT_ID}` });
+  await client.send('Page.navigate', { url: `${PREVIEW_URL}/pacientes?id=${DEMO_PATIENT_ID}&tab=orcamentos` });
   await waitFor(
-    () => client.eval(`return Boolean(Array.from(document.querySelectorAll('[role="tab"]')).find(b => /or[cç]amentos/i.test(b.textContent || '')));`),
+    () => client.eval(`return Boolean(document.querySelector('[data-testid="card-modulo-orcamentos"]') || document.body?.innerText?.includes(${JSON.stringify(orcTitle)}) || Array.from(document.querySelectorAll('[role="tab"]')).find(b => /or[cç]amentos/i.test(b.textContent || '')));`),
     25000,
     'Aba Orçamentos'
   );
   await client.eval(`
+    const card = document.querySelector('[data-testid="card-modulo-orcamentos"]');
+    if (card) { card.click(); return; }
     const tab = Array.from(document.querySelectorAll('[role="tab"]')).find(b => /or[cç]amentos/i.test(b.textContent || ''));
-    tab?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    tab?.click();
+    if (tab) {
+      tab.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      tab.click();
+    }
   `);
   await waitFor(
     () => client.eval(`return Boolean(document.body?.innerText?.includes(${JSON.stringify(orcTitle)}));`),
@@ -929,16 +933,20 @@ async function runPart2RealBrowserTests({ memberEmail, memberPass }) {
     assert(25, '[MOBILE iPhone REAL] Nova tentativa após falha de conexão aprova com sucesso preservando dados', dbMobileOk?.status === 'aprovado');
 
     // #26 — Recarregar página completamente no celular e confirmar status Aprovado persistido na UI!
-    await sessMobileAdmin.client.send('Page.navigate', { url: `${PREVIEW_URL}/pacientes?id=${DEMO_PATIENT_ID}` });
+    await sessMobileAdmin.client.send('Page.navigate', { url: `${PREVIEW_URL}/pacientes?id=${DEMO_PATIENT_ID}&tab=orcamentos` });
     await waitFor(
-      () => sessMobileAdmin.client.eval(`return Boolean(Array.from(document.querySelectorAll('[role="tab"]')).find(b => /or[cç]amentos/i.test(b.textContent || '')));`),
+      () => sessMobileAdmin.client.eval(`return Boolean(document.querySelector('[data-testid="card-modulo-orcamentos"]') || document.body?.innerText?.includes(${JSON.stringify(orcMobileAdmin.titulo)}) || Array.from(document.querySelectorAll('[role="tab"]')).find(b => /or[cç]amentos/i.test(b.textContent || '')));`),
       25000,
       'Aba Orçamentos pós-reload'
     );
     await sessMobileAdmin.client.eval(`
+      const card = document.querySelector('[data-testid="card-modulo-orcamentos"]');
+      if (card) { card.click(); return; }
       const tab = Array.from(document.querySelectorAll('[role="tab"]')).find(b => /or[cç]amentos/i.test(b.textContent || ''));
-      tab?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-      tab?.click();
+      if (tab) {
+        tab.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+        tab.click();
+      }
     `);
     await waitFor(
       () => sessMobileAdmin.client.eval(`return Boolean(document.body?.innerText?.includes(${JSON.stringify(orcMobileAdmin.titulo)}));`),
