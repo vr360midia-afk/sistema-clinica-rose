@@ -57,8 +57,6 @@ export const useQuickPatientForm = (onPatientCreated: (patientId: string) => voi
   });
 
   const onSubmit = async (data: QuickPatientFormData) => {
-    console.log('Iniciando salvamento do paciente:', data);
-    
     try {
       setIsLoading(true);
       
@@ -85,10 +83,7 @@ export const useQuickPatientForm = (onPatientCreated: (patientId: string) => voi
         observacoes: data.observacoes?.trim() || ''
       };
       
-      console.log('Dados preparados para salvar:', pacienteData);
-      
       const novoPaciente = await addPaciente(pacienteData);
-      console.log('Paciente criado com sucesso:', novoPaciente);
       
       toast.success(`Paciente ${data.nome} cadastrado com sucesso!`);
       onPatientCreated(novoPaciente.id);

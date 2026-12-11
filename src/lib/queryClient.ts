@@ -115,9 +115,19 @@ export function clearClinicalQueryCache() {
   if (typeof window === 'undefined') return;
   try {
     const ssKeys: string[] = [];
+    const ssPrefixes = [
+      'dental_roles_',
+      'dental_perms_',
+      'dental_ultimo_paciente_id',
+      'auto_open_orcamento_id',
+      'atendimento_rascunho_',
+      'clinica_v460_rascunho_atendimento_',
+      'etapa_tratamento_',
+      'spa_redirect',
+    ];
     for (let i = 0; i < sessionStorage.length; i++) {
       const k = sessionStorage.key(i);
-      if (k && (k.startsWith('dental_roles_') || k.startsWith('dental_perms_'))) {
+      if (k && ssPrefixes.some((p) => k === p || k.startsWith(p))) {
         ssKeys.push(k);
       }
     }
@@ -128,14 +138,35 @@ export function clearClinicalQueryCache() {
 
   try {
     const lsKeys: string[] = [];
+    const lsPrefixes = [
+      'dental_clinica_id_',
+      'dental-system-',
+      'config_contrato_',
+      'resumo_ia_paciente_',
+      'contrato_',
+      'contrato_assinado_',
+      'orcamento_',
+      'anamnese_payload_',
+      'anamnese_slug_',
+      'anamnese_bloqueada_',
+      'anamnese:atualizada',
+      'atendimento_dia_rascunho_',
+      'clinica_v460_rascunho_atendimento_',
+      'pendencias_gestao_',
+      'clinica_v480_pendencias_gestao_',
+      'clinica_mensagens_whatsapp_',
+      'sistema_clinica_pagador_nf_',
+      'assinatura_padrao_',
+      'autorizacao_assinatura_',
+      'triagem_integridade_',
+      'config_ia_',
+      'contas_bancarias_',
+      'maquinas_cartao_',
+      'origens_lead_',
+    ];
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (
-        k &&
-        (k.startsWith('dental_clinica_id_') ||
-          k.startsWith('dental-system-') ||
-          k.startsWith('config_contrato_'))
-      ) {
+      if (k && lsPrefixes.some((p) => k === p || k.startsWith(p))) {
         lsKeys.push(k);
       }
     }

@@ -971,8 +971,11 @@ async function main() {
       const fin = docContratoRow.itens?.financeiro;
       assert.strictEqual(Number(fin?.total), 5000, 'Total do contrato deve ser 5000');
       assert.strictEqual(Number(fin?.resumoContratual?.totalContratado), 5000, 'resumoContratual.totalContratado deve ser 5000');
-      assert.strictEqual(Number(fin?.resumoContratual?.valorRecebidoEfetivo), 2000, 'valorRecebidoEfetivo deve ser 2000');
-      assert.strictEqual(Number(fin?.resumoContratual?.saldoDiretoClinica), 3000, 'saldoDiretoClinica deve ser 3000');
+      assert.strictEqual(fin?.resumoContratual?.recalculadoNoServidor, true, 'resumoContratual deve ser recalculado no servidor');
+      // Preserva bloqueio de autodeclaração pelo paciente no link público (V4.3.1 + V5.0.1):
+      // sem confirmação financeira autorizada pela clínica, recebido efetivo = 0 e saldo direto = 5000.
+      assert.strictEqual(Number(fin?.resumoContratual?.valorRecebidoEfetivo), 0, 'Aprovação pública não deve autodeclarar recebimento (valorRecebidoEfetivo=0)');
+      assert.strictEqual(Number(fin?.resumoContratual?.saldoDiretoClinica), 5000, 'saldoDiretoClinica deve refletir o valor pendente de confirmação (5000)');
 
       const somaParcs = (fin?.parcelas || []).reduce((acc: number, p: any) => acc + Number(p.valor || 0), 0);
       assert.strictEqual(somaParcs, 5000, 'Soma das parcelas deve ser 5000');

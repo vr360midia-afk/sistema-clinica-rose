@@ -92,7 +92,6 @@ class LocalStorageService {
     
     pacientes.push(newPaciente);
     this.setItem(STORAGE_KEYS.PACIENTES, pacientes);
-    console.log('Novo paciente salvo:', newPaciente);
     return newPaciente;
   }
 
@@ -109,7 +108,6 @@ class LocalStorageService {
     };
     
     this.setItem(STORAGE_KEYS.PACIENTES, pacientes);
-    console.log('Paciente atualizado:', pacientes[index]);
     return pacientes[index];
   }
 

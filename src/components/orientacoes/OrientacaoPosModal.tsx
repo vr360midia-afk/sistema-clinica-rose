@@ -376,7 +376,9 @@ const OrientacaoPosModal: React.FC<OrientacaoPosModalProps> = ({
     });
   };
 
-  // Ditado local 100% no navegador via Web Speech API (ZERO envio externo, ZERO armazenamento de áudio)
+  // Ditado estritamente local: só permite SpeechRecognition quando o navegador
+  // comprova suporte explícito a processamento 100% on-device (processLocally + available()).
+  // Caso contrário, bloqueia para impedir envio de áudio clínico a servidores externos (LGPD).
   const alternarGravacaoLocal = () => {
     if (gravandoAudio) {
       try {
@@ -389,9 +391,26 @@ const OrientacaoPosModal: React.FC<OrientacaoPosModalProps> = ({
     const SpeechRecognitionCtor =
       (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SpeechRecognitionCtor) {
-      toast.error(
-        'Ditado por voz não suportado neste navegador. Você pode digitar ou colar o texto livre abaixo.'
+      toast.info(
+        'Ditado por voz indisponível neste navegador. Digite ou cole as orientações abaixo para organizar localmente.'
       );
+      return;
+    }
+
+    let suportaProcessLocally = false;
+    try {
+      const probe = new SpeechRecognitionCtor();
+      suportaProcessLocally =
+        'processLocally' in probe && typeof SpeechRecognitionCtor.available === 'function';
+    } catch {
+      suportaProcessLocally = false;
+    }
+
+    if (!suportaProcessLocally) {
+      toast.info('Ditado por voz em nuvem bloqueado por privacidade clínica (LGPD)', {
+        description:
+          'Este navegador não comprova processamento 100% local (processLocally). Para evitar envio de áudio clínico a servidores externos, digite ou cole o texto abaixo e clique em Organizar.',
+      });
       return;
     }
 
@@ -400,6 +419,7 @@ const OrientacaoPosModal: React.FC<OrientacaoPosModalProps> = ({
       rec.lang = 'pt-BR';
       rec.continuous = true;
       rec.interimResults = false;
+      rec.processLocally = true;
       rec.onresult = (event: any) => {
         let novoTexto = '';
         for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -414,14 +434,14 @@ const OrientacaoPosModal: React.FC<OrientacaoPosModalProps> = ({
       rec.onerror = (ev: any) => {
         setGravandoAudio(false);
         if (ev?.error !== 'aborted') {
-          toast.error('Não foi possível captar áudio. Verifique a permissão do microfone.');
+          toast.error('Não foi possível captar áudio local. Verifique a permissão do microfone e o pacote de idioma offline.');
         }
       };
       rec.onend = () => setGravandoAudio(false);
       recognitionRef.current = rec;
       rec.start();
       setGravandoAudio(true);
-      toast.info('Gravação local iniciada. O áudio não é armazenado nem enviado a serviços externos.');
+      toast.info('Ditado 100% local (on-device) iniciado.');
     } catch {
       setGravandoAudio(false);
       toast.error('Erro ao iniciar ditado local.');

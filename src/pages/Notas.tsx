@@ -123,8 +123,6 @@ const Notas = () => {
         notaData.lembrete_data = new Date(newNota.lembrete_data).toISOString();
       }
 
-      console.log('Dados para criar nota:', notaData);
-
       const { data, error } = await supabase
         .from('notas')
         .insert(notaData)
@@ -132,11 +130,9 @@ const Notas = () => {
         .single();
 
       if (error) {
-        console.error('Erro do Supabase:', error);
+        console.error('Erro do Supabase ao criar nota:', error.code || error.message);
         throw error;
       }
-
-      console.log('Nota criada:', data);
 
       toast({
         title: "Sucesso",
@@ -173,15 +169,13 @@ const Notas = () => {
         ...dados
       };
 
-      console.log('Dados para atualizar nota:', updateData);
-
       const { error } = await supabase
         .from('notas')
         .update(updateData)
         .eq('id', id);
 
       if (error) {
-        console.error('Erro do Supabase:', error);
+        console.error('Erro do Supabase ao atualizar nota:', error.code || error.message);
         throw error;
       }
 

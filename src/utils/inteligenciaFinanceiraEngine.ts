@@ -94,23 +94,40 @@ export const DEFAULT_CONFIG_INTELIGENCIA_FINANCEIRA: ConfigInteligenciaFinanceir
   metasMensais: DEFAULT_METAS_MENSAIS,
 };
 
-const round2 = (n: number): number => Math.round((Number(n || 0) + Number.EPSILON) * 100) / 100;
+const toCentavos = (n: number): number => Math.round((Number(n || 0) + Number.EPSILON) * 100);
+const fromCentavos = (c: number): number => Math.round(c) / 100;
+const round2 = (n: number): number => fromCentavos(toCentavos(n));
+
+function deduplicarPorId<T extends { id?: any }>(lista: T[]): T[] {
+  const vistos = new Set<string>();
+  const out: T[] = [];
+  for (const item of lista || []) {
+    if (!item) continue;
+    const id = item.id !== undefined && item.id !== null ? String(item.id) : '';
+    if (id) {
+      if (vistos.has(id)) continue;
+      vistos.add(id);
+    }
+    out.push(item);
+  }
+  return out;
+}
 
 export function calcularCustoHoraClinica(premissas: PremissasHoraClinica) {
-  const despesaMensalTotal = round2(
-    Number(premissas.aluguel || 0) +
-      Number(premissas.condominio || 0) +
-      Number(premissas.energia || 0) +
-      Number(premissas.internet || 0) +
-      Number(premissas.sistemas || 0) +
-      Number(premissas.contabilidade || 0) +
-      Number(premissas.funcionarios || 0) +
-      Number(premissas.proLabore || 0) +
-      Number(premissas.manutencao || 0) +
-      Number(premissas.limpeza || 0) +
-      Number(premissas.esterilizacao || 0) +
-      Number(premissas.outrasDespesas || 0)
-  );
+  const despesaMensalCentavos =
+    toCentavos(premissas.aluguel) +
+    toCentavos(premissas.condominio) +
+    toCentavos(premissas.energia) +
+    toCentavos(premissas.internet) +
+    toCentavos(premissas.sistemas) +
+    toCentavos(premissas.contabilidade) +
+    toCentavos(premissas.funcionarios) +
+    toCentavos(premissas.proLabore) +
+    toCentavos(premissas.manutencao) +
+    toCentavos(premissas.limpeza) +
+    toCentavos(premissas.esterilizacao) +
+    toCentavos(premissas.outrasDespesas);
+  const despesaMensalTotal = fromCentavos(despesaMensalCentavos);
   const horasDisp = Math.max(0, Number(premissas.horasDisponiveisMes || 0));
   const horasProd = Math.max(0, Math.min(horasDisp || Number(premissas.horasProdutivasMes || 0), Number(premissas.horasProdutivasMes || 0)));
 
@@ -280,25 +297,34 @@ export function calcularRentabilidadeTratamentos(params: {
     custosMap.set(c.procedimentoNome.trim().toLowerCase(), c);
   });
 
-  return (params.orcamentosAprovados || []).map((orc) => {
-    const valorContratado = round2(Number(orc?.total ?? orc?.valor_total ?? 0));
-    const descontoConcedido = round2(Number(orc?.desconto || 0));
-    const txsOrc = (params.transacoes || []).filter(
+  const orcsUnicos = deduplicarPorId(params.orcamentosAprovados || []);
+  const txsUnicas = deduplicarPorId(params.transacoes || []);
+
+  return orcsUnicos.map((orc) => {
+    const valorContratadoCent = toCentavos(Number(orc?.total ?? orc?.valor_total ?? 0));
+    const valorContratado = fromCentavos(valorContratadoCent);
+    const descontoConcedido = fromCentavos(toCentavos(Number(orc?.desconto || 0)));
+    const txsOrc = txsUnicas.filter(
       (t) =>
         !ehTransferencia(t) &&
         t?.tipo === 'receita' &&
         t?.status !== 'cancelado' &&
+        t?.status !== 'estornado' &&
         String(t?.orcamentoId || t?.orcamento_id || '') === String(orc.id)
     );
-    const receitaRecebida = round2(
-      txsOrc.filter((t) => t?.status === 'pago').reduce((s, t) => s + Number(t?.valor || 0), 0)
-    );
-    const receitaPrevista = round2(Math.max(0, valorContratado - receitaRecebida));
+    const receitaRecebidaCent = txsOrc.reduce((s, t) => {
+      if (t?.status === 'pago') return s + toCentavos(Number(t?.valor || 0));
+      if (t?.status === 'parcial' || t?.status === 'recebido_parcialmente') {
+        return s + toCentavos(Number(t?.valor_pago ?? t?.valorPago ?? 0));
+      }
+      return s;
+    }, 0);
+    const receitaRecebida = fromCentavos(receitaRecebidaCent);
+    const receitaPrevista = fromCentavos(Math.max(0, valorContratadoCent - receitaRecebidaCent));
 
-    // Taxas já registradas nas transações (sem duplicar!)
-    const taxasEfetivas = round2(
-      txsOrc.reduce((s, t) => s + Number(t?.valor_taxa ?? t?.taxa_valor ?? 0), 0)
-    );
+    // Taxas já registradas nas transações (em centavos exatos, sem duplicar!)
+    const taxasEfetivasCent = txsOrc.reduce((s, t) => s + toCentavos(Number(t?.valor_taxa ?? t?.taxa_valor ?? 0)), 0);
+    const taxasEfetivas = fromCentavos(taxasEfetivasCent);
 
     // Verifica se há custos cadastrados correspondentes aos itens deste orçamento (NUNCA inventa custo fictício)
     const itens = Array.isArray(orc?.itens) ? orc.itens : [];
@@ -366,45 +392,51 @@ export function calcularDashboardGerencial(params: {
 
   const iso = (raw: any) => String(raw || '').slice(0, 10);
 
-  const txsValidas = (params.transacoes || []).filter((t) => t && t.status !== 'cancelado' && !ehTransferencia(t));
-
-  // Regime de CAIXA (recebimentos efetivamente pagos no mês)
-  const recebimentosCaixaMes = round2(
-    txsValidas
-      .filter((t) => t.tipo === 'receita' && t.status === 'pago' && iso(t.data).startsWith(mesAtualPrefix))
-      .reduce((s, t) => s + Number(t.valor || 0), 0)
+  const txsValidas = deduplicarPorId(params.transacoes || []).filter(
+    (t) => t && t.status !== 'cancelado' && t.status !== 'estornado' && !ehTransferencia(t)
   );
-  const despesasPagasMes = round2(
-    txsValidas
-      .filter((t) => t.tipo === 'despesa' && t.status === 'pago' && iso(t.data).startsWith(mesAtualPrefix))
-      .reduce((s, t) => s + Number(t.valor || 0), 0)
-  );
+  const orcsUnicos = deduplicarPorId(params.orcamentos || []);
 
-  // Regime de COMPETÊNCIA (orçamentos aprovados no mês)
-  const orcsMes = (params.orcamentos || []).filter((o) =>
+  // Regime de CAIXA (recebimentos efetivamente pagos no mês — centavos exatos)
+  const recebimentosCaixaCent = txsValidas
+    .filter((t) => t.tipo === 'receita' && (t.status === 'pago' || t.status === 'parcial' || t.status === 'recebido_parcialmente') && iso(t.data_pagamento || t.dataPagamento || t.data).startsWith(mesAtualPrefix))
+    .reduce((s, t) => s + toCentavos(t.status === 'pago' ? Number(t.valor || 0) : Number(t.valor_pago ?? t.valorPago ?? 0)), 0);
+  const recebimentosCaixaMes = fromCentavos(recebimentosCaixaCent);
+  const despesasPagasCent = txsValidas
+    .filter((t) => t.tipo === 'despesa' && t.status === 'pago' && iso(t.data_pagamento || t.dataPagamento || t.data).startsWith(mesAtualPrefix))
+    .reduce((s, t) => s + toCentavos(Number(t.valor || 0)), 0);
+  const despesasPagasMes = fromCentavos(despesasPagasCent);
+
+  // Regime de COMPETÊNCIA (orçamentos aprovados no mês — centavos exatos)
+  const orcsMes = orcsUnicos.filter((o) =>
     iso(o?.aprovado_em || o?.criado_em || o?.createdAt || o?.data).startsWith(mesAtualPrefix)
   );
   const aprovadosMes = orcsMes.filter((o) => o?.status === 'aprovado');
-  const receitaContratadaMes = round2(
-    aprovadosMes.reduce((s, o) => s + Number(o?.total ?? o?.valor_total ?? 0), 0)
-  );
-  const ticketMedio = aprovadosMes.length > 0 ? round2(receitaContratadaMes / aprovadosMes.length) : 0;
+  const receitaContratadaCent = aprovadosMes.reduce((s, o) => s + toCentavos(Number(o?.total ?? o?.valor_total ?? 0)), 0);
+  const receitaContratadaMes = fromCentavos(receitaContratadaCent);
+  const ticketMedio = aprovadosMes.length > 0 ? fromCentavos(Math.round(receitaContratadaCent / aprovadosMes.length)) : 0;
 
-  const baseConversao = (params.orcamentos || []).filter((o) =>
+  const baseConversao = orcsUnicos.filter((o) =>
     ['enviado', 'aguardando_aprovacao', 'aprovado', 'recusado', 'rejeitado'].includes(String(o?.status || '').toLowerCase())
   );
   const aprovadosTotal = baseConversao.filter((o) => o?.status === 'aprovado').length;
   const taxaConversaoPercent =
     baseConversao.length > 0 ? round2((aprovadosTotal / baseConversao.length) * 100) : null;
 
-  // Inadimplência (receitas não pagas com vencimento anterior a hoje)
-  const inadimplenciaTotal = round2(
-    txsValidas
-      .filter((t) => t.tipo === 'receita' && t.status !== 'pago' && iso(t.data) && iso(t.data) < hojeIso)
-      .reduce((s, t) => s + Number(t.valor || 0), 0)
-  );
+  // Inadimplência (receitas não pagas com vencimento anterior a hoje — centavos exatos)
+  const valorPendenteTxCent = (t: any) => {
+    const totalC = toCentavos(Number(t?.valor || 0));
+    if (t?.status === 'parcial' || t?.status === 'recebido_parcialmente') {
+      return Math.max(0, totalC - toCentavos(Number(t?.valor_pago ?? t?.valorPago ?? 0)));
+    }
+    return totalC;
+  };
+  const inadimplenciaCent = txsValidas
+    .filter((t) => t.tipo === 'receita' && t.status !== 'pago' && iso(t.data_vencimento || t.vencimento || t.data) && iso(t.data_vencimento || t.vencimento || t.data) < hojeIso)
+    .reduce((s, t) => s + valorPendenteTxCent(t), 0);
+  const inadimplenciaTotal = fromCentavos(inadimplenciaCent);
 
-  // Projeção de Fluxo de Caixa 30 / 60 / 90 dias (receitas pendentes - despesas pendentes)
+  // Projeção de Fluxo de Caixa 30 / 60 / 90 dias (receitas pendentes - despesas pendentes em centavos)
   const addD = (d: number) => {
     const dt = new Date(agora);
     dt.setDate(dt.getDate() + d);
@@ -415,13 +447,19 @@ export function calcularDashboardGerencial(params: {
   const d90 = addD(90);
 
   const projJanela = (ateIso: string) => {
-    const rec = txsValidas
-      .filter((t) => t.tipo === 'receita' && t.status !== 'pago' && iso(t.data) >= hojeIso && iso(t.data) <= ateIso)
-      .reduce((s, t) => s + Number(t.valor || 0), 0);
-    const desp = txsValidas
-      .filter((t) => t.tipo === 'despesa' && t.status !== 'pago' && iso(t.data) >= hojeIso && iso(t.data) <= ateIso)
-      .reduce((s, t) => s + Number(t.valor || 0), 0);
-    return { aReceber: round2(rec), aPagar: round2(desp), saldoProjetado: round2(rec - desp) };
+    const recC = txsValidas
+      .filter((t) => {
+        const dtV = iso(t.data_vencimento || t.vencimento || t.data);
+        return t.tipo === 'receita' && t.status !== 'pago' && dtV >= hojeIso && dtV <= ateIso;
+      })
+      .reduce((s, t) => s + valorPendenteTxCent(t), 0);
+    const despC = txsValidas
+      .filter((t) => {
+        const dtV = iso(t.data_vencimento || t.vencimento || t.data);
+        return t.tipo === 'despesa' && t.status !== 'pago' && dtV >= hojeIso && dtV <= ateIso;
+      })
+      .reduce((s, t) => s + valorPendenteTxCent(t), 0);
+    return { aReceber: fromCentavos(recC), aPagar: fromCentavos(despC), saldoProjetado: fromCentavos(recC - despC) };
   };
 
   // Despesas por categoria

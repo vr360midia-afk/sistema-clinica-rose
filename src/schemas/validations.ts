@@ -34,7 +34,7 @@ export const pacienteSchema = z.object({
 export const consultaSchema = z.object({
   id: z.string().optional().nullable(),
   pacienteId: z.string().min(1, 'Paciente é obrigatório'),
-  data: z.preprocess((val) => (typeof val === 'string' ? new Date(val) : val), z.date({ required_error: 'Data é obrigatória' })),
+  data: z.preprocess((val) => (typeof val === 'string' ? new Date(val) : val), z.date({ error: 'Data é obrigatória' })),
   hora: z.string().regex(/^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$/, 'Formato de hora inválido'),
   horaFim: z.string().optional().nullable(),
   duracao: z.number().min(5, 'Duração mínima de 5 minutos').default(60),

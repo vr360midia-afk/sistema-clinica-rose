@@ -1630,10 +1630,8 @@ Deno.serve(async (req) => {
           }
           return f;
         });
-        const houveNormalizacao = formasNorm.some((f: any, idx: number) => f !== condicaoEscolhida.propostaV3.formas[idx]);
         condicaoEscolhida = {
           ...condicaoEscolhida,
-          ...(houveNormalizacao ? { resumoContratual: undefined } : {}),
           propostaV3: {
             ...condicaoEscolhida.propostaV3,
             formas: formasNorm,
@@ -1838,6 +1836,169 @@ Deno.serve(async (req) => {
         };
       }
 
+/**
+ * Recalcula no servidor (em centavos exatos) o resumo contratual a partir das formas
+ * financeiras confiáveis já normalizadas (bloqueando autodeclaração de pagamento pelo paciente).
+ */
+function recalcularResumoContratualServidor(
+  condicao: any,
+  totalFinal: number,
+  parcelasGeradas: any[]
+): Record<string, any> {
+  const totalContratadoCentavos = Math.round(Number(totalFinal || 0) * 100);
+  let valorAutorizadoCartaoCentavos = 0;
+  let valorLiquidadoCartaoCentavos = 0;
+  let valorAguardandoCartaoCentavos = 0;
+  let valorFinanciamentoExternoCentavos = 0;
+  let valorRepasseCapimRecebidoCentavos = 0;
+  let valorParceriaCentavos = 0;
+  let valorRecebidoEfetivoCentavos = 0;
+  let saldoDiretoClinicaCentavos = 0;
+  let valorAReceberOperadorasCentavos = 0;
+  let valorAReceberFinanceirasCentavos = 0;
+
+  const formas = Array.isArray(condicao?.propostaV3?.formas) ? condicao.propostaV3.formas : [];
+
+  if (formas.length > 0) {
+    for (const f of formas) {
+      const fc = Math.round(Number(f?.valorCentavos ?? Math.round(Number(f?.valor || 0) * 100)));
+      if (!Number.isFinite(fc) || fc <= 0) continue;
+      const meio = String(f?.meio || "").toLowerCase();
+      const sit = String(f?.situacao || "").toLowerCase();
+      const conf = f?.confirmadoFinanceiramente === true;
+
+      if (meio === "cartao_credito" || meio === "cartao_debito") {
+        if (sit === "autorizado" && conf) {
+          valorAutorizadoCartaoCentavos += fc;
+          valorAReceberOperadorasCentavos += fc;
+        } else if (sit === "liquidado_operadora" && conf) {
+          valorLiquidadoCartaoCentavos += fc;
+          valorRecebidoEfetivoCentavos += fc;
+        } else {
+          valorAguardandoCartaoCentavos += fc;
+        }
+      } else if (meio === "financiamento_capim") {
+        if (sit !== "recusado") valorFinanciamentoExternoCentavos += fc;
+        if (sit === "repasse_recebido" && conf) {
+          const rep = Math.round(Number(f?.repasseRecebidoCentavos || fc));
+          valorRepasseCapimRecebidoCentavos += rep;
+          valorRecebidoEfetivoCentavos += rep;
+        } else if (sit === "aprovado" || sit === "formalizado") {
+          valorAReceberFinanceirasCentavos += fc;
+        }
+      } else if (meio === "parceria") {
+        valorParceriaCentavos += fc;
+      } else {
+        const parcs = Array.isArray(f?.parcelas) && f.parcelas.length > 0 ? f.parcelas : null;
+        if (parcs) {
+          for (const p of parcs) {
+            const pc = Math.round(Number(p?.valorCentavos ?? Math.round(Number(p?.valor || 0) * 100)));
+            if (!Number.isFinite(pc) || pc <= 0) continue;
+            const psit = String(p?.situacao || "").toLowerCase();
+            if (psit === "cancelado") continue;
+            const pConf = p?.confirmadoFinanceiramente === true || conf;
+            if (psit === "recebido" && pConf) {
+              valorRecebidoEfetivoCentavos += pc;
+            } else if ((psit === "recebido_parcialmente" || psit === "parcialmente_recebido") && pConf) {
+              const rec = Math.max(0, Math.min(pc, Math.round(Number(p?.valorRecebidoCentavos || 0))));
+              valorRecebidoEfetivoCentavos += rec;
+              saldoDiretoClinicaCentavos += pc - rec;
+            } else {
+              saldoDiretoClinicaCentavos += pc;
+            }
+          }
+        } else {
+          if (sit === "recebido" && conf) {
+            valorRecebidoEfetivoCentavos += fc;
+          } else if ((sit === "recebido_parcialmente" || sit === "parcialmente_recebido") && conf) {
+            const rec = Math.max(0, Math.min(fc, Math.round(Number(f?.valorRecebidoCentavos || 0))));
+            valorRecebidoEfetivoCentavos += rec;
+            saldoDiretoClinicaCentavos += fc - rec;
+          } else {
+            saldoDiretoClinicaCentavos += fc;
+          }
+        }
+      }
+    }
+  } else {
+    for (const p of parcelasGeradas || []) {
+      const pc = Math.round(Number(p?.valor || 0) * 100);
+      if (pc <= 0) continue;
+      const met = String(p?.metodo || "").toLowerCase();
+      const st = String(p?.status || "").toLowerCase();
+      if (/cart[aã]o/.test(met)) {
+        if (st === "autorizado") {
+          valorAutorizadoCartaoCentavos += pc;
+          valorAReceberOperadorasCentavos += pc;
+        } else if (st === "quitada") {
+          valorLiquidadoCartaoCentavos += pc;
+          valorRecebidoEfetivoCentavos += pc;
+        } else {
+          valorAguardandoCartaoCentavos += pc;
+        }
+      } else if (met.includes("parceria")) {
+        valorParceriaCentavos += pc;
+      } else if (met.includes("capim")) {
+        valorFinanciamentoExternoCentavos += pc;
+      } else if (st === "quitada" && p?.confirmadoFinanceiramente === true) {
+        valorRecebidoEfetivoCentavos += pc;
+      } else {
+        saldoDiretoClinicaCentavos += pc;
+      }
+    }
+  }
+
+  const c2r = (c: number) => Number((c / 100).toFixed(2));
+  const anterior = condicao?.resumoContratual && typeof condicao.resumoContratual === "object"
+    ? condicao.resumoContratual
+    : {};
+
+  // Normaliza rótulos de blocos/cronograma para não exibir "Recebido" em autodeclaração não confirmada
+  const blocosNormalizados = Array.isArray(anterior.blocos)
+    ? anterior.blocos.map((b: any) =>
+        valorRecebidoEfetivoCentavos === 0 && /recebid|quitad/i.test(String(b?.situacaoLabel || ""))
+          ? { ...b, situacaoLabel: "A vencer (aguardando confirmação)" }
+          : b
+      )
+    : [];
+  const cronogramaNormalizado = Array.isArray(anterior.cronograma)
+    ? anterior.cronograma.map((c: any) =>
+        valorRecebidoEfetivoCentavos === 0 && /recebid|quitad/i.test(String(c?.situacaoLabel || ""))
+          ? { ...c, situacaoLabel: "A vencer" }
+          : c
+      )
+    : [];
+
+  return {
+    ...anterior,
+    blocos: blocosNormalizados,
+    cronograma: cronogramaNormalizado,
+    totalContratadoCentavos,
+    totalContratado: c2r(totalContratadoCentavos),
+    valorAutorizadoCartaoCentavos,
+    valorAutorizadoCartao: c2r(valorAutorizadoCartaoCentavos),
+    valorLiquidadoCartaoCentavos,
+    valorLiquidadoCartao: c2r(valorLiquidadoCartaoCentavos),
+    valorAguardandoCartaoCentavos,
+    valorAguardandoCartao: c2r(valorAguardandoCartaoCentavos),
+    valorFinanciamentoExternoCentavos,
+    valorFinanciamentoExterno: c2r(valorFinanciamentoExternoCentavos),
+    valorRepasseCapimRecebidoCentavos,
+    valorRepasseCapimRecebido: c2r(valorRepasseCapimRecebidoCentavos),
+    valorParceriaCentavos,
+    valorParceria: c2r(valorParceriaCentavos),
+    valorRecebidoEfetivoCentavos,
+    valorRecebidoEfetivo: c2r(valorRecebidoEfetivoCentavos),
+    saldoDiretoClinicaCentavos,
+    saldoDiretoClinica: c2r(saldoDiretoClinicaCentavos),
+    valorAReceberOperadorasCentavos,
+    valorAReceberOperadoras: c2r(valorAReceberOperadorasCentavos),
+    valorAReceberFinanceirasCentavos,
+    valorAReceberFinanceiras: c2r(valorAReceberFinanceirasCentavos),
+    recalculadoNoServidor: true,
+  };
+}
+
       // Snapshot contratual imutável com UNICAMENTE a condição de pagamento aprovada
       const snapshotContrato = {
         contratoId,
@@ -1856,11 +2017,7 @@ Deno.serve(async (req) => {
         financeiro: (() => {
           const condicaoPublica = sanitizarObjetoPublicoServidor(condicaoEscolhida);
           const parcelasGeradas = gerarParcelasServidor(condicaoPublica, totalFinal, nowIso);
-          const resumoValidado =
-            condicaoPublica?.resumoContratual &&
-            Math.abs(Number(condicaoPublica.resumoContratual.totalContratado || 0) - totalFinal) <= 0.02
-              ? condicaoPublica.resumoContratual
-              : undefined;
+          const resumoServidor = recalcularResumoContratualServidor(condicaoPublica, totalFinal, parcelasGeradas);
           return {
             total: totalFinal,
             valorTotal: totalFinal,
@@ -1868,9 +2025,9 @@ Deno.serve(async (req) => {
             desconto: descontoFinal,
             valorDesconto: descontoFinal,
             totalExtenso: valorPorExtensoServidor(totalFinal),
-            condicaoEscolhida: condicaoPublica,
+            condicaoEscolhida: { ...condicaoPublica, resumoContratual: resumoServidor },
             propostaV3: condicaoPublica?.propostaV3 || undefined,
-            ...(resumoValidado ? { resumoContratual: resumoValidado } : {}),
+            resumoContratual: resumoServidor,
             formaPagamento: sanitizarTextoPublicoServidor(condicaoPublica.descricao || condicaoPublica.titulo || "Conforme aprovado"),
             detalhes: sanitizarTextoPublicoServidor(condicaoPublica.descricao),
             parcelas: parcelasGeradas,

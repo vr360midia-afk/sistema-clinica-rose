@@ -1,5 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { supabase } from '@/integrations/supabase/client';
+import { useAuth } from '@/context/AuthContext';
 import Layout from '@/components/layout/Layout';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -78,8 +80,18 @@ const formatarDataPtBr = (iso: string): string => {
   return dt.toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' });
 };
 
+const detectarDispositivoCurto = (): string => {
+  if (typeof navigator === 'undefined') return 'Web';
+  const ua = navigator.userAgent || '';
+  if (/iPad/i.test(ua)) return 'iPad';
+  if (/iPhone/i.test(ua)) return 'iPhone';
+  if (/Android/i.test(ua)) return 'Android';
+  return 'Computador';
+};
+
 /**
  * Modo Atendimento Unificado — opera integralmente sobre os registros oficiais do paciente
+ * com persistência segura cross-device (Supabase RLS + optimistic locking) para rascunhos.
  */
 const ModoAtendimentoWorkspace: React.FC<{
   item: ItemPainelDia;
@@ -87,6 +99,7 @@ const ModoAtendimentoWorkspace: React.FC<{
   onConcluirDia: (justificativa?: string) => Promise<void>;
 }> = ({ item, onVoltar, onConcluirDia }) => {
   const navigate = useNavigate();
+  const { user, clinicaId } = useAuth();
   const { consultas, prontuarios, anamneses, documentos, transacoes } = useDentalSystem();
   const { configuracoes } = useConfiguracoes();
   const paciente = item.paciente || { id: item.pacienteId, nome: item.pacienteNome };
@@ -94,11 +107,23 @@ const ModoAtendimentoWorkspace: React.FC<{
   const { orcamentos = [] } = useOrcamentos(paciente?.id);
   const { documentos: docsCentrais = [] } = useCentralDocumentosClinicos(paciente?.id);
 
-  // Rascunho seguro com recuperação após reload
+  // Rascunho seguro cross-device (Supabase + sessionStorage offline) com controle de concorrência
   const [notasRapidas, setNotasRapidas] = useState('');
   const [intercorrencias, setIntercorrencias] = useState('');
   const [justificativaPendencias, setJustificativaPendencias] = useState('');
-  const [rascunhoRecuperado, setRascunhoRecuperado] = useState(false);
+  const [rascunhoRecuperado, setRascunhoRecuperado] = useState<string | null>(null);
+  const [statusSyncRascunho, setStatusSyncRascunho] = useState<'sincronizado' | 'salvando' | 'offline' | 'conflito'>('sincronizado');
+  const [versaoServidor, setVersaoServidor] = useState<number | null>(null);
+  const [conflitoServidor, setConflitoServidor] = useState<{
+    notas_rapidas: string;
+    intercorrencias: string;
+    justificativa_pendencias: string;
+    versao: number;
+    dispositivo_origem?: string | null;
+  } | null>(null);
+  const versaoRef = useRef<number | null>(null);
+  const hidratadoRef = useRef(false);
+  const ultimoHashSalvoRef = useRef('');
 
   // Modais oficiais reutilizados (zero fontes concorrentes)
   const [atendimentoModalOpen, setAtendimentoModalOpen] = useState(false);
@@ -114,19 +139,124 @@ const ModoAtendimentoWorkspace: React.FC<{
   const [encerrando, setEncerrando] = useState(false);
   const [whatsappPreview, setWhatsappPreview] = useState<string | null>(null);
 
+  // 1. Hidratação cross-device: prioriza rascunho persistido no Supabase (PC <-> iPad <-> iPhone)
   useEffect(() => {
-    const salvo = carregarRascunhoAtendimentoDia(item.consultaId);
-    if (salvo) {
-      setNotasRapidas(salvo.notasRapidas || '');
-      setIntercorrencias(salvo.intercorrencias || '');
-      setJustificativaPendencias(salvo.justificativaPendencias || '');
-      if (salvo.notasRapidas || salvo.intercorrencias) {
-        setRascunhoRecuperado(true);
-      }
-    }
-  }, [item.consultaId]);
+    let ativo = true;
+    hidratadoRef.current = false;
+    setConflitoServidor(null);
 
+    const hidratar = async () => {
+      const salvoSessao = carregarRascunhoAtendimentoDia(item.consultaId);
+
+      if (user?.id && clinicaId) {
+        try {
+          const { data: remoto, error } = await (supabase as any)
+            .from('rascunhos_atendimento_dia')
+            .select('notas_rapidas, intercorrencias, justificativa_pendencias, versao, dispositivo_origem, atualizado_em')
+            .eq('consulta_id', item.consultaId)
+            .eq('user_id', user.id)
+            .maybeSingle();
+
+          if (!ativo) return;
+
+          if (!error && remoto) {
+            const notas = String(remoto.notas_rapidas || '');
+            const interc = String(remoto.intercorrencias || '');
+            const just = String(remoto.justificativa_pendencias || '');
+            setNotasRapidas(notas);
+            setIntercorrencias(interc);
+            setJustificativaPendencias(just);
+            versaoRef.current = Number(remoto.versao || 1);
+            setVersaoServidor(Number(remoto.versao || 1));
+            ultimoHashSalvoRef.current = JSON.stringify([notas, interc, just]);
+            setStatusSyncRascunho('sincronizado');
+            if (notas || interc) {
+              setRascunhoRecuperado(
+                `Rascunho sincronizado recuperado da nuvem (v${remoto.versao}${remoto.dispositivo_origem ? ` • ${remoto.dispositivo_origem}` : ''}).`
+              );
+            }
+            hidratadoRef.current = true;
+            return;
+          }
+        } catch {
+          if (!ativo) return;
+          setStatusSyncRascunho('offline');
+        }
+      }
+
+      if (salvoSessao && ativo) {
+        const notas = salvoSessao.notasRapidas || '';
+        const interc = salvoSessao.intercorrencias || '';
+        const just = salvoSessao.justificativaPendencias || '';
+        setNotasRapidas(notas);
+        setIntercorrencias(interc);
+        setJustificativaPendencias(just);
+        versaoRef.current = salvoSessao.versao ?? null;
+        setVersaoServidor(salvoSessao.versao ?? null);
+        ultimoHashSalvoRef.current = JSON.stringify([notas, interc, just]);
+        if (notas || interc) {
+          setRascunhoRecuperado('Rascunho volátil desta sessão recuperado automaticamente.');
+        }
+      }
+      if (ativo) hidratadoRef.current = true;
+    };
+
+    hidratar();
+    return () => {
+      ativo = false;
+    };
+  }, [item.consultaId, user?.id, clinicaId]);
+
+  const persistirRascunhoNuvem = async (forcar = false) => {
+    if (!user?.id || !clinicaId || !paciente?.id) return;
+    setStatusSyncRascunho('salvando');
+    try {
+      const { data, error } = await (supabase as any).rpc('salvar_rascunho_atendimento_v501', {
+        p_consulta_id: item.consultaId,
+        p_paciente_id: paciente.id,
+        p_notas_rapidas: notasRapidas,
+        p_intercorrencias: intercorrencias,
+        p_justificativa_pendencias: justificativaPendencias,
+        p_dispositivo_origem: detectarDispositivoCurto(),
+        p_versao_esperada: forcar ? null : versaoRef.current,
+        p_forcar: forcar,
+      });
+
+      if (error) {
+        setStatusSyncRascunho('offline');
+        return;
+      }
+
+      if (data?.conflito) {
+        setStatusSyncRascunho('conflito');
+        setConflitoServidor({
+          notas_rapidas: String(data.registro?.notas_rapidas || ''),
+          intercorrencias: String(data.registro?.intercorrencias || ''),
+          justificativa_pendencias: String(data.registro?.justificativa_pendencias || ''),
+          versao: Number(data.versao_servidor || 1),
+          dispositivo_origem: data.registro?.dispositivo_origem || null,
+        });
+        toast.warning('Conflito de edição entre dispositivos detectado — nenhuma nota foi sobrescrita.');
+        return;
+      }
+
+      if (data?.ok) {
+        const novaVersao = Number(data.versao || 1);
+        versaoRef.current = novaVersao;
+        setVersaoServidor(novaVersao);
+        setConflitoServidor(null);
+        ultimoHashSalvoRef.current = JSON.stringify([notasRapidas, intercorrencias, justificativaPendencias]);
+        setStatusSyncRascunho('sincronizado');
+      }
+    } catch {
+      setStatusSyncRascunho('offline');
+    }
+  };
+
+  // 2. Auto-save seguro: sessionStorage imediato + Supabase com debounce e optimistic locking
   useEffect(() => {
+    if (!hidratadoRef.current) return;
+    const hashAtual = JSON.stringify([notasRapidas, intercorrencias, justificativaPendencias]);
     salvarRascunhoAtendimentoDia({
       consultaId: item.consultaId,
       pacienteId: paciente?.id || '',
@@ -134,7 +264,19 @@ const ModoAtendimentoWorkspace: React.FC<{
       intercorrencias,
       justificativaPendencias,
       atualizadoEm: new Date().toISOString(),
+      versao: versaoRef.current ?? undefined,
     });
+
+    if (hashAtual === ultimoHashSalvoRef.current) return;
+    if (!notasRapidas.trim() && !intercorrencias.trim() && !justificativaPendencias.trim() && versaoRef.current === null) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      persistirRascunhoNuvem(false);
+    }, 800);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.consultaId, paciente?.id, notasRapidas, intercorrencias, justificativaPendencias]);
 
   const contexto = useMemo(
@@ -227,6 +369,13 @@ const ModoAtendimentoWorkspace: React.FC<{
     try {
       await onConcluirDia(justificativaPendencias.trim() || undefined);
       limparRascunhoAtendimentoDia(item.consultaId);
+      if (user?.id && clinicaId) {
+        await (supabase as any)
+          .from('rascunhos_atendimento_dia')
+          .delete()
+          .eq('consulta_id', item.consultaId)
+          .eq('user_id', user.id);
+      }
       toast.success('Atendimento do dia concluído! O status dos tratamentos contratados foi preservado.');
     } finally {
       setEncerrando(false);
@@ -295,17 +444,74 @@ const ModoAtendimentoWorkspace: React.FC<{
       </div>
 
       {rascunhoRecuperado && (
-        <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-800 dark:text-emerald-200 flex items-center justify-between gap-2">
-          <span>Rascunho local deste atendimento recuperado automaticamente após atualização da página.</span>
+        <div
+          className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-800 dark:text-emerald-200 flex items-center justify-between gap-2"
+          data-testid="banner-rascunho-sincronizado-v501"
+        >
+          <span>{rascunhoRecuperado}</span>
           <button
             type="button"
-            onClick={() => setRascunhoRecuperado(false)}
+            onClick={() => setRascunhoRecuperado(null)}
             className="underline font-medium shrink-0"
           >
             OK
           </button>
         </div>
       )}
+
+      {conflitoServidor && (
+        <div
+          className="rounded-xl border border-amber-500/50 bg-amber-500/15 px-3.5 py-3 text-xs text-amber-900 dark:text-amber-200 space-y-2"
+          data-testid="banner-conflito-rascunho-v501"
+        >
+          <p className="font-semibold">
+            Outro dispositivo ({conflitoServidor.dispositivo_origem || 'outro acesso'}) salvou uma versão mais recente (v{conflitoServidor.versao}) deste rascunho. Nada foi sobrescrito automaticamente.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-8 text-xs"
+              onClick={() => {
+                setNotasRapidas(conflitoServidor.notas_rapidas);
+                setIntercorrencias(conflitoServidor.intercorrencias);
+                setJustificativaPendencias(conflitoServidor.justificativa_pendencias);
+                versaoRef.current = conflitoServidor.versao;
+                setVersaoServidor(conflitoServidor.versao);
+                ultimoHashSalvoRef.current = JSON.stringify([
+                  conflitoServidor.notas_rapidas,
+                  conflitoServidor.intercorrencias,
+                  conflitoServidor.justificativa_pendencias,
+                ]);
+                setConflitoServidor(null);
+                setStatusSyncRascunho('sincronizado');
+                toast.success(`Versão v${conflitoServidor.versao} carregada.`);
+              }}
+            >
+              Carregar versão do outro dispositivo
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              className="h-8 text-xs"
+              onClick={() => persistirRascunhoNuvem(true)}
+            >
+              Manter minhas notas (salvar como v{conflitoServidor.versao + 1})
+            </Button>
+          </div>
+        </div>
+      )}
+
+      <div className="flex items-center justify-end gap-2 text-[11px] text-muted-foreground" data-testid="status-sync-rascunho-v501">
+        {statusSyncRascunho === 'salvando' && <span>Sincronizando rascunho com segurança…</span>}
+        {statusSyncRascunho === 'sincronizado' && versaoServidor !== null && (
+          <span>Rascunho sincronizado entre dispositivos (v{versaoServidor})</span>
+        )}
+        {statusSyncRascunho === 'offline' && (
+          <span className="text-amber-600 dark:text-amber-400">Sem conexão — protegido temporariamente nesta sessão</span>
+        )}
+      </div>
 
       {/* Bloco 1: Separação explícita — Informado pelo Paciente vs Confirmado pela Profissional */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

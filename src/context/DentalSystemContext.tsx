@@ -329,8 +329,6 @@ export const DentalSystemProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
   const addPaciente = async (pacienteData: Omit<Paciente, 'id' | 'criadoEm' | 'atualizadoEm'>): Promise<Paciente> => {
     try {
-      console.log('addPaciente chamado com:', pacienteData);
-
       // Filtrar apenas os campos que existem na tabela pacientes
       const cleanPacienteData = {
         nome: pacienteData.nome?.trim(),
@@ -357,9 +355,7 @@ export const DentalSystemProvider: React.FC<{ children: React.ReactNode }> = ({ 
         motivoArquivamento: pacienteData.motivoArquivamento || null
       };
 
-      console.log('Dados limpos para salvar:', cleanPacienteData);
       const novoPaciente = await supabaseService.savePaciente(cleanPacienteData as any);
-      console.log('Paciente salvo no Supabase:', novoPaciente);
 
       setPacientes(prev => [novoPaciente, ...prev]);
       return novoPaciente;

@@ -29,6 +29,7 @@ export interface GestaoPendenciaMeta {
   adiadoAte?: string;
   justificativaAdiamento?: string;
   historico: HistoricoAcaoPendencia[];
+  versao?: number;
 }
 
 export interface PendenciaOperacional {

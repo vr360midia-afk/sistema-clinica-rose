@@ -38,20 +38,10 @@ import {
 
 const GESTAO_LOCAL_KEY = 'clinica_v480_pendencias_gestao_';
 
-function carregarGestaoLocal(clinicaId?: string | null): Record<string, GestaoPendenciaMeta> {
-  if (typeof window === 'undefined' || !clinicaId) return {};
+function limparGestaoLegadaLocal(clinicaId?: string | null) {
+  if (typeof window === 'undefined' || !clinicaId) return;
   try {
-    const raw = localStorage.getItem(`${GESTAO_LOCAL_KEY}${clinicaId}`);
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return {};
-  }
-}
-
-function salvarGestaoLocal(clinicaId: string, mapa: Record<string, GestaoPendenciaMeta>) {
-  if (typeof window === 'undefined') return;
-  try {
-    localStorage.setItem(`${GESTAO_LOCAL_KEY}${clinicaId}`, JSON.stringify(mapa));
+    localStorage.removeItem(`${GESTAO_LOCAL_KEY}${clinicaId}`);
   } catch {
     // noop
   }
@@ -81,9 +71,36 @@ const CentralPendencias: React.FC = () => {
   const [busca, setBusca] = useState('');
   const [mostrarAdiadas, setMostrarAdiadas] = useState(false);
 
-  const [gestaoMapa, setGestaoMapa] = useState<Record<string, GestaoPendenciaMeta>>(() =>
-    carregarGestaoLocal(clinicaId)
-  );
+  // Metadados operacionais sincronizados entre dispositivos via Supabase (RLS por clinica_id + optimistic locking)
+  const { data: gestaoMapaServidor = {}, refetch: refetchGestao } = useQuery({
+    queryKey: ['central-pendencias-gestao-v501', clinicaId],
+    enabled: Boolean(clinicaId),
+    staleTime: 2 * 60 * 1000,
+    queryFn: async (): Promise<Record<string, GestaoPendenciaMeta>> => {
+      limparGestaoLegadaLocal(clinicaId);
+      const { data, error } = await (supabase as any)
+        .from('pendencias_gestao_clinica')
+        .select('chave_pendencia, prioridade_override, responsavel, prazo_override, adiado_ate, justificativa_adiamento, historico, versao')
+        .limit(500);
+      if (error || !Array.isArray(data)) return {};
+      const mapa: Record<string, GestaoPendenciaMeta> = {};
+      for (const row of data) {
+        mapa[row.chave_pendencia] = {
+          chave: row.chave_pendencia,
+          prioridadeOverride: row.prioridade_override || undefined,
+          responsavel: row.responsavel || undefined,
+          prazo: row.prazo_override || undefined,
+          adiadoAte: row.adiado_ate || undefined,
+          justificativaAdiamento: row.justificativa_adiamento || undefined,
+          historico: Array.isArray(row.historico) ? row.historico : [],
+          versao: Number(row.versao || 1),
+        };
+      }
+      return mapa;
+    },
+  });
+  const gestaoMapa = gestaoMapaServidor;
+  const [salvandoGestao, setSalvandoGestao] = useState(false);
   const [pendenciaEditando, setPendenciaEditando] = useState<PendenciaOperacional | null>(null);
   const [formPrio, setFormPrio] = useState<PrioridadePendencia>('media');
   const [formResp, setFormResp] = useState('');
@@ -193,41 +210,65 @@ const CentralPendencias: React.FC = () => {
     setFormJustificativa(p.gestao?.justificativaAdiamento || '');
   };
 
-  const salvarGestao = () => {
-    if (!pendenciaEditando || !clinicaId) return;
+  const salvarGestao = async () => {
+    if (!pendenciaEditando || !clinicaId || salvandoGestao) return;
     if (formAdiadoAte && !formJustificativa.trim()) {
       toast.error('Informe uma justificativa ao adiar uma pendência.');
       return;
     }
     const anterior = gestaoMapa[pendenciaEditando.chave];
-    const novoRegistro: GestaoPendenciaMeta = {
-      chave: pendenciaEditando.chave,
-      prioridadeOverride: formPrio,
-      responsavel: formResp.trim() || undefined,
-      prazo: formPrazo || undefined,
-      adiadoAte: formAdiadoAte || undefined,
-      justificativaAdiamento: formJustificativa.trim() || undefined,
-      historico: [
-        ...(anterior?.historico || []),
-        {
-          dataHora: new Date().toISOString(),
-          acao: formAdiadoAte ? `Adiada até ${formAdiadoAte}` : 'Gestão atualizada',
-          autor: user?.email || 'Equipe',
-          detalhe: [
-            formResp ? `Resp.: ${formResp}` : null,
-            formPrazo ? `Prazo: ${formPrazo}` : null,
-            formJustificativa ? `Motivo: ${formJustificativa}` : null,
-          ]
-            .filter(Boolean)
-            .join(' • '),
-        },
-      ],
-    };
-    const atualizado = { ...gestaoMapa, [pendenciaEditando.chave]: novoRegistro };
-    setGestaoMapa(atualizado);
-    salvarGestaoLocal(clinicaId, atualizado);
-    setPendenciaEditando(null);
-    toast.success('Gestão da pendência salva.');
+    const historicoAtualizado = [
+      ...(anterior?.historico || []),
+      {
+        dataHora: new Date().toISOString(),
+        acao: formAdiadoAte ? `Adiada até ${formAdiadoAte}` : 'Gestão atualizada',
+        autor: user?.email || 'Equipe',
+        detalhe: [
+          formResp ? `Resp.: ${formResp}` : null,
+          formPrazo ? `Prazo: ${formPrazo}` : null,
+          formJustificativa ? `Motivo: ${formJustificativa}` : null,
+        ]
+          .filter(Boolean)
+          .join(' • '),
+      },
+    ];
+
+    setSalvandoGestao(true);
+    try {
+      const { data, error } = await (supabase as any).rpc('salvar_gestao_pendencia_v501', {
+        p_chave_pendencia: pendenciaEditando.chave,
+        p_prioridade_override: formPrio,
+        p_responsavel: formResp.trim() || null,
+        p_prazo_override: formPrazo || null,
+        p_adiado_ate: formAdiadoAte || null,
+        p_justificativa_adiamento: formJustificativa.trim() || null,
+        p_historico: historicoAtualizado,
+        p_versao_esperada: anterior?.versao ?? null,
+        p_forcar: false,
+      });
+
+      if (error) {
+        toast.error('Não foi possível sincronizar a gestão da pendência.', {
+          description: error.message,
+        });
+        return;
+      }
+
+      if (data?.conflito) {
+        await refetchGestao();
+        toast.warning('Outro usuário/dispositivo atualizou esta pendência primeiro.', {
+          description: 'Os dados mais recentes foram recarregados para evitar sobrescrita. Revise e salve novamente se desejar.',
+        });
+        setPendenciaEditando(null);
+        return;
+      }
+
+      await qc.invalidateQueries({ queryKey: ['central-pendencias-gestao-v501', clinicaId] });
+      setPendenciaEditando(null);
+      toast.success('Gestão da pendência sincronizada com segurança.');
+    } finally {
+      setSalvandoGestao(false);
+    }
   };
 
   const handleVerificarResolucao = async (p: PendenciaOperacional) => {

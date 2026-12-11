@@ -103,6 +103,8 @@ export interface RascunhoAtendimentoDia {
   intercorrencias: string;
   justificativaPendencias: string;
   atualizadoEm: string;
+  versao?: number;
+  dispositivoOrigem?: string;
 }
 
 export function horaParaMinutos(hhmm?: string | null): number {
@@ -523,10 +525,17 @@ export function avaliarChecklistEncerramento(params: {
 
 const DRAFT_PREFIX = 'clinica_v460_rascunho_atendimento_';
 
+/**
+ * Cache volátil de sessão (sessionStorage) — nunca grava texto clínico em localStorage permanente (LGPD).
+ * Usado apenas como proteção offline/reload da aba atual; a fonte oficial cross-device é o Supabase
+ * (`rascunhos_atendimento_dia` com RLS por clinica_id + user_id e controle de versão otimista).
+ */
 export function salvarRascunhoAtendimentoDia(rascunho: RascunhoAtendimentoDia) {
   if (typeof window === 'undefined' || !rascunho.consultaId) return;
   try {
-    localStorage.setItem(`${DRAFT_PREFIX}${rascunho.consultaId}`, JSON.stringify(rascunho));
+    sessionStorage.setItem(`${DRAFT_PREFIX}${rascunho.consultaId}`, JSON.stringify(rascunho));
+    // Remove eventual resquício legado do localStorage
+    localStorage.removeItem(`${DRAFT_PREFIX}${rascunho.consultaId}`);
   } catch {
     // noop
   }
@@ -535,8 +544,15 @@ export function salvarRascunhoAtendimentoDia(rascunho: RascunhoAtendimentoDia) {
 export function carregarRascunhoAtendimentoDia(consultaId: string): RascunhoAtendimentoDia | null {
   if (typeof window === 'undefined' || !consultaId) return null;
   try {
-    const raw = localStorage.getItem(`${DRAFT_PREFIX}${consultaId}`);
-    return raw ? (JSON.parse(raw) as RascunhoAtendimentoDia) : null;
+    const rawSession = sessionStorage.getItem(`${DRAFT_PREFIX}${consultaId}`);
+    if (rawSession) return JSON.parse(rawSession) as RascunhoAtendimentoDia;
+    // Migração limpa: se existir resquício legado no localStorage, lê uma vez e apaga
+    const rawLegacy = localStorage.getItem(`${DRAFT_PREFIX}${consultaId}`);
+    if (rawLegacy) {
+      localStorage.removeItem(`${DRAFT_PREFIX}${consultaId}`);
+      return JSON.parse(rawLegacy) as RascunhoAtendimentoDia;
+    }
+    return null;
   } catch {
     return null;
   }
@@ -545,6 +561,7 @@ export function carregarRascunhoAtendimentoDia(consultaId: string): RascunhoAten
 export function limparRascunhoAtendimentoDia(consultaId: string) {
   if (typeof window === 'undefined' || !consultaId) return;
   try {
+    sessionStorage.removeItem(`${DRAFT_PREFIX}${consultaId}`);
     localStorage.removeItem(`${DRAFT_PREFIX}${consultaId}`);
   } catch {
     // noop
