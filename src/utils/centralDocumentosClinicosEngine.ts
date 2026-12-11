@@ -1485,8 +1485,10 @@ export function montarMensagemWhatsAppCentral(params: {
       if (raw) {
         const parsed = JSON.parse(raw);
         const chave = params.isOrientacao ? 'orientacoes_pos' : 'documento_clinico';
-        if (parsed?.[chave] && String(parsed[chave]).trim()) {
-          templateCentral = String(parsed[chave]).trim();
+        const val = parsed?.[chave];
+        const txtVal = typeof val === 'string' ? val : (val && typeof val === 'object' ? val.conteudo : '');
+        if (txtVal && String(txtVal).trim()) {
+          templateCentral = String(txtVal).trim();
         }
       }
     } catch {

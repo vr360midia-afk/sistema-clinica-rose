@@ -1,7 +1,7 @@
 import { format } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { calcularHoraFim } from '@/utils/horarioConsulta';
-import { getCacheMensagensWhatsapp, renderizarMensagemWhatsappCentral } from '@/utils/mensagensWhatsappCentral';
+import { extrairTextoModelo, getCacheMensagensWhatsapp, renderizarMensagemWhatsappCentral } from '@/utils/mensagensWhatsappCentral';
 
 /** Converte um telefone brasileiro em formato E.164 sem símbolos (ex.: 5511999998888) */
 export const normalizePhone = (phone?: string | null): string | null => {
@@ -63,7 +63,7 @@ export const buildConfirmacaoPacienteMessage = (info: PacienteConfirmacaoInfo): 
     : format(dataObj, "EEEE, dd/MM/yyyy", { locale: ptBR });
 
   const custom = getCacheMensagensWhatsapp();
-  if (custom.consulta_confirmacao?.trim()) {
+  if (extrairTextoModelo(custom.consulta_confirmacao)) {
     return renderizarMensagemWhatsappCentral(
       'consulta_confirmacao',
       {

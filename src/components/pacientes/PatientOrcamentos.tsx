@@ -27,7 +27,7 @@ import { useDocumentosClinicos } from '@/hooks/useDocumentosClinicos';
 import { useDentistas } from '@/hooks/useDentistas';
 import { gerarOrcamentoPdf } from '@/utils/orcamentoPdf';
 import { openWhatsApp } from '@/lib/whatsapp';
-import { getCacheMensagensWhatsapp, renderizarMensagemWhatsappCentral } from '@/utils/mensagensWhatsappCentral';
+import { extrairTextoModelo, getCacheMensagensWhatsapp, renderizarMensagemWhatsappCentral } from '@/utils/mensagensWhatsappCentral';
 import { formatMoney } from '@/utils/exportCsv';
 import { toast } from 'sonner';
 import ContratoModal from '@/components/contratos/ContratoModal';
@@ -2380,7 +2380,7 @@ const PatientOrcamentos = ({ patient }: Props) => {
 
     const customWppOrc = getCacheMensagensWhatsapp();
     const textoEnvioOrcWpp =
-      customWppOrc.orcamento_envio?.trim() && linkOrcamento
+      extrairTextoModelo(customWppOrc.orcamento_envio) && linkOrcamento
         ? renderizarMensagemWhatsappCentral(
             'orcamento_envio',
             {
@@ -2503,7 +2503,7 @@ const PatientOrcamentos = ({ patient }: Props) => {
 
     const customWppContrato = getCacheMensagensWhatsapp();
     const textoEnvioContratoWpp =
-      customWppContrato.contrato_assinatura?.trim() && link
+      extrairTextoModelo(customWppContrato.contrato_assinatura) && link
         ? renderizarMensagemWhatsappCentral(
             'contrato_assinatura',
             {

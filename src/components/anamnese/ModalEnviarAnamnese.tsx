@@ -25,7 +25,7 @@ import {
 import { toast } from 'sonner';
 import { useDentalSystem } from '@/context/DentalSystemContext';
 import { openWhatsApp } from '@/lib/whatsapp';
-import { getCacheMensagensWhatsapp, renderizarMensagemWhatsappCentral } from '@/utils/mensagensWhatsappCentral';
+import { extrairTextoModelo, getCacheMensagensWhatsapp, renderizarMensagemWhatsappCentral } from '@/utils/mensagensWhatsappCentral';
 import { gerarLinkAmigavelAnamnese } from '@/utils/anamneseEngine';
 
 interface ModalEnviarAnamneseProps {
@@ -219,7 +219,7 @@ export const ModalEnviarAnamnese = ({
     }
 
     const customWpp = getCacheMensagensWhatsapp();
-    const mensagem = customWpp.anamnese_envio?.trim()
+    const mensagem = extrairTextoModelo(customWpp.anamnese_envio)
       ? renderizarMensagemWhatsappCentral(
           'anamnese_envio',
           {

@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { broadcastTableChange } from '@/lib/queryClient';
-import { getCacheMensagensWhatsapp, renderizarMensagemWhatsappCentral } from '@/utils/mensagensWhatsappCentral';
+import { extrairTextoModelo, getCacheMensagensWhatsapp, renderizarMensagemWhatsappCentral } from '@/utils/mensagensWhatsappCentral';
 import {
   selecionarContratosDoOrcamento,
   resolverEstadoFluxoContratual,
@@ -1918,7 +1918,7 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
 
     const customWpp = getCacheMensagensWhatsapp();
     const mensagemFinal =
-      customWpp.contrato_assinatura?.trim() && linkAssinatura
+      extrairTextoModelo(customWpp.contrato_assinatura) && linkAssinatura
         ? renderizarMensagemWhatsappCentral(
             'contrato_assinatura',
             {
