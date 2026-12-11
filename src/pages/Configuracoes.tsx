@@ -35,6 +35,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { testarOpenAiKey } from '@/services/chatgptService';
 import { testarGeminiKey, listarModelosGemini, type GeminiModelInfo } from '@/services/geminiService';
 import ComandosWhatsappCard from '@/components/configuracoes/ComandosWhatsappCard';
+import CentralMensagensWhatsappCard from '@/components/configuracoes/CentralMensagensWhatsappCard';
 import CentralIntegridadeAuditoria from '@/components/configuracoes/CentralIntegridadeAuditoria';
 import ModelosOrientacoesManager from '@/components/configuracoes/ModelosOrientacoesManager';
 import CentralBibliotecaModelosClinicos from '@/components/configuracoes/CentralBibliotecaModelosClinicos';
@@ -408,6 +409,10 @@ const Configuracoes = () => {
               <BookOpen className="h-4 w-4 mr-1 text-amber-600" />
               Modelos de Orientações Clínicas
             </TabsTrigger>
+            <TabsTrigger value="mensagens" data-testid="tab-config-mensagens">
+              <MessageSquare className="h-4 w-4 mr-1 text-emerald-600 dark:text-emerald-400" />
+              Mensagens WhatsApp
+            </TabsTrigger>
             <TabsTrigger value="maquinas">
               <CreditCard className="h-4 w-4 mr-1 text-emerald-500" />
               Máquinas de Cartão
@@ -442,6 +447,18 @@ const Configuracoes = () => {
 
           <TabsContent value="contrato">
             <ConfiguracaoContratoManager />
+          </TabsContent>
+
+          <TabsContent value="mensagens">
+            <CentralMensagensWhatsappCard
+              mensagens={configuracoes.mensagensWhatsappPadrao || {}}
+              onChange={(novoMapa) =>
+                setConfiguracoes({ ...configuracoes, mensagensWhatsappPadrao: novoMapa })
+              }
+              onSave={salvarConfiguracoes}
+              saving={saving}
+              nomeClinica={configuracoes.nomeClinica}
+            />
           </TabsContent>
 
           <TabsContent value="orientacoes">

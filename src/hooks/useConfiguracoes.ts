@@ -4,6 +4,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/hooks/use-toast';
 import { broadcastTableChange } from '@/lib/queryClient';
+import { MapaMensagensWhatsapp, setCacheMensagensWhatsapp } from '@/utils/mensagensWhatsappCentral';
 
 export interface ConfiguracoesGerais {
   nomeClinica: string;
@@ -24,6 +25,7 @@ export interface ConfiguracoesGerais {
   openaiApiKey: string;
   openaiModel: string;
   openaiSystemPrompt: string;
+  mensagensWhatsappPadrao?: MapaMensagensWhatsapp;
 }
 
 export const defaultConfiguracoes: ConfiguracoesGerais = {
@@ -45,6 +47,7 @@ export const defaultConfiguracoes: ConfiguracoesGerais = {
   openaiApiKey: '',
   openaiModel: 'gpt-4o-mini',
   openaiSystemPrompt: '',
+  mensagensWhatsappPadrao: {},
 };
 
 // Armazenamento local de contingência para chaves de IA caso o banco não tenha as colunas migradas
@@ -104,6 +107,11 @@ export const useConfiguracoes = () => {
       }
       if (data) {
         const row = data as Record<string, unknown>;
+        const mensagensMap =
+          row.mensagens_whatsapp_padrao && typeof row.mensagens_whatsapp_padrao === 'object'
+            ? (row.mensagens_whatsapp_padrao as MapaMensagensWhatsapp)
+            : {};
+        setCacheMensagensWhatsapp(clinicaId, mensagensMap);
         return {
           nomeClinica: (row.nome_clinica as string) || defaultConfiguracoes.nomeClinica,
           logoUrl: (row.logo_url as string) || '',
@@ -123,6 +131,7 @@ export const useConfiguracoes = () => {
           openaiApiKey: (row.openai_api_key as string) || localAi.openaiApiKey || '',
           openaiModel: (row.openai_model as string) || localAi.openaiModel || 'gpt-4o-mini',
           openaiSystemPrompt: (row.openai_system_prompt as string) || localAi.openaiSystemPrompt || '',
+          mensagensWhatsappPadrao: mensagensMap,
         };
       }
       if (localAi.openaiApiKey || localAi.geminiApiKey) {
@@ -178,6 +187,8 @@ export const useConfiguracoes = () => {
         geminiModel: values.geminiModel,
       });
 
+      setCacheMensagensWhatsapp(clinicaId, values.mensagensWhatsappPadrao || {});
+
       // Monta o payload inicial completo
       const payload: Record<string, unknown> = {
         user_id: clinicaId,
@@ -199,6 +210,7 @@ export const useConfiguracoes = () => {
         openai_system_prompt: values.openaiSystemPrompt || null,
         gemini_api_key: values.geminiApiKey || null,
         gemini_model: values.geminiModel || null,
+        mensagens_whatsapp_padrao: values.mensagensWhatsappPadrao || {},
       };
 
       let saveError: { message?: string } | null = null;

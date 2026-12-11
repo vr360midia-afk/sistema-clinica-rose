@@ -1477,16 +1477,36 @@ export function montarMensagemWhatsAppCentral(params: {
   linkDocumento: string;
   isOrientacao?: boolean;
 }): string {
+  // Respeita primeiro personalização explícita da Central Geral de Mensagens WhatsApp (V4.5.0)
+  let templateCentral: string | null = null;
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = localStorage.getItem('clinica_mensagens_whatsapp_v450_ultima');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        const chave = params.isOrientacao ? 'orientacoes_pos' : 'documento_clinico';
+        if (parsed?.[chave] && String(parsed[chave]).trim()) {
+          templateCentral = String(parsed[chave]).trim();
+        }
+      }
+    } catch {
+      // noop
+    }
+  }
   const padrao = params.isOrientacao
     ? MENSAGEM_WHATSAPP_CENTRAL_PADRAO
     : MENSAGEM_WHATSAPP_DOCUMENTO_CLINICO_PADRAO;
-  const base = (params.template || '').trim() || padrao;
+  const base = (params.template || '').trim() || templateCentral || padrao;
   const primeiroNome = String(params.nomePaciente || 'Paciente').trim().split(/\s+/)[0] || 'Paciente';
   return base
+    .replace(/\{\{\s*primeiro_nome\s*\}\}/gi, primeiroNome)
     .replace(/\{\{\s*nome_paciente\s*\}\}/gi, primeiroNome)
     .replace(/\{\{\s*titulo_documento\s*\}\}/gi, params.tituloDocumento || 'Documento Clínico')
+    .replace(/\{\{\s*titulo\s*\}\}/gi, params.tituloDocumento || 'Documento Clínico')
+    .replace(/\{\{\s*profissional\s*\}\}/gi, 'Dra. Rosângela')
     .replace(/\{\{\s*link_orientacoes\s*\}\}/gi, params.linkDocumento)
-    .replace(/\{\{\s*link_documento\s*\}\}/gi, params.linkDocumento);
+    .replace(/\{\{\s*link_documento\s*\}\}/gi, params.linkDocumento)
+    .replace(/\{\{\s*link\s*\}\}/gi, params.linkDocumento);
 }
 
 export async function calcularSha256Hex(payload: string): Promise<string> {

@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { broadcastTableChange } from '@/lib/queryClient';
+import { getCacheMensagensWhatsapp, renderizarMensagemWhatsappCentral } from '@/utils/mensagensWhatsappCentral';
 import {
   selecionarContratosDoOrcamento,
   resolverEstadoFluxoContratual,
@@ -1915,7 +1916,22 @@ export const ContratoModal: React.FC<ContratoModalProps> = ({
 
     mensagem += `\nQualquer dúvida, nossa equipe está à sua inteira disposição!`;
 
-    openWhatsApp(tel, mensagem);
+    const customWpp = getCacheMensagensWhatsapp();
+    const mensagemFinal =
+      customWpp.contrato_assinatura?.trim() && linkAssinatura
+        ? renderizarMensagemWhatsappCentral(
+            'contrato_assinatura',
+            {
+              nome_paciente: snapshotAtual?.paciente?.nome || paciente?.nome || 'Paciente',
+              nome_clinica: snapshotAtual?.contratada?.nomeClinica || 'Duracenski Odontologia',
+              profissional: snapshotAtual?.contratada?.dentistaResponsavel || 'Dra. Rosângela',
+              link: linkAssinatura,
+            },
+            customWpp
+          )
+        : mensagem;
+
+    openWhatsApp(tel, mensagemFinal);
     toast.info('Abrindo WhatsApp Web com o link de assinatura!', {
       description: 'O PDF do contrato também foi baixado caso deseje anexá-lo na conversa.',
     });

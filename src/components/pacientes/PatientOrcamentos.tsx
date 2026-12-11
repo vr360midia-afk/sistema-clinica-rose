@@ -27,6 +27,7 @@ import { useDocumentosClinicos } from '@/hooks/useDocumentosClinicos';
 import { useDentistas } from '@/hooks/useDentistas';
 import { gerarOrcamentoPdf } from '@/utils/orcamentoPdf';
 import { openWhatsApp } from '@/lib/whatsapp';
+import { getCacheMensagensWhatsapp, renderizarMensagemWhatsappCentral } from '@/utils/mensagensWhatsappCentral';
 import { formatMoney } from '@/utils/exportCsv';
 import { toast } from 'sonner';
 import ContratoModal from '@/components/contratos/ContratoModal';
@@ -2377,7 +2378,22 @@ const PatientOrcamentos = ({ patient }: Props) => {
       baixarPdf(o);
     } catch (_) { }
 
-    openWhatsApp(tel, linhas.filter(Boolean).join('\n'));
+    const customWppOrc = getCacheMensagensWhatsapp();
+    const textoEnvioOrcWpp =
+      customWppOrc.orcamento_envio?.trim() && linkOrcamento
+        ? renderizarMensagemWhatsappCentral(
+            'orcamento_envio',
+            {
+              nome_paciente: patient?.nome || 'Paciente',
+              nome_clinica: configuracoes?.nomeClinica || 'Clínica Odontológica',
+              titulo: o.titulo,
+              link: linkOrcamento,
+            },
+            customWppOrc
+          )
+        : linhas.filter(Boolean).join('\n');
+
+    openWhatsApp(tel, textoEnvioOrcWpp);
     updateStatus(o.id, 'enviado');
     toast.info('Abrindo WhatsApp!', {
       description: 'Proposta com link do orçamento pronta para envio!',
@@ -2485,7 +2501,22 @@ const PatientOrcamentos = ({ patient }: Props) => {
       baixarPdf(o);
     } catch (_) { }
 
-    openWhatsApp(tel, linhas.filter(Boolean).join('\n'));
+    const customWppContrato = getCacheMensagensWhatsapp();
+    const textoEnvioContratoWpp =
+      customWppContrato.contrato_assinatura?.trim() && link
+        ? renderizarMensagemWhatsappCentral(
+            'contrato_assinatura',
+            {
+              nome_paciente: patient?.nome || 'Paciente',
+              nome_clinica: configuracoes?.nomeClinica || 'Clínica Odontológica',
+              profissional: configuracoes?.dentistaResponsavel || 'Dra. Rosângela',
+              link,
+            },
+            customWppContrato
+          )
+        : linhas.filter(Boolean).join('\n');
+
+    openWhatsApp(tel, textoEnvioContratoWpp);
     updateStatus(o.id, 'enviado');
     toast.info('Abrindo WhatsApp Web!', {
       description: 'Link de assinatura incluso na mensagem e PDF baixado para facilitar envio!',
@@ -2602,8 +2633,17 @@ const PatientOrcamentos = ({ patient }: Props) => {
 
         const tel = patient?.telefone?.trim() || patient?.whatsapp?.trim() || '';
         if (tel) {
-          const primNome = patient?.nome ? patient.nome.split(' ')[0] : 'tudo bem';
-          const msg = `Olá, ${primNome}! Atualizamos sua proposta de tratamento com novas condições. Você pode conferir os detalhes e aprovar online através deste link seguro: ${res.link}`;
+          const customWpp = getCacheMensagensWhatsapp();
+          const msg = renderizarMensagemWhatsappCentral(
+            'orcamento_nova_versao',
+            {
+              nome_paciente: patient?.nome || 'Paciente',
+              nome_clinica: configuracoes?.nomeClinica || 'Clínica Odontológica',
+              titulo: titulo || 'Plano de Tratamento',
+              link: res.link || '',
+            },
+            customWpp
+          );
           openWhatsApp(tel, msg);
         }
       } else {
@@ -7279,8 +7319,17 @@ const PatientOrcamentos = ({ patient }: Props) => {
 
                         const tel = patient?.telefone || patient?.whatsapp || '';
                         if (tel) {
-                          const primNome = patient?.nome ? patient.nome.split(' ')[0] : 'tudo bem';
-                          const msg = `Olá, ${primNome}! Atualizamos sua proposta de tratamento com novas condições. Você pode conferir os detalhes e aprovar online através deste link seguro: ${res.link}`;
+                          const customWpp = getCacheMensagensWhatsapp();
+                          const msg = renderizarMensagemWhatsappCentral(
+                            'orcamento_nova_versao',
+                            {
+                              nome_paciente: patient?.nome || 'Paciente',
+                              nome_clinica: configuracoes?.nomeClinica || 'Clínica Odontológica',
+                              titulo: orcamentoParaNovaProposta.titulo || 'Plano de Tratamento',
+                              link: res.link || '',
+                            },
+                            customWpp
+                          );
                           openWhatsApp(tel, msg);
                         }
                       } else {

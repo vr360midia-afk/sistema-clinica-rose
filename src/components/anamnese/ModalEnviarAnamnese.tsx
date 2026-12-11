@@ -25,6 +25,7 @@ import {
 import { toast } from 'sonner';
 import { useDentalSystem } from '@/context/DentalSystemContext';
 import { openWhatsApp } from '@/lib/whatsapp';
+import { getCacheMensagensWhatsapp, renderizarMensagemWhatsappCentral } from '@/utils/mensagensWhatsappCentral';
 import { gerarLinkAmigavelAnamnese } from '@/utils/anamneseEngine';
 
 interface ModalEnviarAnamneseProps {
@@ -217,11 +218,20 @@ export const ModalEnviarAnamnese = ({
       return;
     }
 
-    const mensagem =
-      `Olá, *${patient.nome}*!\n\n` +
-      `Para agilizar o seu atendimento na clínica Dra. Rosangela Santos e garantir a sua máxima segurança clínica, por favor acesse o link exclusivo abaixo para preencher suas informações de saúde e realizar a sua *Assinatura Digital*:\n\n` +
-      `👉 ${linkPreencher}\n\n` +
-      `O preenchimento é rápido e pode ser feito diretamente pelo celular. Fica registrado com segurança em seu prontuário odontológico. Qualquer dúvida, estamos à disposição!`;
+    const customWpp = getCacheMensagensWhatsapp();
+    const mensagem = customWpp.anamnese_envio?.trim()
+      ? renderizarMensagemWhatsappCentral(
+          'anamnese_envio',
+          {
+            nome_paciente: patient.nome,
+            link: linkPreencher,
+          },
+          customWpp
+        )
+      : `Olá, *${patient.nome}*!\n\n` +
+        `Para agilizar o seu atendimento na clínica Dra. Rosangela Santos e garantir a sua máxima segurança clínica, por favor acesse o link exclusivo abaixo para preencher suas informações de saúde e realizar a sua *Assinatura Digital*:\n\n` +
+        `👉 ${linkPreencher}\n\n` +
+        `O preenchimento é rápido e pode ser feito diretamente pelo celular. Fica registrado com segurança em seu prontuário odontológico. Qualquer dúvida, estamos à disposição!`;
 
     if (!patient.telefone || !openWhatsApp(patient.telefone, mensagem)) {
       navigator.clipboard.writeText(linkPreencher);

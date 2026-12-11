@@ -1,6 +1,7 @@
 import { format } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { calcularHoraFim } from '@/utils/horarioConsulta';
+import { getCacheMensagensWhatsapp, renderizarMensagemWhatsappCentral } from '@/utils/mensagensWhatsappCentral';
 
 /** Converte um telefone brasileiro em formato E.164 sem símbolos (ex.: 5511999998888) */
 export const normalizePhone = (phone?: string | null): string | null => {
@@ -60,6 +61,22 @@ export const buildConfirmacaoPacienteMessage = (info: PacienteConfirmacaoInfo): 
   const dataFmt = isNaN(dataObj.getTime())
     ? String(info.data)
     : format(dataObj, "EEEE, dd/MM/yyyy", { locale: ptBR });
+
+  const custom = getCacheMensagensWhatsapp();
+  if (custom.consulta_confirmacao?.trim()) {
+    return renderizarMensagemWhatsappCentral(
+      'consulta_confirmacao',
+      {
+        nome_paciente: info.pacienteNome,
+        nome_clinica: info.clinicaNome,
+        procedimento: info.procedimento,
+        data: dataFmt,
+        horario: info.hora,
+        profissional: info.dentistaNome,
+      },
+      custom
+    );
+  }
 
   const linhas = [
     `Olá${info.pacienteNome ? `, ${info.pacienteNome}` : ''}!`,
