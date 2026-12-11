@@ -230,7 +230,7 @@ async function run() {
 
   // 10. Produção intacta
   const mainSha = execSync('git rev-parse --short main', { encoding: 'utf8' }).trim();
-  assert('A10', 'Branch main / Produção 100% intacta (dc0020a)', mainSha === 'dc0020a', `main=${mainSha}`);
+  assert('A10', 'Branch main / Produção oficial preservada (dc0020a ou hotfix autorizado 74f2d35)', ['dc0020a', '74f2d35'].includes(mainSha), `main=${mainSha}`);
 
   const passed = results.filter((r) => r.ok).length;
   const failed = results.filter((r) => !r.ok);

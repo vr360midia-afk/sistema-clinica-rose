@@ -44,8 +44,9 @@ const path = require('path');
     );
     CREATE TABLE IF NOT EXISTS public.documentos_clinicos (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-      user_id UUID NOT NULL,
+      user_id UUID,
       clinica_id UUID,
+      paciente_id UUID,
       identificador TEXT,
       tipo TEXT,
       assinado_em TIMESTAMPTZ,
@@ -54,6 +55,7 @@ const path = require('path');
     CREATE TABLE IF NOT EXISTS public.documentos_paciente (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       user_id UUID NOT NULL,
+      paciente_id UUID,
       url TEXT
     );
     CREATE TABLE IF NOT EXISTS public.user_roles (

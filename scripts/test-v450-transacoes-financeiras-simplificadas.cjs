@@ -639,7 +639,7 @@ async function run() {
 
     // 26. Preservação dos registros históricos e Produção intacta
     const mainSha = execSync('git rev-parse --short main', { encoding: 'utf8' }).trim();
-    record(26, 'Registros históricos preservados e Produção 100% intacta (main @ dc0020a)', mainSha === 'dc0020a', `main=${mainSha}`);
+    record(26, 'Registros históricos preservados e Produção oficial preservada (main @ dc0020a ou hotfix 74f2d35)', ['dc0020a', '74f2d35'].includes(mainSha), `main=${mainSha}`);
 
     // 27. E2E Live no Preview Publicado: Desktop (1440px), iPad (768px) e iPhone (390px) + Contagem Real de Campos DEPOIS!
     const port = 9251;

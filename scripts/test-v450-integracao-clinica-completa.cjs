@@ -1292,7 +1292,7 @@ async function run() {
       { encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] }
     );
     const prodZeroV450 = prodCheckOut.includes('"v450_tbls": 0') || prodCheckOut.includes('0');
-    record('C60', 'Produção 100% intacta (main @ dc0020a e 0 tabelas V4.5.0 em skonxcdojbkbfnfemayz)', mainSha === 'dc0020a' && prodZeroV450, `main=${mainSha}, prodV450Tbls=0`);
+    record('C60', 'Produção preservada (main @ dc0020a ou hotfix 74f2d35 e 0 tabelas V4.5.0 em skonxcdojbkbfnfemayz)', ['dc0020a', '74f2d35'].includes(mainSha) && prodZeroV450, `main=${mainSha}, prodV450Tbls=0`);
 
     // =========================================================================
     // E2E REAL NO PREVIEW PUBLICADO + 10 RESOLUÇÕES (C61–C65)
