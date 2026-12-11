@@ -592,15 +592,17 @@ const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPat
                       </span>
                     </div>
 
-                    <div className="space-y-1.5 max-h-52 overflow-y-auto pr-0.5">
+                    <div className="space-y-1.5 max-h-64 overflow-y-auto pr-0.5">
                       {tratamentosAtivosPaciente.map((t) => {
                         const est = estadosTratamentosPaciente.get(t.id);
                         const marcado = vinculoProcsIds.includes(t.id);
                         const sessReal = est?.sessoesRealizadasQtd || 0;
                         const sessPlan = est?.sessoesPlanejadasQtd || 0;
+                        const cbId = `cb-agenda-trat-${t.id}`;
                         return (
                           <label
                             key={t.id}
+                            htmlFor={cbId}
                             data-testid={`agenda-tratamento-item-${t.id}`}
                             className={`flex items-start gap-2.5 rounded-lg border p-2.5 cursor-pointer transition-colors ${
                               marcado
@@ -609,6 +611,7 @@ const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPat
                             }`}
                           >
                             <Checkbox
+                              id={cbId}
                               checked={marcado}
                               onCheckedChange={() => toggleTratamentoNoAgendamento(t)}
                               className="mt-0.5 shrink-0"

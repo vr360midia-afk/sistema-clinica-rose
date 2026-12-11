@@ -160,11 +160,12 @@ function assertTest(name, cond, details = '') {
       .eq('id', orcId);
     if (approveErr) throw new Error('Falha ao aprovar orçamento: ' + approveErr.message);
 
-    const { data: procsAposAprovar } = await sb
+    const { data: procsAposAprovar, error: procsErr } = await sb
       .from('tratamentos_procedimentos')
       .select('*')
       .eq('paciente_id', pac.id)
-      .order('created_at', { ascending: true });
+      .order('criado_em', { ascending: true });
+    if (procsErr) throw new Error('Erro ao consultar tratamentos_procedimentos: ' + procsErr.message);
     assertTest(
       'Seção 4.2 — Trigger oficial sincronizou automaticamente os 2 procedimentos ao aprovar novo orçamento',
       (procsAposAprovar?.length || 0) === 2,
@@ -234,32 +235,35 @@ function assertTest(name, cond, details = '') {
       .update({ status: 'em_andamento', sessoes_estimadas: 3 })
       .eq('id', procLentes.id);
 
-    await sb.from('tratamentos_sessoes').insert([
+    const { error: sessErr } = await sb.from('tratamento_sessoes').insert([
       {
-        user_id: HOMOLOG_USER_ID,
+        clinica_id: procLentes.clinica_id || HOMOLOG_USER_ID,
         paciente_id: pac.id,
-        procedimento_id: procLentes.id,
+        tratamento_procedimento_id: procLentes.id,
         numero_sessao: 1,
         nome_objetivo: 'Moldagem e planejamento estético',
         status: 'realizada',
-        data_realizacao: new Date().toISOString().slice(0, 10),
+        data_realizada: new Date().toISOString().slice(0, 10),
+        profissional_id: HOMOLOG_USER_ID,
         profissional_nome: 'Dra. Rosângela Santos Pereira',
       },
       {
-        user_id: HOMOLOG_USER_ID,
+        clinica_id: procLentes.clinica_id || HOMOLOG_USER_ID,
         paciente_id: pac.id,
-        procedimento_id: procLentes.id,
+        tratamento_procedimento_id: procLentes.id,
         numero_sessao: 2,
         nome_objetivo: 'Aplicação das resinas superiores',
         status: 'prevista',
+        profissional_id: HOMOLOG_USER_ID,
         profissional_nome: 'Dra. Rosângela Santos Pereira',
       },
     ]);
+    if (sessErr) throw new Error('Falha ao criar sessões iniciais: ' + sessErr.message);
 
     // Contagens base antes do agendamento (para comprovar zero efeitos colaterais ao agendar)
     const countSessoesRealizadasAntes = (
       await sb
-        .from('tratamentos_sessoes')
+        .from('tratamento_sessoes')
         .select('id')
         .eq('paciente_id', pac.id)
         .eq('status', 'realizada')
@@ -366,11 +370,11 @@ function assertTest(name, cond, details = '') {
     await sleep(5000);
 
     // Abrir paciente fictício diretamente na página de Pacientes
-    await send('Page.navigate', { url: `${PREVIEW}/pacientes?paciente=${pac.id}` });
+    await send('Page.navigate', { url: `${PREVIEW}/pacientes?id=${pac.id}` });
     await sleep(4500);
 
     // Se a URL não abriu diretamente pelo query param, busca e clica na lista de pacientes
-    const headerPresent = await ev(`Boolean(document.querySelector('[data-testid="acoes-rapidas-paciente-v430"]'))`);
+    const headerPresent = await ev(`return Boolean(document.querySelector('[data-testid="acoes-rapidas-paciente-v430"]'));`);
     if (!headerPresent) {
       await ev(`
         const inp = document.querySelector('input[placeholder*="Buscar"], input[type="search"]');
@@ -483,12 +487,12 @@ function assertTest(name, cond, details = '') {
 
     // Tablet 768px
     await setViewport(768, 1024, true);
-    const overflowTablet = await ev(`Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth)`);
+    const overflowTablet = await ev(`return Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth);`);
     await saveShot('evidencia_v450_final_03_cabecalho_tablet_768.png');
 
     // Mobile 390px
     await setViewport(390, 844, true);
-    const overflowMob390 = await ev(`Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth)`);
+    const overflowMob390 = await ev(`return Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth);`);
     const mobBarAudit = await ev(`
       const bar = document.querySelector('[data-testid="acoes-rapidas-paciente-v430"]');
       const btns = Array.from(bar?.querySelectorAll('button') || []).map(b => {
@@ -503,7 +507,7 @@ function assertTest(name, cond, details = '') {
 
     // Mobile 320px
     await setViewport(320, 568, true);
-    const overflowMob320 = await ev(`Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth)`);
+    const overflowMob320 = await ev(`return Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth);`);
     assertTest(
       'Seção 1.4 — Zero overflow horizontal e zero sobreposição no cabeçalho em Desktop 1440, Tablet 768, Mobile 390 e Mobile 320',
       headerAudit.overflowX <= 1 && overflowTablet <= 1 && overflowMob390 <= 1 && overflowMob320 <= 1 && !mobBarAudit.overlap,
@@ -541,7 +545,7 @@ function assertTest(name, cond, details = '') {
       const bloco = document.querySelector('[data-testid="bloco-tratamentos-agendamento-destaque"]');
       if (!bloco) return { found: false };
       const txt = bloco.innerText || '';
-      const checkboxes = Array.from(bloco.querySelectorAll('input[type="checkbox"]'));
+      const checkboxes = Array.from(bloco.querySelectorAll('[role="checkbox"]'));
       // Verificar que o bloco NÃO está dentro de Opções adicionais (Opções adicionais começa recolhido)
       const opcoesBtn = Array.from(document.querySelectorAll('button')).find(b => /opções adicionais/i.test(b.textContent||''));
       const blocoRect = bloco.getBoundingClientRect();
@@ -576,18 +580,23 @@ function assertTest(name, cond, details = '') {
       JSON.stringify(agendaModalAudit)
     );
 
-    // Selecionar OS DOIS tratamentos (múltiplos procedimentos no mesmo agendamento!)
+    // Selecionar OS DOIS tratamentos (múltiplos procedimentos no mesmo agendamento!) clicando no botão Radix [role="checkbox"]
     await ev(`
       const bloco = document.querySelector('[data-testid="bloco-tratamentos-agendamento-destaque"]');
-      const cbs = Array.from(bloco.querySelectorAll('input[type="checkbox"]'));
-      cbs.forEach(cb => { if (!cb.checked) cb.click(); });
+      const cbs = Array.from(bloco.querySelectorAll('[role="checkbox"]'));
+      for (const cb of cbs) {
+        if (cb.getAttribute('aria-checked') !== 'true') {
+          cb.click();
+          await new Promise(r => setTimeout(r, 150));
+        }
+      }
     `);
     await sleep(600);
 
     const chipsAudit = await ev(`
       const seletor = document.querySelector('[data-testid="seletor-tipo-sessao-agenda"]');
       const chips = Array.from(seletor?.querySelectorAll('button') || []).map(b => (b.textContent||'').trim());
-      const checkedCount = Array.from(document.querySelectorAll('[data-testid="bloco-tratamentos-agendamento-destaque"] input[type="checkbox"]')).filter(c => c.checked).length;
+      const checkedCount = Array.from(document.querySelectorAll('[data-testid="bloco-tratamentos-agendamento-destaque"] [role="checkbox"]')).filter(c => c.getAttribute('aria-checked') === 'true').length;
       return { chips, checkedCount };
     `);
     assertTest(
@@ -614,7 +623,7 @@ function assertTest(name, cond, details = '') {
     await setTheme('light');
     await saveShot('evidencia_v450_final_06_agenda_integrada_desktop_light.png');
     await setViewport(390, 844, true);
-    const overflowAgendaMob = await ev(`Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth)`);
+    const overflowAgendaMob = await ev(`return Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth);`);
     await saveShot('evidencia_v450_final_07_agenda_integrada_mobile_390.png');
     assertTest(
       'Seção 2.4 — Modal de agendamento integrado sem overflow horizontal no Mobile 390',
@@ -636,13 +645,13 @@ function assertTest(name, cond, details = '') {
       .from('consultas')
       .select('*')
       .eq('paciente_id', pac.id)
-      .order('created_at', { ascending: false });
+      .order('criado_em', { ascending: false });
     const consultaNova = consultasPac?.[0];
     consultaCriadaId = consultaNova?.id || null;
 
     const countSessoesRealizadasDepois = (
       await sb
-        .from('tratamentos_sessoes')
+        .from('tratamento_sessoes')
         .select('id')
         .eq('paciente_id', pac.id)
         .eq('status', 'realizada')
@@ -680,17 +689,19 @@ function assertTest(name, cond, details = '') {
     // SEÇÃO 3.2: ABRIR CONSULTA AGENDADA NA AGENDA -> CARREGA MÚLTIPLOS PROCEDIMENTOS NO ATENDIMENTO
     // =========================================================================
     await send('Page.navigate', { url: `${PREVIEW}/agenda` });
-    await sleep(4000);
+    await sleep(4500);
     await ev(`
-      const card = Array.from(document.querySelectorAll('div, button, span')).find(e =>
-        (e.textContent || '').includes('Helena Fictícia V450 (${tag})')
-      );
-      card?.click();
+      const all = Array.from(document.querySelectorAll('button, [role="button"], div, span')).filter(e => {
+        const t = (e.textContent || '').trim();
+        return t.includes('Helena Fictícia V450 (${tag})') && e.getBoundingClientRect().height > 0 && e.getBoundingClientRect().height < 220;
+      });
+      const targetEl = all[all.length - 1];
+      targetEl?.click();
     `);
     await sleep(2500);
 
     // Caso clique abra detalhes da consulta com botão Editar, clicar em Editar
-    const hasIniciar = await ev(`Boolean(document.querySelector('[data-testid="btn-consulta-iniciar-atendimento"]'))`);
+    const hasIniciar = await ev(`return Boolean(document.querySelector('[data-testid="btn-consulta-iniciar-atendimento"]'));`);
     if (!hasIniciar) {
       await ev(`
         const editBtn = Array.from(document.querySelectorAll('button')).find(b => /editar/i.test(b.textContent||''));
@@ -701,7 +712,7 @@ function assertTest(name, cond, details = '') {
 
     const editConsultaAudit = await ev(`
       const btnIniciar = document.querySelector('[data-testid="btn-consulta-iniciar-atendimento"]');
-      const checkedProcs = Array.from(document.querySelectorAll('[data-testid="bloco-tratamentos-agendamento-destaque"] input[type="checkbox"]')).filter(c => c.checked).length;
+      const checkedProcs = Array.from(document.querySelectorAll('[data-testid="bloco-tratamentos-agendamento-destaque"] [role="checkbox"]')).filter(c => c.getAttribute('aria-checked') === 'true').length;
       // Abrir Opções adicionais para checar se [V450_PROCS:...] foi limpo da textarea
       const opBtn = Array.from(document.querySelectorAll('button')).find(b => /opções adicionais/i.test(b.textContent||''));
       opBtn?.click();
@@ -724,12 +735,13 @@ function assertTest(name, cond, details = '') {
       await sleep(2200);
       const atendimentoPreCarregado = await ev(`
         const txt = document.body.innerText || '';
-        const cbs = Array.from(document.querySelectorAll('input[type="checkbox"]')).filter(c => c.checked).length;
+        const cbsNative = Array.from(document.querySelectorAll('input[type="checkbox"]')).filter(c => c.checked).length;
+        const cbsRadix = Array.from(document.querySelectorAll('[role="checkbox"]')).filter(c => c.getAttribute('aria-checked') === 'true').length;
         return {
           temLentes: /lentes em resina/i.test(txt),
           temClareamento: /clareamento dental/i.test(txt),
           temTituloAtendimento: /registrar atendimento|atendimento clínico|evolução/i.test(txt),
-          cbsMarcados: cbs,
+          cbsMarcados: Math.max(cbsNative, cbsRadix),
         };
       `);
       assertTest(
@@ -742,9 +754,14 @@ function assertTest(name, cond, details = '') {
     // =========================================================================
     // SEÇÃO 5: PRESERVAÇÃO (DRAWER DE ORÇAMENTO + FICHA CLÍNICA + ZERO LEAK PROD)
     // =========================================================================
-    await send('Page.navigate', { url: `${PREVIEW}/pacientes?paciente=${pac.id}` });
+    await send('Page.navigate', { url: `${PREVIEW}/pacientes?id=${pac.id}` });
     await sleep(3500);
     await ev(`document.querySelector('[data-testid="acao-rapida-orcamento"]')?.click()`);
+    await sleep(2000);
+    await ev(`
+      const btnNovo = Array.from(document.querySelectorAll('button')).find(b => /novo orçamento/i.test(b.textContent || ''));
+      btnNovo?.click();
+    `);
     await sleep(2000);
     const drawerOrcOk = await ev(`
       const drawer = document.querySelector('[data-testid="drawer-orcamento"], [role="dialog"]');
@@ -784,9 +801,8 @@ function assertTest(name, cond, details = '') {
     try {
       if (consultaCriadaId) await sb.from('consultas').delete().eq('id', consultaCriadaId);
       await sb.from('consultas').delete().eq('paciente_id', pac.id);
-      await sb.from('tratamentos_sessoes').delete().eq('paciente_id', pac.id);
+      await sb.from('tratamento_sessoes').delete().eq('paciente_id', pac.id);
       await sb.from('tratamentos_procedimentos').delete().eq('paciente_id', pac.id);
-      await sb.from('tratamentos_planos').delete().eq('paciente_id', pac.id);
       await sb.from('transacoes').delete().eq('paciente_id', pac.id);
       if (contratoId) await sb.from('documentos_clinicos').delete().eq('id', contratoId);
       if (orcId) await sb.from('orcamentos').delete().eq('id', orcId);

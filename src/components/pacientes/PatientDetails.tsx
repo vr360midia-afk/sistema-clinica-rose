@@ -473,7 +473,7 @@ const PatientDetails = ({ patient, onClose, onEdit, onSchedule, onAddProcediment
             data-testid="acao-rapida-orcamento"
             onClick={() => handleTabChange('orcamentos')}
             title="Abrir orçamentos do paciente"
-            className="flex-1 min-w-0 h-11 min-h-[44px] px-2 sm:px-3 rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground flex items-center justify-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs font-semibold transition-colors shadow-2xs"
+            className="flex-1 min-w-0 h-11 min-h-[44px] px-1.5 sm:px-3 rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground flex items-center justify-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs font-semibold transition-colors shadow-2xs"
           >
             <Plus className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
             <span className="truncate">Orçamento</span>
@@ -485,19 +485,19 @@ const PatientDetails = ({ patient, onClose, onEdit, onSchedule, onAddProcediment
             data-testid="acao-rapida-financeiro"
             onClick={() => handleTabChange('financial')}
             title="Abrir financeiro do paciente (contratado, recebimentos, parcelas e saldos)"
-            className="flex-1 min-w-0 h-11 min-h-[44px] px-2 sm:px-3 rounded-xl border border-teal-500/35 bg-teal-500/10 hover:bg-teal-500/15 text-teal-700 dark:text-teal-300 flex items-center justify-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs font-semibold transition-colors"
+            className="flex-1 min-w-0 h-11 min-h-[44px] px-1.5 sm:px-3 rounded-xl border border-teal-500/35 bg-teal-500/10 hover:bg-teal-500/15 text-teal-700 dark:text-teal-300 flex items-center justify-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs font-semibold transition-colors"
           >
             <DollarSign className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
             <span className="truncate">Financeiro</span>
           </button>
 
-          {/* 5. Mais — ícone e texto proporcional */}
+          {/* 5. Mais — ícone e texto proporcional (compacto no mobile para evitar cortes em Orçamento/Financeiro) */}
           <button
             type="button"
             data-testid="acao-rapida-mais"
             onClick={() => setMaisAcoesOpen(true)}
             title="Mais ações do paciente"
-            className="flex-1 min-w-0 h-11 min-h-[44px] px-2 sm:px-3 rounded-xl border border-border bg-background hover:bg-muted text-foreground flex items-center justify-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs font-semibold transition-colors"
+            className="flex-none sm:flex-1 min-w-0 h-11 min-h-[44px] px-2.5 sm:px-3 rounded-xl border border-border bg-background hover:bg-muted text-foreground flex items-center justify-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs font-semibold transition-colors"
           >
             <MoreHorizontal className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0 text-muted-foreground" />
             <span className="truncate">Mais</span>
