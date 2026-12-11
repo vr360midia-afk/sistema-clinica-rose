@@ -196,7 +196,7 @@ function assertTest(name, cond, details = '') {
     const atendPanelOk = await ev(`
       const root = document.querySelector('[data-testid="central-atendimento-dia-v460"]');
       const txt = root?.innerText || '';
-      const btnIni = document.querySelector('[data-testid="btn-iniciar-proximo-atendimento"]');
+      const btnIni = document.querySelector('[data-testid="btn-iniciar-proximo-atendimento"], [data-testid^="btn-iniciar-atendimento-"]');
       return {
         found: Boolean(root),
         temIndicadores: /previstos/i.test(txt) && /realizados/i.test(txt) && /pendentes/i.test(txt),
@@ -217,7 +217,7 @@ function assertTest(name, cond, details = '') {
     // Abrir Modo Atendimento e testar separação Paciente vs Profissional + Rascunho recuperado após reload!
     if (atendPanelOk?.temBtnIniciar) {
       await setTheme('dark');
-      await ev(`document.querySelector('[data-testid="btn-iniciar-proximo-atendimento"]')?.click()`);
+      await ev(`document.querySelector('[data-testid="btn-iniciar-proximo-atendimento"], [data-testid^="btn-iniciar-atendimento-"]')?.click()`);
       await sleep(2500);
       const modoOk = await ev(`
         return {
@@ -277,11 +277,12 @@ function assertTest(name, cond, details = '') {
       );
       await saveShot('evidencia_v500_06_jornada_paciente_desktop_dark.png');
 
-      // Abrir Galeria e alternar para Antes × Depois
+      // Abrir Galeria e alternar para Antes × Depois (buscando estritamente dentro da galeria!)
       await ev(`document.querySelector('[data-testid="btn-subvisao-galeria-v470"]')?.click()`);
       await sleep(1200);
       await ev(`
-        const btn = Array.from(document.querySelectorAll('button')).find(b => /antes × depois/i.test(b.textContent || ''));
+        const g = document.querySelector('[data-testid="galeria-inteligente-fotos-v470"]');
+        const btn = Array.from(g?.querySelectorAll('button') || []).find(b => /antes × depois/i.test(b.textContent || ''));
         btn?.click();
       `);
       await sleep(800);
@@ -337,11 +338,18 @@ function assertTest(name, cond, details = '') {
       JSON.stringify(wppV5Ok)
     );
 
-    // 5. V4.9.0 — Inteligência Financeira e Rentabilidade
+    // 5. V4.9.0 — Inteligência Financeira e Rentabilidade (Radix TabsTrigger ativa via pointerdown/mousedown/click)
     await send('Page.navigate', { url: PREVIEW + '/financeiro' });
     await sleep(4000);
-    await ev(`document.querySelector('[data-testid="tab-financeiro-inteligencia-v490"]')?.click()`);
-    await sleep(1500);
+    await ev(`
+      const tab = document.querySelector('[data-testid="tab-financeiro-inteligencia-v490"]');
+      if (tab) {
+        tab.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+        tab.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+        tab.click();
+      }
+    `);
+    await sleep(1800);
     const finV49Ok = await ev(`
       const root = document.querySelector('[data-testid="inteligencia-financeira-v490"]');
       const txt = root?.innerText || '';
