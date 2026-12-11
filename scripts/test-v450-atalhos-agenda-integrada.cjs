@@ -752,19 +752,19 @@ function assertTest(name, cond, details = '') {
     }
 
     // =========================================================================
-    // SEÇÃO 5: PRESERVAÇÃO (DRAWER DE ORÇAMENTO + FICHA CLÍNICA + ZERO LEAK PROD)
+    // SEÇÃO 5: PRESERVAÇÃO (DRAWER DE ORÇAMENTO + NOVA TRANSAÇÃO SIMPLIFICADA + ZERO LEAK PROD)
     // =========================================================================
     await send('Page.navigate', { url: `${PREVIEW}/pacientes?id=${pac.id}` });
     await sleep(3500);
     await ev(`document.querySelector('[data-testid="acao-rapida-orcamento"]')?.click()`);
     await sleep(2000);
     await ev(`
-      const btnNovo = Array.from(document.querySelectorAll('button')).find(b => /novo orçamento/i.test(b.textContent || ''));
+      const btnNovo = Array.from(document.querySelectorAll('button')).find(b => /^novo(\\s+orçamento)?$/i.test((b.textContent || '').trim()));
       btnNovo?.click();
     `);
-    await sleep(2000);
+    await sleep(2200);
     const drawerOrcOk = await ev(`
-      const drawer = document.querySelector('[data-testid="drawer-orcamento"], [role="dialog"]');
+      const drawer = document.querySelector('[data-testid="drawer-orcamento"]');
       return {
         aberto: Boolean(drawer),
         overflowX: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth),
@@ -774,6 +774,29 @@ function assertTest(name, cond, details = '') {
       'Seção 5.1 — Drawer amplo de criação de Orçamento preservado com 0px de overflow',
       Boolean(drawerOrcOk?.aberto && drawerOrcOk.overflowX <= 1),
       JSON.stringify(drawerOrcOk)
+    );
+
+    // Preservação Nova Transação Simplificada (V4.5.0)
+    await send('Page.navigate', { url: `${PREVIEW}/financeiro` });
+    await sleep(4000);
+    await ev(`
+      const btnTrans = Array.from(document.querySelectorAll('button')).find(b => /nova transação/i.test(b.textContent || ''));
+      btnTrans?.click();
+    `);
+    await sleep(1800);
+    const novaTransOk = await ev(`
+      const txt = document.body.innerText || '';
+      return {
+        temRecebimento: /registrar recebimento/i.test(txt),
+        temDespesa: /registrar despesa/i.test(txt),
+        temContaReceber: /conta a receber/i.test(txt),
+        temTransferir: /transferir/i.test(txt),
+      };
+    `);
+    assertTest(
+      'Seção 5.2 — Formulário contextual simplificado de Nova Transação preservado (4 opções operacionais)',
+      Boolean(novaTransOk?.temRecebimento && novaTransOk?.temDespesa && novaTransOk?.temContaReceber && novaTransOk?.temTransferir),
+      JSON.stringify(novaTransOk)
     );
 
     const prodLeaks = networkUrls.filter((u) => u.includes('skonxcdojbkbfnfemayz'));
