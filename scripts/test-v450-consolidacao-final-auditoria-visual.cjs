@@ -181,8 +181,10 @@ function assertTest(name, cond, details = '') {
     await ev(`
       const ta = document.querySelector('[data-testid="textarea-whatsapp-orcamento_envio"]');
       const p = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set;
+      if (ta._valueTracker) ta._valueTracker.setValue('__');
       p.call(ta, ${JSON.stringify(originalText + ' ' + marker)});
       ta.dispatchEvent(new Event('input',{bubbles:true}));
+      ta.dispatchEvent(new Event('change',{bubbles:true}));
     `);
     await sleep(400);
     await ev(`document.querySelector('[data-testid="btn-salvar-mensagens-whatsapp"]')?.click()`);
@@ -203,8 +205,10 @@ function assertTest(name, cond, details = '') {
     await ev(`
       const ta = document.querySelector('[data-testid="textarea-whatsapp-orcamento_envio"]');
       const p = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set;
+      if (ta._valueTracker) ta._valueTracker.setValue('__');
       p.call(ta, ${JSON.stringify(originalText)});
       ta.dispatchEvent(new Event('input',{bubbles:true}));
+      ta.dispatchEvent(new Event('change',{bubbles:true}));
     `);
     await sleep(300);
     await ev(`document.querySelector('[data-testid="btn-salvar-mensagens-whatsapp"]')?.click()`);

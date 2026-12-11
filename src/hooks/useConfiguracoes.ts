@@ -213,15 +213,29 @@ export const useConfiguracoes = () => {
         mensagens_whatsapp_padrao: values.mensagensWhatsappPadrao || {},
       };
 
+      // Verifica se já existe registro de configurações para a clínica (evita erro 42P10 quando não há UNIQUE(user_id))
+      const { data: existingRow } = await supabase
+        .from('configuracoes')
+        .select('id')
+        .eq('user_id', clinicaId)
+        .order('criado_em', { ascending: true })
+        .limit(1)
+        .maybeSingle();
+
       let saveError: { message?: string } | null = null;
       let tentativas = 0;
 
       // Loop resiliente: caso o banco retorne que uma coluna não existe no schema cache, remove e tenta novamente
-      while (tentativas < 5) {
+      while (tentativas < 8) {
         tentativas++;
-        const { error } = await supabase
-          .from('configuracoes')
-          .upsert(payload as never, { onConflict: 'user_id' });
+        const { error } = existingRow?.id
+          ? await supabase
+              .from('configuracoes')
+              .update(payload as never)
+              .eq('id', existingRow.id)
+          : await supabase
+              .from('configuracoes')
+              .insert(payload as never);
 
         if (!error) {
           saveError = null;

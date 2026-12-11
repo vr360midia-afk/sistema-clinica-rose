@@ -53,8 +53,7 @@ const addDays = (d) => {
     console.log(`Substituindo ${existentes.length} paciente(s) anterior(es) do seed [Validação V4.5.0]...`);
     for (const p of existentes) {
       await sb.from('consultas').delete().eq('paciente_id', p.id);
-      await sb.from('central_documentos_sessoes').delete().eq('clinica_id', HOMOLOG_USER_ID);
-      await sb.from('central_documentos_clinicos').delete().eq('paciente_id', p.id);
+      await sb.from('documentos_clinicos_central').delete().eq('paciente_id', p.id);
       await sb.from('tratamento_sessoes').delete().eq('paciente_id', p.id);
       await sb.from('tratamentos_procedimentos').delete().eq('paciente_id', p.id);
       await sb.from('transacoes').delete().eq('paciente_id', p.id);
@@ -103,21 +102,35 @@ const addDays = (d) => {
     propostas: [
       {
         id: 'prop-1',
-        titulo: 'Opção 1 — À vista com 10% de desconto',
+        titulo: 'Opção 1 — PIX à vista com 10% de desconto',
         valorBaseCentavos: 642900,
         descontoCentavos: 64290,
+        acrescimoCentavos: 0,
         valorFinalCentavos: 578610,
-        formas: [{ id: 'f1', tipo: 'pix_avista', valorCentavos: 578610, parcelas: 1, status: 'pendente' }],
+        formas: [{ id: 'f1', meio: 'pix', label: 'PIX à vista', valorCentavos: 578610, quantidadeParcelas: 1, ehEntrada: false, statusPagamento: 'pendente' }],
       },
       {
         id: 'prop-2',
         titulo: 'Opção 2 — Entrada PIX + 4x PIX Parcelado',
         valorBaseCentavos: 642900,
         descontoCentavos: 0,
+        acrescimoCentavos: 0,
         valorFinalCentavos: 642900,
         formas: [
-          { id: 'f2a', tipo: 'pix_entrada', valorCentavos: 200000, parcelas: 1, status: 'pendente' },
-          { id: 'f2b', tipo: 'pix_parcelado', valorCentavos: 442900, parcelas: 4, primeiroVencimento: addDays(30), frequencia: 'mensal' },
+          { id: 'f2a', meio: 'pix', label: 'PIX Entrada', valorCentavos: 200000, quantidadeParcelas: 1, ehEntrada: true, statusPagamento: 'pendente' },
+          {
+            id: 'f2b',
+            meio: 'pix_parcelado',
+            label: 'PIX Parcelado 4x',
+            valorCentavos: 442900,
+            quantidadeParcelas: 4,
+            parcelas: [
+              { numero: 1, valorCentavos: 110725, vencimento: addDays(30), status: 'pendente' },
+              { numero: 2, valorCentavos: 110725, vencimento: addDays(60), status: 'pendente' },
+              { numero: 3, valorCentavos: 110725, vencimento: addDays(90), status: 'pendente' },
+              { numero: 4, valorCentavos: 110725, vencimento: addDays(120), status: 'pendente' },
+            ],
+          },
         ],
       },
       {
@@ -125,13 +138,14 @@ const addDays = (d) => {
         titulo: 'Opção 3 — Cartão de Crédito em 10x sem juros',
         valorBaseCentavos: 642900,
         descontoCentavos: 0,
+        acrescimoCentavos: 0,
         valorFinalCentavos: 642900,
-        formas: [{ id: 'f3', tipo: 'cartao_credito', valorCentavos: 642900, parcelas: 10 }],
+        formas: [{ id: 'f3', meio: 'cartao_credito', label: 'Cartão de Crédito 10x', valorCentavos: 642900, quantidadeParcelas: 10 }],
       },
     ],
   };
   const orc1Token = tok();
-  const { data: orc1 } = await sb
+  const { data: orc1, error: orc1Err } = await sb
     .from('orcamentos')
     .insert({
       user_id: HOMOLOG_USER_ID,
@@ -143,7 +157,7 @@ const addDays = (d) => {
       valor_total: 6429,
       desconto: 0,
       formas_pagamento: JSON.stringify(negV3),
-      token_publico: orc1Token,
+      token_assinatura: orc1Token,
       itens: [
         { nome: 'Lentes em Resina Superior', quantidade: 10, valor: 543.2 },
         { nome: 'Clareamento Dental Combinado', quantidade: 1, valor: 997 },
@@ -151,12 +165,13 @@ const addDays = (d) => {
     })
     .select('*')
     .single();
+  if (orc1Err || !orc1) throw new Error('Erro orc1: ' + orc1Err?.message);
   cenarios.push({
     cenario: '1. Orçamento com múltiplas propostas',
     paciente: p1.nome,
     pacienteId: p1.id,
     linkSistema: `${PREVIEW}/pacientes?id=${p1.id}&tab=orcamentos`,
-    linkPublico: `${PREVIEW}/orcamento/${orc1.id}?token=${orc1Token}`,
+    linkPublico: `${PREVIEW}/orcamento/${orc1.id}/${orc1Token}`,
   });
 
   // =========================================================================
@@ -187,7 +202,7 @@ const addDays = (d) => {
     .single();
   const ctr2Token = tok();
   const ctr2Ident = 'CTR-VAL-PEND-02';
-  const { data: ctr2 } = await sb
+  const { data: ctr2, error: ctr2Err } = await sb
     .from('documentos_clinicos')
     .insert({
       user_id: HOMOLOG_USER_ID,
@@ -196,10 +211,10 @@ const addDays = (d) => {
       tipo: 'contrato',
       titulo: 'Contrato de Prestação de Serviços Odontológicos',
       identificador: ctr2Ident,
-      token_assinatura: ctr2Token,
       itens: {
         orcamentoId: orc2.id,
         contratoId: ctr2Ident,
+        tokenAssinatura: ctr2Token,
         status: 'pendente_assinatura',
         valorTotal: 5000,
         paciente: { nome: p2.nome, cpf: p2.cpf, telefone: p2.telefone, endereco: p2.endereco },
@@ -210,13 +225,14 @@ const addDays = (d) => {
     })
     .select('*')
     .single();
-  await sb.from('orcamentos').update({ contrato_id: ctr2.id }).eq('id', orc2.id);
+  if (ctr2Err || !ctr2) throw new Error('Erro ctr2: ' + ctr2Err?.message);
+  await sb.from('orcamentos').update({ contrato_id: ctr2.id, contrato_token: ctr2Token }).eq('id', orc2.id);
   cenarios.push({
     cenario: '2. Contrato aguardando assinatura',
     paciente: p2.nome,
     pacienteId: p2.id,
     linkSistema: `${PREVIEW}/pacientes?id=${p2.id}&tab=contratos`,
-    linkPublico: `${PREVIEW}/assinar-contrato/${ctr2Token}`,
+    linkPublico: `${PREVIEW}/contrato/${ctr2Ident}/${ctr2Token}`,
   });
 
   // =========================================================================
@@ -469,27 +485,43 @@ const addDays = (d) => {
   const doc6Codigo = 'DOC-VAL-V450-06';
   const doc6Texto = `ORIENTAÇÕES PÓS-PROCEDIMENTO — LENTES EM RESINA\n\nPaciente: ${p6.nome}\nProfissional: Dra. Rosângela Santos Pereira (CRO-AL 2962)\nData do procedimento: ${hojeIso}\n\n1. Evite alimentos com forte pigmentação nas primeiras 48 horas.\n2. Não utilize os dentes anteriores para abrir embalagens ou morder alimentos muito duros.\n3. Higienize normalmente com escova extra macia e fio dental diário.\n4. Em caso de sensibilidade persistente ou desconforto oclusal, entre em contato com a clínica para ajuste.`;
   const { data: doc6, error: doc6Err } = await sb
-    .from('central_documentos_clinicos')
+    .from('documentos_clinicos_central')
     .insert({
-      clinica_id: HOMOLOG_USER_ID,
       user_id: HOMOLOG_USER_ID,
       paciente_id: p6.id,
       paciente_nome: p6.nome,
       codigo_documento: doc6Codigo,
-      modelo_codigo: 'MOD-04',
-      categoria: 'orientacoes_pos',
+      versao: 1,
+      grupo: 'orientacao_pos_procedimento',
+      codigo_catalogo: 'MOD-04',
       titulo: 'Orientações Pós-Procedimento — Lentes em Resina',
-      status: 'aguardando_assinatura',
+      modelos_utilizados: [{ codigo: 'MOD-04', titulo: 'Orientações Pós-Procedimento — Lentes em Resina' }],
+      status: 'assinatura_paciente_pendente',
+      data_emissao: new Date().toISOString(),
       data_procedimento: hojeIso,
       profissional_nome: 'Dra. Rosângela Santos Pereira',
       profissional_cro: 'CRO-AL 2962',
-      conteudo_texto: doc6Texto,
-      hash_conteudo_sha256: sha(doc6Texto),
+      procedimentos_vinculados: [{ nome: 'Lentes em Resina Superior', dataRealizacao: hojeIso }],
+      variaveis_preenchidas: { procedimento_realizado: 'Lentes em Resina Superior', data_procedimento: hojeIso },
+      texto_renderizado: doc6Texto,
+      bloco_declaracao: 'Declaro que li integralmente e compreendi todas as orientações pós-procedimento acima.',
+      clinica_snapshot: { nomeClinica: 'Duracenski Odontologia', cro: 'CRO-AL 2962', dentistaResponsavel: 'Dra. Rosângela Santos Pereira' },
+      paciente_snapshot: { nome: p6.nome, cpf: p6.cpf, telefone: p6.telefone },
+      exige_assinatura_paciente: true,
+      permite_recusa_sem_assinatura: true,
+      revisao_clinica_confirmada: true,
+      revisao_clinica_em: new Date().toISOString(),
+      nivel_assinatura_tecnico: 'simples_com_trilha_auditoria',
       token_publico: doc6Token,
+      token_expira_em: new Date(Date.now() + 30 * 86400 * 1000).toISOString(),
+      hash_integridade: sha(doc6Texto),
+      retencao_minima_ate: '2046-12-31',
+      historico_eventos: [{ evento: 'EMITIDO', dataHora: new Date().toISOString(), autor: 'Dra. Rosângela Santos Pereira' }],
+      sessoes_ids: [],
     })
     .select('*')
     .single();
-  if (doc6Err) console.warn('Aviso Cenário 6 doc:', doc6Err.message);
+  if (doc6Err) throw new Error('Erro Cenário 6 doc: ' + doc6Err.message);
   cenarios.push({
     cenario: '6. Documento clínico aguardando assinatura',
     paciente: p6.nome,
