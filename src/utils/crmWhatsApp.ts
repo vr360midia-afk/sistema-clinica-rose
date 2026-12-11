@@ -12,12 +12,12 @@ export const TEMPLATES_POR_STATUS: Record<string, { titulo: string; gerarMensage
   novo: {
     titulo: 'Boas-vindas (Novo Lead)',
     gerarMensagem: (nome) =>
-      `Olá, ${nome}! Tudo bem? 😊\n\nVi que você entrou em contato querendo saber mais sobre os tratamentos na clínica da *Dra. Rosangela Santos*.\n\nComo posso te ajudar hoje? Ficou com alguma dúvida específica ou gostaria de agendar uma avaliação?`,
+      `Olá, ${nome}! Tudo bem? 😊\n\nVi que você entrou em contato querendo saber mais sobre os tratamentos na clínica da *Dra. Rosângela Santos*.\n\nComo posso te ajudar hoje? Ficou com alguma dúvida específica ou gostaria de agendar uma avaliação?`,
   },
   primeiro_contato: {
     titulo: '1º Contato (Apresentação)',
     gerarMensagem: (nome) =>
-      `Olá, ${nome}! Tudo bem? Aqui é da equipe da *Dra. Rosangela Santos*.\n\nTemos horários especiais abertos nesta semana para uma consulta de avaliação personalizada do seu sorriso.\n\nGostaria que eu verificasse os melhores dias e horários para você?`,
+      `Olá, ${nome}! Tudo bem? Aqui é da equipe da *Dra. Rosângela Santos*.\n\nTemos horários especiais abertos nesta semana para uma consulta de avaliação personalizada do seu sorriso.\n\nGostaria que eu verificasse os melhores dias e horários para você?`,
   },
   fu_3h: {
     titulo: 'Follow-up 3h (Retorno inicial)',
@@ -27,7 +27,7 @@ export const TEMPLATES_POR_STATUS: Record<string, { titulo: string; gerarMensage
   fu_18h: {
     titulo: 'Follow-up 18h (Disponibilidade)',
     gerarMensagem: (nome) =>
-      `Oi, ${nome}! Tudo joia? Para te ajudar a dar o próximo passo no seu sorriso, ainda temos um horário exclusivo com a *Dra. Rosangela* nesta semana. Posso reservar para você?`,
+      `Oi, ${nome}! Tudo joia? Para te ajudar a dar o próximo passo no seu sorriso, ainda temos um horário exclusivo com a *Dra. Rosângela* nesta semana. Posso reservar para você?`,
   },
   fu_2d: {
     titulo: 'Follow-up 2 dias (Condições especiais)',
@@ -47,7 +47,7 @@ export const TEMPLATES_POR_STATUS: Record<string, { titulo: string; gerarMensage
   fu_14d: {
     titulo: 'Follow-up 14 dias (Novos horários)',
     gerarMensagem: (nome) =>
-      `Oi, ${nome}! Abrimos novos horários para consultas nesta quinzena. Gostaria de aproveitar para marcar sua avaliação com a *Dra. Rosangela*?`,
+      `Oi, ${nome}! Abrimos novos horários para consultas nesta quinzena. Gostaria de aproveitar para marcar sua avaliação com a *Dra. Rosângela*?`,
   },
   fu_21d: {
     titulo: 'Follow-up 21 dias (Reativação)',
@@ -57,7 +57,7 @@ export const TEMPLATES_POR_STATUS: Record<string, { titulo: string; gerarMensage
   fu_30d: {
     titulo: 'Follow-up 30 dias (Mensal)',
     gerarMensagem: (nome) =>
-      `Olá, ${nome}! Tudo bem? Passando para mandar um abraço e saber se podemos agendar sua avaliação com a *Dra. Rosangela Santos* neste mês. Qualquer dúvida, estou por aqui!`,
+      `Olá, ${nome}! Tudo bem? Passando para mandar um abraço e saber se podemos agendar sua avaliação com a *Dra. Rosângela Santos* neste mês. Qualquer dúvida, estou por aqui!`,
   },
   mensal: {
     titulo: 'Acompanhamento Mensal',
@@ -67,7 +67,7 @@ export const TEMPLATES_POR_STATUS: Record<string, { titulo: string; gerarMensage
   agendado: {
     titulo: 'Confirmação de Consulta Agendada',
     gerarMensagem: (nome) =>
-      `Olá, ${nome}! Sua consulta na clínica da *Dra. Rosangela Santos* foi agendada com sucesso! 🎉\n\n📍 *Endereço:* JTR - Edifício Espanha, R. Comerc. José Pontes de Magalhães, 70 - Sala 405 - Jatiúca, Maceió - AL.\n\nPedimos a gentileza de confirmar o recebimento desta mensagem. Até breve!`,
+      `Olá, ${nome}! Sua consulta na clínica da *Dra. Rosângela Santos* foi agendada com sucesso! 🎉\n\n📍 *Endereço:* JTR - Edifício Espanha, R. Comerc. José Pontes de Magalhães, 70 - Sala 405 - Jatiúca, Maceió - AL.\n\nPedimos a gentileza de confirmar o recebimento desta mensagem. Até breve!`,
   },
   perdido: {
     titulo: 'Despedida cordial / Portas abertas',
@@ -83,7 +83,7 @@ export const TEMPLATES_EXTRAS: WhatsAppTemplate[] = [
     descricao: 'Envia o endereço completo da clínica no JTR e link do mapa',
     categoria: 'clinica',
     gerarMensagem: (nome) =>
-      `Olá, ${nome}! Seguem as informações de localização da nossa clínica:\n\n🏥 *Clínica Dra. Rosangela Santos*\n📍 *Endereço:* JTR - Edifício Espanha, R. Comerc. José Pontes de Magalhães, 70 - Sala 405 - Jatiúca, Maceió - AL, 57036-250.\n🗺️ *Google Maps:* https://maps.app.goo.gl/o1H52U8Fj6J75x8c9\n\nQualquer dúvida no trajeto, pode nos chamar!`,
+      `Olá, ${nome}! Seguem as informações de localização da nossa clínica:\n\n🏥 *Clínica Dra. Rosângela Santos*\n📍 *Endereço:* JTR - Edifício Espanha, R. Comerc. José Pontes de Magalhães, 70 - Sala 405 - Jatiúca, Maceió - AL, 57036-250.\n🗺️ *Google Maps:* https://maps.app.goo.gl/o1H52U8Fj6J75x8c9\n\nQualquer dúvida no trajeto, pode nos chamar!`,
   },
   {
     id: 'formas_pagamento',
@@ -96,10 +96,10 @@ export const TEMPLATES_EXTRAS: WhatsAppTemplate[] = [
   {
     id: 'agendar_avaliacao',
     titulo: '📅 Convite para Avaliação',
-    descricao: 'Convite direto para marcar horário de avaliação com a Dra. Rosangela',
+    descricao: 'Convite direto para marcar horário de avaliação com a Dra. Rosângela',
     categoria: 'agendamento',
     gerarMensagem: (nome) =>
-      `Olá, ${nome}! Que tal darmos o primeiro passo? Podemos agendar uma consulta de avaliação para a Dra. Rosangela examinar seu caso com todo cuidado e apresentar o plano ideal para você.\n\nVocê tem preferência por horário pela manhã ou pela tarde?`,
+      `Olá, ${nome}! Que tal darmos o primeiro passo? Podemos agendar uma consulta de avaliação para a Dra. Rosângela examinar seu caso com todo cuidado e apresentar o plano ideal para você.\n\nVocê tem preferência por horário pela manhã ou pela tarde?`,
   },
 ];
 

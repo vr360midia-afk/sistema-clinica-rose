@@ -1,3 +1,4 @@
+import { dataParaIsoMaceio } from '@/utils/dateMaceio';
 /**
  * V4.3.2 — MOTOR DE INTEGRIDADE, AUDITORIA E SIMULAÇÃO SEGURA (SOMENTE LEITURA)
  *
@@ -222,7 +223,7 @@ const shortId = (id?: string | null): string => (id ? String(id).slice(0, 8).toL
 const isoDate = (v?: string | null): string | null => {
   if (!v) return null;
   try {
-    return new Date(v).toISOString().slice(0, 10);
+    return dataParaIsoMaceio(v);
   } catch {
     return String(v).slice(0, 10);
   }

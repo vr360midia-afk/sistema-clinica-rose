@@ -14,6 +14,8 @@
  *   Lei 13.787/2018 (guarda mínima de 20 anos), Lei 14.063/2020 (Arts. 13 e 14) e MP 2.200-2/2001.
  */
 
+import { dataParaIsoMaceio, formatarHoraBrMaceio, hojeIsoMaceio } from '@/utils/dateMaceio';
+
 export type GrupoDocumentoClinico =
   | 'consentimento_previo'
   | 'orientacao_pos_procedimento'
@@ -377,7 +379,7 @@ function criarSeedTcle(params: {
     titulo: params.titulo,
     subtitulo: 'Termo de Consentimento Livre e Esclarecido (pré-procedimento — nunca retroativo)',
     palavrasChave: params.palavrasChave,
-    corpoTemplate: `${BLOCO_TCLE_COMUM}\n\nObservações clínicas específicas para revisão individual:\n${params.sugestoesRevisao}`,
+    corpoTemplate: BLOCO_TCLE_COMUM,
     blocoDeclaracao: DECLARACAO_TCLE_OFICIAL,
     camposVariaveis: CAMPOS_TCLE_BASE,
     sugestoesRevisao: params.sugestoesRevisao,
@@ -889,6 +891,8 @@ Nota legal e ética: Este documento registra exclusivamente a ciência do atendi
   },
 ];
 
+export const CATALOGO_INICIAL_MODELOS_CLINICOS = BIBLIOTECA_INICIAL_CENTRAL_V440;
+
 // =============================================================================
 // DEDUPLICAÇÃO GLOBAL DE CAMPOS + RESOLUÇÃO EM TEMPO REAL (6 CAMADAS V4.4.0)
 // Regra global: cada informação é preenchida APENAS UMA VEZ e reutilizada em todo o documento.
@@ -1076,10 +1080,10 @@ export function extrairDadosClinicosDeProntuario(prontuario?: {
   if (prontuario.data) {
     const dt = new Date(prontuario.data);
     if (!Number.isNaN(dt.getTime())) {
-      dataProcedimentoIso = dt.toISOString().split('T')[0];
+      dataProcedimentoIso = dataParaIsoMaceio(dt);
       const [y, m, d] = dataProcedimentoIso.split('-');
       const dataBr = `${d}/${m}/${y}`;
-      const horaBr = dt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+      const horaBr = formatarHoraBrMaceio(dt);
       valoresIniciais.data_procedimento = dataBr;
       valoresIniciais.data_hora_atendimento = horaBr && horaBr !== '00:00' ? `${dataBr} às ${horaBr}` : dataBr;
     }
@@ -1121,14 +1125,91 @@ export interface ResultadoResolucaoVariaveis {
   prontoParaEmissao: boolean;
 }
 
+/**
+ * Remove blocos de sugestões internas de revisão profissional que eventualmente existam
+ * em modelos herdados no banco, garantindo que instruções internas nunca apareçam no
+ * documento ou PDF entregue ao paciente (V5.0.2 — Frente A, Item 2).
+ */
+export function removerSugestoesInternasDoTexto(texto: string): string {
+  if (!texto) return '';
+  return String(texto)
+    .replace(
+      /\n*Observa[cç][õo]es cl[íi]nicas espec[íi]ficas para revis[ãa]o individual:\s*[\s\S]*?(?=\n\[|\n{2,}[A-ZÁÀÂÃÉÊÍÓÔÕÚÇ]|$)/gi,
+      ''
+    )
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+export interface ResultadoValidacaoRetroativo {
+  permitido: boolean;
+  isRetroativo: boolean;
+  exigeRegistroTardioAuditado: boolean;
+  tipo: 'ok' | 'bloqueio_consentimento_previo' | 'registro_tardio_auditado';
+  mensagem: string;
+}
+
+/**
+ * Validação efetiva de datas retroativas em documentos clínicos (V5.0.2 — Frente A, Item 5):
+ * - Modelos com `bloqueiaRetroativo: true` (TCLEs / consentimento prévio): BLOQUEIO RIGOROSO
+ *   quando a data do procedimento é anterior à data operacional atual em America/Maceio.
+ * - Modelos com `bloqueiaRetroativo: false` (evolução, prontuário, orientações, relatórios):
+ *   PERMITE registro tardio legítimo desde que identificado e auditado (com justificativa).
+ */
+export function validarDataDocumentoRetroativo(params: {
+  dataProcedimentoIso?: string | null;
+  hojeIso?: string;
+  bloqueiaRetroativo: boolean;
+  registroTardioConfirmado?: boolean;
+  justificativaRegistroTardio?: string;
+}): ResultadoValidacaoRetroativo {
+  const hoje = params.hojeIso ? dataParaIsoMaceio(params.hojeIso) : hojeIsoMaceio();
+  const dataDoc = params.dataProcedimentoIso ? dataParaIsoMaceio(params.dataProcedimentoIso) : hoje;
+
+  if (!dataDoc || dataDoc >= hoje) {
+    return {
+      permitido: true,
+      isRetroativo: false,
+      exigeRegistroTardioAuditado: false,
+      tipo: 'ok',
+      mensagem: '',
+    };
+  }
+
+  if (params.bloqueiaRetroativo) {
+    return {
+      permitido: false,
+      isRetroativo: true,
+      exigeRegistroTardioAuditado: false,
+      tipo: 'bloqueio_consentimento_previo',
+      mensagem:
+        'Consentimento prévio (TCLE) não pode ser emitido com data retroativa. Informe a data atual ou futura para esclarecimento e assinatura antes do procedimento.',
+    };
+  }
+
+  const justificativaLimpa = String(params.justificativaRegistroTardio || '').trim();
+  const auditadoOk = Boolean(params.registroTardioConfirmado) && justificativaLimpa.length >= 5;
+
+  return {
+    permitido: auditadoOk,
+    isRetroativo: true,
+    exigeRegistroTardioAuditado: true,
+    tipo: 'registro_tardio_auditado',
+    mensagem: auditadoOk
+      ? 'Registro tardio identificado e auditado (data do atendimento anterior à data real de emissão).'
+      : 'Data anterior a hoje detectada. Confirme o registro tardio e informe breve justificativa para auditoria clínica.',
+  };
+}
+
 export function resolverVariaveisDocumento(params: {
   template: string;
   camposVariaveis: CampoVariavelModelo[];
   valores: Record<string, string | null | undefined>;
   textoPersonalizadoManual?: string | null;
 }): ResultadoResolucaoVariaveis {
+  const templateSanitizado = removerSugestoesInternasDoTexto(params.template || '');
   const valoresExpandidos = expandirAliasesValoresDocumento(params.valores);
-  const { camposClinicos } = normalizarCamposClinicosModelo(params.camposVariaveis || [], [params.template]);
+  const { camposClinicos } = normalizarCamposClinicosModelo(params.camposVariaveis || [], [templateSanitizado]);
   const mapaObrigatorios = new Map<string, CampoVariavelModelo>();
   for (const c of params.camposVariaveis || []) {
     mapaObrigatorios.set(c.chave, c);
@@ -1149,7 +1230,7 @@ export function resolverVariaveisDocumento(params: {
   // - Campos preenchidos são substituídos imediatamente
   // - Linhas com apenas opcionais vazios são ocultadas
   // - Campos obrigatórios vazios no texto ao vivo exibem marcador legível [Preencher: Label] (ZERO {{...}} brutos!)
-  const linhas = String(params.template || '').split('\n');
+  const linhas = templateSanitizado.split('\n');
   const linhasRenderizadas: string[] = [];
   const linhasAoVivo: string[] = [];
 
@@ -1353,10 +1434,11 @@ export function combinarModelosBiblioteca(modelos: ModeloClinicoBiblioteca[]): {
     };
   }
   if (modelos.length === 1) {
-    const norm = normalizarCamposClinicosModelo(modelos[0].camposVariaveis || [], [modelos[0].corpoTemplate]);
+    const corpoLimpo = removerSugestoesInternasDoTexto(modelos[0].corpoTemplate);
+    const norm = normalizarCamposClinicosModelo(modelos[0].camposVariaveis || [], [corpoLimpo]);
     return {
       tituloCombinado: modelos[0].titulo,
-      corpoCombinado: modelos[0].corpoTemplate,
+      corpoCombinado: corpoLimpo,
       declaracaoCombinada: modelos[0].blocoDeclaracao,
       camposVariaveisCombinados: norm.camposClinicos,
       conflitosDetectados: [],
@@ -1380,7 +1462,7 @@ export function combinarModelosBiblioteca(modelos: ModeloClinicoBiblioteca[]): {
   const linhasVistas = new Set<string>();
   for (const m of modelos) {
     const linhasUnicas: string[] = [];
-    for (const ln of m.corpoTemplate.split('\n')) {
+    for (const ln of removerSugestoesInternasDoTexto(m.corpoTemplate).split('\n')) {
       const norm = ln
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')

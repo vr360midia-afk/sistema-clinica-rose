@@ -24,6 +24,7 @@ import ContratoModal from '@/components/contratos/ContratoModal';
 import { slugifyNome } from '@/utils/anamneseEngine';
 import { gerarLinkAssinaturaContrato, emitirContratoPersistido } from '@/utils/contratoEngine';
 import { copiarTextoParaClipboard } from '@/utils/clipboardHelper';
+import { CATALOGO_INICIAL_MODELOS_CLINICOS } from '@/utils/centralDocumentosClinicosEngine';
 
 interface Props {
   patient: any;
@@ -259,7 +260,7 @@ const PatientDocumentosClinicos = ({ patient }: Props) => {
         </h3>
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" onClick={() => setCentralClinicaOpen(true)} data-testid="btn-central-clinica-menu-documentos">
-            <BookOpen className="h-4 w-4 mr-2 text-amber-600" /> Central Clínica (25 modelos)
+            <BookOpen className="h-4 w-4 mr-2 text-amber-600" /> Central Clínica ({CATALOGO_INICIAL_MODELOS_CLINICOS.length} modelos)
           </Button>
           <Button variant="outline" onClick={() => setOrientacaoModalOpen(true)} data-testid="btn-orientacoes-menu-documentos">
             <ClipboardCheck className="h-4 w-4 mr-2 text-amber-600" /> Orientações Pós-Proc.

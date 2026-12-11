@@ -1,3 +1,4 @@
+import { hojeIsoMaceio } from '@/utils/dateMaceio';
 import React from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -21,7 +22,7 @@ export const TarefasHojeWidget: React.FC = () => {
   const navigate = useNavigate();
   const { tarefas, alternarConcluida, metricas } = useTarefasInternas();
   const { pacientes } = useDentalSystem();
-  const hojeStr = new Date().toISOString().split('T')[0];
+  const hojeStr = hojeIsoMaceio();
 
   // Aniversariantes de hoje
   const aniversariantesHoje = React.useMemo(() => {

@@ -18,13 +18,13 @@ const QuickPatientModal = ({ isOpen, onClose, onPatientCreated }: QuickPatientMo
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="max-w-6xl w-[95vw] mx-4 max-h-[95vh] overflow-y-auto">
-        <DialogHeader className="pb-6">
-          <DialogTitle className="flex items-center gap-3 text-xl">
-            <div className="p-2 bg-blue-50 rounded-lg">
-              <User className="h-6 w-6 text-blue-600" />
+      <DialogContent className="max-w-3xl w-[95vw] mx-4 max-h-[92vh] overflow-y-auto">
+        <DialogHeader className="pb-3">
+          <DialogTitle className="flex items-center gap-3 text-lg">
+            <div className="p-2 bg-blue-50 dark:bg-blue-950/50 rounded-lg">
+              <User className="h-5 w-5 text-blue-600" />
             </div>
-            Novo Paciente
+            Cadastro Rápido de Paciente
           </DialogTitle>
         </DialogHeader>
 

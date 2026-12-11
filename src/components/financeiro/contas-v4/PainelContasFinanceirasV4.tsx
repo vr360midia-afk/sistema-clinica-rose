@@ -1,3 +1,4 @@
+import { hojeIsoMaceio } from '@/utils/dateMaceio';
 import React, { useState, useMemo } from 'react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -116,7 +117,7 @@ export const PainelContasFinanceirasV4: React.FC = () => {
   const [recebivelLiquidar, setRecebivelLiquidar] = useState<RecebivelCartaoV4 | null>(null);
   const [liqContaDestinoId, setLiqContaDestinoId] = useState('');
   const [liqValorRecebido, setLiqValorRecebido] = useState('');
-  const [liqDataEfetiva, setLiqDataEfetiva] = useState(() => new Date().toISOString().slice(0, 10));
+  const [liqDataEfetiva, setLiqDataEfetiva] = useState(() => hojeIsoMaceio());
 
   // Form rápido de Novo Recebível / Taxa de Operadora
   const [novoRecOpId, setNovoRecOpId] = useState('');
@@ -135,12 +136,12 @@ export const PainelContasFinanceirasV4: React.FC = () => {
   const [compraCat, setCompraCat] = useState('Materiais / Operacional');
   const [compraValor, setCompraValor] = useState('');
   const [compraParcelas, setCompraParcelas] = useState('1');
-  const [compraData, setCompraData] = useState(() => new Date().toISOString().slice(0, 10));
+  const [compraData, setCompraData] = useState(() => hojeIsoMaceio());
 
   const [faturaPagar, setFaturaPagar] = useState<FaturaCartaoV4 | null>(null);
   const [fatContaBancoId, setFatContaBancoId] = useState('');
   const [fatValorPago, setFatValorPago] = useState('');
-  const [fatDataPgto, setFatDataPgto] = useState(() => new Date().toISOString().slice(0, 10));
+  const [fatDataPgto, setFatDataPgto] = useState(() => hojeIsoMaceio());
 
   // Novo meio personalizado na Central de Padrões
   const [novoMeioNome, setNovoMeioNome] = useState('');
@@ -1060,7 +1061,7 @@ export const PainelContasFinanceirasV4: React.FC = () => {
                         valorBrutoCentavos: brutoCent,
                         taxaOperadoraBps: Math.round((parseFloat(novoRecTaxaOp) || 0) * 100),
                         taxaAntecipacaoBps: Math.round((parseFloat(novoRecTaxaAnt) || 0) * 100),
-                        dataVenda: new Date().toISOString().slice(0, 10),
+                        dataVenda: hojeIsoMaceio(),
                         descricao: novoRecDesc || 'Venda Cartão',
                       })
                       .then((ok) => {
@@ -1149,7 +1150,7 @@ export const PainelContasFinanceirasV4: React.FC = () => {
                             setRecebivelLiquidar(rec);
                             setLiqContaDestinoId(rec.contaDestinoId || op?.contaDestinoPadraoId || '');
                             setLiqValorRecebido((rec.valorLiquidoPrevistoCentavos / 100).toFixed(2));
-                            setLiqDataEfetiva(new Date().toISOString().slice(0, 10));
+                            setLiqDataEfetiva(hojeIsoMaceio());
                           }}
                           className="h-7 text-xs bg-emerald-600 hover:bg-emerald-700 text-white shrink-0"
                         >
@@ -1296,7 +1297,7 @@ export const PainelContasFinanceirasV4: React.FC = () => {
                             setFaturaPagar(f);
                             setFatContaBancoId(f.contaPagamentoId || cfg?.contaPagamentoPadraoId || '');
                             setFatValorPago((saldoRestante / 100).toFixed(2));
-                            setFatDataPgto(new Date().toISOString().slice(0, 10));
+                            setFatDataPgto(hojeIsoMaceio());
                           }}
                           className="h-7 text-xs bg-purple-600 hover:bg-purple-700 text-white shrink-0"
                         >

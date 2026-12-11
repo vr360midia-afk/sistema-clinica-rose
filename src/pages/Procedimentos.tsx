@@ -1,3 +1,4 @@
+import { hojeIsoMaceio } from '@/utils/dateMaceio';
 import React, { useMemo, useState } from 'react';
 import Layout from '@/components/layout/Layout';
 import { Button } from '@/components/ui/button';
@@ -80,7 +81,7 @@ const Procedimentos = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `procedimentos-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `procedimentos-${hojeIsoMaceio()}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };

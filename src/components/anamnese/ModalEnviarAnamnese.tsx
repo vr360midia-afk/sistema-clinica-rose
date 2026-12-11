@@ -229,7 +229,7 @@ export const ModalEnviarAnamnese = ({
           customWpp
         )
       : `Olá, *${patient.nome}*!\n\n` +
-        `Para agilizar o seu atendimento na clínica Dra. Rosangela Santos e garantir a sua máxima segurança clínica, por favor acesse o link exclusivo abaixo para preencher suas informações de saúde e realizar a sua *Assinatura Digital*:\n\n` +
+        `Para agilizar o seu atendimento na clínica Dra. Rosângela Santos e garantir a sua máxima segurança clínica, por favor acesse o link exclusivo abaixo para preencher suas informações de saúde e realizar a sua *Assinatura Digital*:\n\n` +
         `👉 ${linkPreencher}\n\n` +
         `O preenchimento é rápido e pode ser feito diretamente pelo celular. Fica registrado com segurança em seu prontuário odontológico. Qualquer dúvida, estamos à disposição!`;
 
@@ -249,7 +249,7 @@ export const ModalEnviarAnamnese = ({
 
     const mensagem =
       `Olá, *${patient.nome}*!\n\n` +
-      `A sua *Ficha de Anamnese* da clínica Dra. Rosangela Santos já foi elaborada. Por favor, acesse o link exclusivo abaixo para conferir o resumo e realizar a sua *Assinatura Digital*:\n\n` +
+      `A sua *Ficha de Anamnese* da clínica Dra. Rosângela Santos já foi elaborada. Por favor, acesse o link exclusivo abaixo para conferir o resumo e realizar a sua *Assinatura Digital*:\n\n` +
       `👉 ${linkAssinar}\n\n` +
       `A assinatura é feita diretamente pelo celular com o dedo na tela, com validade legal. Qualquer dúvida, estamos à disposição!`;
 

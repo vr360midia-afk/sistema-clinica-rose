@@ -1,3 +1,4 @@
+import { hojeIsoMaceio } from '@/utils/dateMaceio';
 import React, { useState, useMemo } from 'react';
 import Layout from '@/components/layout/Layout';
 import {
@@ -48,7 +49,7 @@ export default function Tarefas() {
 
   const { pacientes } = useDentalSystem();
 
-  const hojeStr = new Date().toISOString().split('T')[0];
+  const hojeStr = hojeIsoMaceio();
 
   // Aniversariantes do dia de hoje (alerta exibido apenas no dia do aniversário)
   const aniversariantesHoje = useMemo(() => {

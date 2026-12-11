@@ -1,3 +1,4 @@
+import { hojeIsoMaceio } from '@/utils/dateMaceio';
 import React, { useState, useEffect, useMemo } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -197,7 +198,7 @@ export const ModalReceberPagamento = ({
       if (transacaoPendente?.taxaCartaoValor !== undefined) {
         setTaxaCartaoValorManual(String(transacaoPendente.taxaCartaoValor));
       }
-      setDataRecebimento(new Date().toISOString().slice(0, 10));
+      setDataRecebimento(hojeIsoMaceio());
       setGerarReciboAposBaixa(false);
       setCopiouPayload(false);
       setCopiouChave(false);

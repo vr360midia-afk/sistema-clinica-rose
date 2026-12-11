@@ -1,3 +1,4 @@
+import { hojeIsoMaceio } from '@/utils/dateMaceio';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import Layout from '@/components/layout/Layout';
 import { useNovosLeads } from '@/hooks/useNovosLeads';
@@ -470,7 +471,7 @@ export default function NovosLeads() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `leads_rosangela_atualizados_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `leads_rosangela_atualizados_${hojeIsoMaceio()}.csv`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 2000);
     toast.success('Planilha CSV gerada e baixada com sucesso!');

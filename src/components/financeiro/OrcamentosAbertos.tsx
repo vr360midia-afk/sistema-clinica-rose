@@ -1,3 +1,4 @@
+import { hojeIsoMaceio } from '@/utils/dateMaceio';
 import React, { useState, useMemo } from 'react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -271,7 +272,7 @@ export const OrcamentosAbertos = ({ selectedMonth, onLancarPagamento, initialVis
           description: 'Agora você pode acompanhar e dar baixa em cada parcela vinculada.',
         });
       } else if (saldoRestante > 0.009) {
-        const hojeIso = new Date().toISOString().split('T')[0];
+        const hojeIso = hojeIsoMaceio();
         await addTransacao({
           tipo: 'receita',
           categoria: 'Tratamento Odontológico',

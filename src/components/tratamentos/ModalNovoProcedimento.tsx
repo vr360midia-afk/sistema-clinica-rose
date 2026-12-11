@@ -1,3 +1,4 @@
+import { hojeIsoMaceio } from '@/utils/dateMaceio';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   Sheet,
@@ -237,7 +238,7 @@ export const ModalNovoProcedimento: React.FC<ModalNovoProcedimentoProps> = ({
       }
 
       setOrcamentoId('nenhum');
-      setDataPrevista(new Date().toISOString().split('T')[0]);
+      setDataPrevista(hojeIsoMaceio());
     }
   }, [procedimentoEmEdicao, dentesIniciais, denteInicial, presetTipo, isOpen]);
 
@@ -493,7 +494,7 @@ export const ModalNovoProcedimento: React.FC<ModalNovoProcedimentoProps> = ({
       orcamentoTitulo: orc ? orc.titulo : undefined,
       dataRealizado:
         estado === 'realizado'
-          ? procedimentoEmEdicao?.dataRealizado || new Date().toISOString().split('T')[0]
+          ? procedimentoEmEdicao?.dataRealizado || hojeIsoMaceio()
           : undefined,
       dataPrevista: dataPrevista || undefined,
       observacoes: observacoes.trim() || undefined,

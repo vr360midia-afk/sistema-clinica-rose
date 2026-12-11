@@ -1,3 +1,4 @@
+import { hojeIsoMaceio } from '@/utils/dateMaceio';
 import { useCallback, useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
@@ -386,7 +387,7 @@ export const useOrcamentos = (pacienteId?: string) => {
       const dataIso =
         t.data instanceof Date
           ? t.data.toISOString().slice(0, 10)
-          : String(t.data || new Date().toISOString().slice(0, 10)).slice(0, 10);
+          : String(t.data || hojeIsoMaceio()).slice(0, 10);
       const vencIso =
         t.vencimento instanceof Date
           ? t.vencimento.toISOString().slice(0, 10)

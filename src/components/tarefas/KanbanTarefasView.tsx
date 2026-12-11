@@ -1,3 +1,4 @@
+import { hojeIsoMaceio } from '@/utils/dateMaceio';
 import React from 'react';
 import {
   TarefaInterna,
@@ -37,7 +38,7 @@ export const KanbanTarefasView: React.FC<KanbanTarefasViewProps> = ({
   onEditTarefa,
   onUpdateStatus,
 }) => {
-  const hojeStr = new Date().toISOString().split('T')[0];
+  const hojeStr = hojeIsoMaceio();
 
   const abrirWhatsApp = (tarefa: TarefaInterna) => {
     const fone = tarefa.leadTelefone || tarefa.pacienteTelefone;

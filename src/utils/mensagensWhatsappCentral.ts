@@ -430,9 +430,22 @@ export function normalizarValorModelo(
   return null;
 }
 
+export function isModeloWhatsappAtivo(
+  chave: ChaveMensagemWhatsapp,
+  mapaPersonalizado?: MapaMensagensWhatsapp | null
+): boolean {
+  const mapa = mapaPersonalizado ?? getCacheMensagensWhatsapp();
+  const salvo = normalizarValorModelo(mapa?.[chave]);
+  if (salvo && salvo.ativo === false) {
+    return false;
+  }
+  return true;
+}
+
 export function extrairTextoModelo(val?: ValorMapaMensagemWhatsapp | null): string {
   const norm = normalizarValorModelo(val);
-  return norm?.conteudo?.trim() || '';
+  if (!norm || norm.ativo === false) return '';
+  return norm.conteudo?.trim() || '';
 }
 
 export function getDefinicaoMensagemWhatsapp(chave: ChaveMensagemWhatsapp): DefinicaoMensagemWhatsapp {
@@ -495,6 +508,32 @@ export interface VariaveisMensagemWhatsapp {
   endereco?: string;
 }
 
+export interface ResultadoRenderizacaoMensagemWhatsapp {
+  ativo: boolean;
+  mensagem: string;
+  aviso?: string;
+}
+
+export function tentarRenderizarMensagemWhatsappCentral(
+  chave: ChaveMensagemWhatsapp,
+  variaveis: VariaveisMensagemWhatsapp,
+  mapaPersonalizado?: MapaMensagensWhatsapp | null
+): ResultadoRenderizacaoMensagemWhatsapp {
+  const mapa = mapaPersonalizado ?? getCacheMensagensWhatsapp();
+  const salvo = normalizarValorModelo(mapa?.[chave]);
+  if (salvo && salvo.ativo === false) {
+    return {
+      ativo: false,
+      mensagem: '',
+      aviso: `O modelo "${getDefinicaoMensagemWhatsapp(chave).titulo}" está desativado nas configurações da clínica.`,
+    };
+  }
+  return {
+    ativo: true,
+    mensagem: renderizarMensagemWhatsappCentral(chave, variaveis, mapa),
+  };
+}
+
 export function renderizarMensagemWhatsappCentral(
   chave: ChaveMensagemWhatsapp,
   variaveis: VariaveisMensagemWhatsapp,
@@ -503,6 +542,9 @@ export function renderizarMensagemWhatsappCentral(
   const def = getDefinicaoMensagemWhatsapp(chave);
   const mapa = mapaPersonalizado ?? getCacheMensagensWhatsapp();
   const salvo = normalizarValorModelo(mapa?.[chave]);
+  if (salvo && salvo.ativo === false) {
+    return '';
+  }
   const templateBruto = salvo?.conteudo?.trim() || def.padrao;
 
   const nomeCompleto = (variaveis.nome_paciente || '').trim() || 'Paciente';

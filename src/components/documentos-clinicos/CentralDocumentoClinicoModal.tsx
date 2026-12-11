@@ -45,6 +45,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { useAuth } from '@/context/AuthContext';
 import { useDentalSystem } from '@/context/DentalSystemContext';
 import { useConfiguracoes } from '@/hooks/useConfiguracoes';
 import { useConfiguracoesContrato } from '@/hooks/useConfiguracoesContrato';
@@ -66,6 +67,7 @@ import { baixarCentralDocumentoClinicoPdf } from '@/utils/centralDocumentosClini
 import {
   LABELS_GRUPO_DOCUMENTO,
   LABELS_NIVEL_ASSINATURA,
+  CATALOGO_INICIAL_MODELOS_CLINICOS,
   combinarModelosBiblioteca,
   construirUrlPublicaDocumentoCentral,
   extrairDadosClinicosDeProntuario,
@@ -74,10 +76,18 @@ import {
   obterLabelStatusCentral,
   resolverVariaveisDocumento,
   sincronizarCampoComTextoManual,
+  validarDataDocumentoRetroativo,
   type DocumentoClinicoCentral,
   type GrupoDocumentoClinico,
   type ModeloClinicoBiblioteca,
 } from '@/utils/centralDocumentosClinicosEngine';
+import { dataParaIsoMaceio, hojeIsoMaceio } from '@/utils/dateMaceio';
+import {
+  lerRascunhoSeguro,
+  removerRascunhoSeguro,
+  salvarRascunhoSeguro,
+  type EnvelopeRascunhoSeguro,
+} from '@/utils/rascunhoSeguroEngine';
 import { supabase } from '@/integrations/supabase/client';
 import type { Paciente, Prontuario } from '@/types';
 
@@ -135,7 +145,7 @@ const formatarDataBr = (iso?: string | null): string => {
 const formatarNascimento = (val?: Date | string | null): string => {
   if (!val) return '';
   if (val instanceof Date && !Number.isNaN(val.getTime())) {
-    return formatarDataBr(val.toISOString().split('T')[0]);
+    return formatarDataBr(dataParaIsoMaceio(val));
   }
   return formatarDataBr(String(val));
 };
@@ -213,8 +223,23 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
   // Dados cadastrais + data única
   const [profissionalNome, setProfissionalNome] = useState('');
   const [profissionalCro, setProfissionalCro] = useState('');
-  const [dataProcedimento, setDataProcedimento] = useState(() => new Date().toISOString().split('T')[0]);
+  const { user, clinicaId } = useAuth();
+  const [dataProcedimento, setDataProcedimento] = useState(() => hojeIsoMaceio());
   const [dataRetorno, setDataRetorno] = useState('');
+  const [registroTardioConfirmado, setRegistroTardioConfirmado] = useState(false);
+  const [justificativaRegistroTardio, setJustificativaRegistroTardio] = useState('');
+  const [rascunhoPendenteRecuperacao, setRascunhoPendenteRecuperacao] = useState<{
+    envelope: EnvelopeRascunhoSeguro<{
+      tituloDoc: string;
+      dataProcedimento: string;
+      dataRetorno: string;
+      valoresVariaveis: Record<string, string>;
+      textoManualOverride: string | null;
+      personalizacaoManualAtiva: boolean;
+    }>;
+    conflitoServidor: boolean;
+    motivoConflito?: string;
+  } | null>(null);
   const [conflitosModelos, setConflitosModelos] = useState<Array<{ id: string; descricao: string; modelos: string[] }>>([]);
 
   // UX simplificada & mobile-first
@@ -322,7 +347,7 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
     const croPadrao =
       configContrato?.croResponsavelContrato || dentistas.find((d) => d.ativo)?.cro || 'CRO-AL 06267';
 
-    const hojeIso = new Date().toISOString().split('T')[0];
+    const hojeIso = hojeIsoMaceio();
     const dadosProntuario = extrairDadosClinicosDeProntuario(prontuarioMaisRecente);
     const dataInicialAuto =
       dataProcedimentoInicial?.slice(0, 10) ||
@@ -440,7 +465,7 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
     dataProcIso: string,
     dataRetIso: string
   ): Record<string, string> => {
-    const hojeIso = new Date().toISOString().split('T')[0];
+    const hojeIso = hojeIsoMaceio();
     const dataProcBr = formatarDataBr(dataProcIso);
     const dataRetBr = dataRetIso ? formatarDataBr(dataRetIso) : '';
     const horaAtual = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
@@ -688,6 +713,100 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
     documentoAtual?.permiteRecusaSemAssinatura ??
     modelosSelecionados.some((m) => m.permiteRecusaSemAssinatura);
   const bloqueiaRetroativo = modelosSelecionados.some((m) => m.bloqueiaRetroativo);
+  const validacaoRetroativo = useMemo(
+    () =>
+      validarDataDocumentoRetroativo({
+        dataProcedimentoIso: dataProcedimento,
+        bloqueiaRetroativo,
+        registroTardioConfirmado,
+        justificativaRegistroTardio,
+      }),
+    [dataProcedimento, bloqueiaRetroativo, registroTardioConfirmado, justificativaRegistroTardio]
+  );
+
+  // Chave isolada (sessionStorage) para rascunho automático seguro deste documento (Item 12)
+  const chaveRascunhoDoc = useMemo(() => {
+    if (!clinicaId || !user?.id || !paciente?.id) return null;
+    return {
+      clinicaId,
+      userId: user.id,
+      escopo: 'documento_clinico' as const,
+      entidadeId: `${paciente.id}:${documentoInicial?.id || 'novo'}`,
+    };
+  }, [clinicaId, user?.id, paciente?.id, documentoInicial?.id]);
+
+  // Verifica se há rascunho recuperável na abertura do modal (sem sobrescrever automaticamente!)
+  useEffect(() => {
+    if (!open || !chaveRascunhoDoc) {
+      setRascunhoPendenteRecuperacao(null);
+      return;
+    }
+    const leitura = lerRascunhoSeguro<{
+      tituloDoc: string;
+      dataProcedimento: string;
+      dataRetorno: string;
+      valoresVariaveis: Record<string, string>;
+      textoManualOverride: string | null;
+      personalizacaoManualAtiva: boolean;
+    }>(chaveRascunhoDoc, {
+      servidorAtual: documentoInicial
+        ? {
+            updatedAt: (documentoInicial as any).atualizadoEm || (documentoInicial as any).updated_at || null,
+            version: documentoInicial.versao ?? null,
+          }
+        : null,
+    });
+    if (leitura.encontrado && leitura.envelope) {
+      setRascunhoPendenteRecuperacao({
+        envelope: leitura.envelope,
+        conflitoServidor: leitura.conflitoServidor,
+        motivoConflito: leitura.motivoConflito,
+      });
+    } else {
+      setRascunhoPendenteRecuperacao(null);
+    }
+  }, [open, chaveRascunhoDoc, documentoInicial]);
+
+  // Auto-salva rascunho volátil em sessionStorage com debounce (somente em rascunho/edição, limpo no logout)
+  useEffect(() => {
+    if (!open || !chaveRascunhoDoc || etapa < 2) return;
+    if (documentoAtual && !['rascunho', 'revisao_pendente', 'assinatura_profissional_pendente'].includes(documentoAtual.status)) {
+      return;
+    }
+    if (!tituloDoc.trim() && Object.keys(valoresVariaveis).length === 0) return;
+
+    const timer = window.setTimeout(() => {
+      salvarRascunhoSeguro(
+        chaveRascunhoDoc,
+        {
+          tituloDoc,
+          dataProcedimento,
+          dataRetorno,
+          valoresVariaveis,
+          textoManualOverride,
+          personalizacaoManualAtiva,
+        },
+        {
+          baseServerUpdatedAt: (documentoInicial as any)?.atualizadoEm || null,
+          baseServerVersion: documentoInicial?.versao ?? null,
+        }
+      );
+    }, 800);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    open,
+    chaveRascunhoDoc,
+    etapa,
+    documentoAtual,
+    documentoInicial,
+    tituloDoc,
+    dataProcedimento,
+    dataRetorno,
+    valoresVariaveis,
+    textoManualOverride,
+    personalizacaoManualAtiva,
+  ]);
 
   const montarVariaveisParaPersistencia = (): Record<string, string> => {
     const meta: MetaEdicaoRascunho = {
@@ -695,8 +814,16 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
       personalizacaoManualAtiva,
       textoManualOverride: personalizacaoManualAtiva ? textoManualOverride : null,
     };
+    const auditoriaRetroativo: Record<string, string> = validacaoRetroativo.isRetroativo
+      ? {
+          __registro_tardio: 'true',
+          __justificativa_registro_tardio: justificativaRegistroTardio.trim(),
+          __registrado_em_utc: new Date().toISOString(),
+        }
+      : {};
     return {
       ...valoresCombinados,
+      ...auditoriaRetroativo,
       __meta_edicao: JSON.stringify(meta),
     };
   };
@@ -704,6 +831,11 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
   const persistirRascunho = async (silencioso = false): Promise<DocumentoClinicoCentral | null> => {
     if (!tituloDoc.trim() || !resolucao.textoAoVivoSemPlaceholdersBrutos.trim()) {
       toast.error('Selecione um modelo ou informe o conteúdo do documento.');
+      return null;
+    }
+    if (!validacaoRetroativo.permitido) {
+      toast.error(validacaoRetroativo.mensagem);
+      setEtapa(2);
       return null;
     }
     setSalvando(true);
@@ -759,6 +891,8 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
         modalidadeCiencia: referenciasClinicas?.modalidadeCiencia ?? documentoAtual?.modalidadeCiencia ?? null,
       });
       setDocumentoAtual(salvo);
+      if (chaveRascunhoDoc) removerRascunhoSeguro(chaveRascunhoDoc);
+      setRascunhoPendenteRecuperacao(null);
       if (!silencioso) toast.success(`Rascunho ${salvo.codigoDocumento} salvo com suas personalizações.`);
       return salvo;
     } catch (err: any) {
@@ -815,6 +949,11 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
   };
 
   const concluirAssinaturaProf = async (sigData: string, metodo: 'manual' | 'autorizada_automatica') => {
+    if (!validacaoRetroativo.permitido) {
+      toast.error(validacaoRetroativo.mensagem);
+      setEtapa(2);
+      return;
+    }
     if (!resolucao.prontoParaEmissao) {
       toast.error('Preencha todos os campos clínicos obrigatórios antes de emitir e assinar.');
       setEtapa(2);
@@ -1064,7 +1203,7 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
                     <p className="text-sm font-medium">Biblioteca clínica ainda não importada</p>
                     <Button type="button" size="sm" variant="outline" onClick={() => importarBibliotecaCompleta()}>
                       <Sparkles className="h-4 w-4 mr-1.5 text-amber-600" />
-                      Importar 25 modelos agora
+                      Importar {CATALOGO_INICIAL_MODELOS_CLINICOS.length} modelos agora
                     </Button>
                   </div>
                 ) : (
@@ -1121,12 +1260,108 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
             {/* ETAPA 2: PREENCHER (INTELIGENTE + MANUAL SEM DUPLICIDADES) + TEXTO AO VIVO */}
             {etapa === 2 && (
               <div className="space-y-4" data-testid="central-step-2">
-                {bloqueiaRetroativo && (
-                  <div className="rounded-xl border border-blue-500/40 bg-blue-50/60 dark:bg-blue-950/25 p-2.5 text-xs text-blue-950 dark:text-blue-200 flex items-start gap-2">
-                    <ShieldCheck className="h-4 w-4 shrink-0 mt-0.5 text-blue-600" />
-                    <p>
-                      <strong>Consentimento Prévio:</strong> Esclarecer e assinar <strong>antes</strong> do procedimento.
+                {rascunhoPendenteRecuperacao && (
+                  <div
+                    className={`rounded-xl border p-3 text-xs space-y-2 ${
+                      rascunhoPendenteRecuperacao.conflitoServidor
+                        ? 'border-rose-500/50 bg-rose-50/70 dark:bg-rose-950/30 text-rose-950 dark:text-rose-200'
+                        : 'border-amber-500/50 bg-amber-50/70 dark:bg-amber-950/30 text-amber-950 dark:text-amber-200'
+                    }`}
+                    data-testid="banner-rascunho-seguro-doc"
+                  >
+                    <p className="font-semibold flex items-center gap-1.5">
+                      <AlertTriangle className="h-4 w-4 shrink-0" />
+                      {rascunhoPendenteRecuperacao.conflitoServidor
+                        ? 'Conflito detectado em rascunho não salvo desta sessão'
+                        : 'Rascunho não salvo encontrado nesta sessão'}
                     </p>
+                    <p>
+                      {rascunhoPendenteRecuperacao.motivoConflito ||
+                        'Você tinha alterações em andamento nesta aba. Escolha se deseja restaurar ou descartar.'}
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="default"
+                        className="h-7 text-xs"
+                        onClick={() => {
+                          const p = rascunhoPendenteRecuperacao.envelope.payload;
+                          if (p.tituloDoc) setTituloDoc(p.tituloDoc);
+                          if (p.dataProcedimento) setDataProcedimento(p.dataProcedimento);
+                          if (p.dataRetorno !== undefined) setDataRetorno(p.dataRetorno);
+                          if (p.valoresVariaveis) setValoresVariaveis(p.valoresVariaveis);
+                          setPersonalizacaoManualAtiva(Boolean(p.personalizacaoManualAtiva));
+                          setTextoManualOverride(p.textoManualOverride ?? null);
+                          setRascunhoPendenteRecuperacao(null);
+                          toast.success('Rascunho da sessão restaurado com sucesso.');
+                        }}
+                      >
+                        Restaurar rascunho
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-xs"
+                        onClick={() => {
+                          if (chaveRascunhoDoc) removerRascunhoSeguro(chaveRascunhoDoc);
+                          setRascunhoPendenteRecuperacao(null);
+                        }}
+                      >
+                        Descartar rascunho
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                {bloqueiaRetroativo && (
+                  <div
+                    className={`rounded-xl border p-2.5 text-xs flex items-start gap-2 ${
+                      validacaoRetroativo.tipo === 'bloqueio_consentimento_previo'
+                        ? 'border-rose-500/60 bg-rose-50/80 dark:bg-rose-950/35 text-rose-950 dark:text-rose-200'
+                        : 'border-blue-500/40 bg-blue-50/60 dark:bg-blue-950/25 text-blue-950 dark:text-blue-200'
+                    }`}
+                    data-testid="banner-bloqueio-retroativo-tcle"
+                  >
+                    <ShieldCheck className="h-4 w-4 shrink-0 mt-0.5" />
+                    <p>
+                      <strong>Consentimento Prévio:</strong>{' '}
+                      {validacaoRetroativo.tipo === 'bloqueio_consentimento_previo'
+                        ? validacaoRetroativo.mensagem
+                        : 'Esclarecer e assinar antes do procedimento (emissão retroativa bloqueada).'}
+                    </p>
+                  </div>
+                )}
+
+                {validacaoRetroativo.exigeRegistroTardioAuditado && (
+                  <div
+                    className="rounded-xl border border-amber-500/50 bg-amber-50/70 dark:bg-amber-950/25 p-3 text-xs space-y-2"
+                    data-testid="card-registro-tardio-auditado"
+                  >
+                    <p className="font-semibold text-amber-950 dark:text-amber-200 flex items-center gap-1.5">
+                      <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+                      Registro Tardio Identificado (data anterior a hoje em America/Maceio)
+                    </p>
+                    <p className="text-amber-900/90 dark:text-amber-200/90">
+                      A data real de emissão será gravada separadamente para trilha de auditoria. Confirme e informe a justificativa clínica:
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <Checkbox
+                        id="chk-registro-tardio-central"
+                        checked={registroTardioConfirmado}
+                        onCheckedChange={(v) => setRegistroTardioConfirmado(Boolean(v))}
+                      />
+                      <label htmlFor="chk-registro-tardio-central" className="cursor-pointer font-medium">
+                        Confirmo que se trata de registro clínico tardio referente ao atendimento de {formatarDataBr(dataProcedimento)}.
+                      </label>
+                    </div>
+                    <Input
+                      value={justificativaRegistroTardio}
+                      onChange={(e) => setJustificativaRegistroTardio(e.target.value)}
+                      placeholder="Justificativa breve para auditoria (ex.: evolução registrada após encerramento do turno)"
+                      className="h-8 text-xs bg-background"
+                    />
                   </div>
                 )}
 

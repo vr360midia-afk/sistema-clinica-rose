@@ -1,3 +1,4 @@
+import { hojeIsoMaceio } from '@/utils/dateMaceio';
 import { supabase } from '@/integrations/supabase/client';
 
 /** Exportação/importação completa dos dados da conta em um único arquivo JSON */
@@ -400,5 +401,5 @@ export const lerArquivoBackup = (file: File): Promise<BackupPayload> =>
 /** Compatibilidade com chamadas antigas */
 export const downloadBackupJSON = (dados: Record<string, unknown>, prefixo = 'backup-dental') => {
   const payload = { geradoEm: new Date().toISOString(), versao: 1, ...dados };
-  baixarArquivo(JSON.stringify(payload, null, 2), `${prefixo}-${new Date().toISOString().slice(0, 10)}.json`);
+  baixarArquivo(JSON.stringify(payload, null, 2), `${prefixo}-${hojeIsoMaceio()}.json`);
 };

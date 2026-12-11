@@ -1,3 +1,4 @@
+import { dataParaIsoMaceio } from '@/utils/dateMaceio';
 import React, { useMemo, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -328,7 +329,7 @@ const PatientFinancial = ({ patient }: PatientFinancialProps) => {
     cons
       .filter((c) => c?.status && ['realizado', 'agendado', 'confirmado'].includes(c.status))
       .forEach((c) => {
-        const key = new Date(c.data).toISOString().slice(0, 10);
+        const key = dataParaIsoMaceio(c.data);
         const item = etapasMap.get(key) || { data: new Date(c.data), itens: [], valor: 0, status: c.status };
         item.itens.push({
           nome: c.procedimento || 'Consulta',
@@ -343,7 +344,7 @@ const PatientFinancial = ({ patient }: PatientFinancialProps) => {
         etapasMap.set(key, item);
       });
     pront.forEach((p) => {
-      const key = new Date(p.data).toISOString().slice(0, 10);
+      const key = dataParaIsoMaceio(p.data);
       const item = etapasMap.get(key) || { data: new Date(p.data), itens: [], valor: 0, status: 'realizado' };
       (p.procedimentosRealizados || []).forEach((n: any) => {
         item.itens.push({

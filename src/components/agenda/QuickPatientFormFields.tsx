@@ -2,10 +2,12 @@
 import React, { useState, useEffect } from 'react';
 import { UseFormReturn } from 'react-hook-form';
 import { Input } from '@/components/ui/input';
+import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
 import { Textarea } from '@/components/ui/textarea';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { ChevronDown, ChevronUp, UserPlus } from 'lucide-react';
 import { QuickPatientFormData } from '@/hooks/useQuickPatientForm';
 import PatientPhotoCapture from '../pacientes/PatientPhotoCapture';
 import SelectOrigemLead from '../pacientes/SelectOrigemLead';
@@ -16,27 +18,50 @@ interface QuickPatientFormFieldsProps {
 }
 
 const QuickPatientFormFields = ({ form }: QuickPatientFormFieldsProps) => {
+  const [mostrarComplementares, setMostrarComplementares] = useState(false);
+
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 lg:gap-6">
-      {/* Coluna Principal - Dados Pessoais */}
-      <div className="lg:col-span-2 space-y-8">
-        {/* Dados Pessoais */}
-        <Card className="shadow-sm">
-          <CardHeader className="pb-4">
-            <CardTitle className="text-lg font-semibold text-foreground">Dados Pessoais</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-6">
+    <div className="space-y-4">
+      {/* Bloco Essencial Rápido (Recepção — preenchimento em poucos segundos) */}
+      <Card className="shadow-sm border-primary/25">
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base font-semibold text-foreground flex items-center gap-2">
+            <UserPlus className="h-4 w-4 text-primary" />
+            Dados Essenciais do Paciente
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <FormField
+            control={form.control}
+            name="nome"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel className="font-medium">Nome Completo *</FormLabel>
+                <FormControl>
+                  <Input
+                    placeholder="Nome completo do paciente"
+                    className="h-11"
+                    autoFocus
+                    {...field}
+                  />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <FormField
               control={form.control}
-              name="nome"
+              name="telefone"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel className="font-medium">Nome Completo *</FormLabel>
+                  <FormLabel className="font-medium">Telefone / WhatsApp *</FormLabel>
                   <FormControl>
-                    <Input 
-                      placeholder="Nome completo do paciente" 
+                    <Input
+                      placeholder="(82) 99999-9999"
                       className="h-11"
-                      {...field} 
+                      {...field}
                     />
                   </FormControl>
                   <FormMessage />
@@ -44,19 +69,66 @@ const QuickPatientFormFields = ({ form }: QuickPatientFormFieldsProps) => {
               )}
             />
 
+            <FormField
+              control={form.control}
+              name="origemLead"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel className="font-medium">Origem do Lead</FormLabel>
+                  <FormControl>
+                    <SelectOrigemLead
+                      value={field.value || ''}
+                      onChange={field.onChange}
+                      placeholder="Como conheceu?"
+                      triggerClassName="h-11"
+                    />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Botão recolhível preservando 100% dos campos complementares para etapas posteriores */}
+      <Button
+        type="button"
+        variant="outline"
+        onClick={() => setMostrarComplementares((v) => !v)}
+        data-testid="btn-toggle-campos-complementares-quick-patient"
+        className="w-full justify-between h-10 text-xs font-medium"
+      >
+        <span>
+          {mostrarComplementares
+            ? 'Ocultar dados complementares, endereço e histórico'
+            : 'Adicionar dados complementares (CPF, e-mail, endereço, convênio, histórico e foto — opcional)'}
+        </span>
+        {mostrarComplementares ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+      </Button>
+
+      {mostrarComplementares && (
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 lg:gap-6">
+      {/* Coluna Principal - Dados Complementares */}
+      <div className="lg:col-span-2 space-y-6">
+        <Card className="shadow-sm">
+          <CardHeader className="pb-4">
+            <CardTitle className="text-base font-semibold text-foreground">Documentos, Contato e Endereço</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <FormField
                 control={form.control}
                 name="email"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel className="font-medium">Email</FormLabel>
+                    <FormLabel className="font-medium">E-mail</FormLabel>
                     <FormControl>
-                      <Input 
-                        type="email" 
-                        placeholder="email@exemplo.com" 
+                      <Input
+                        type="email"
+                        placeholder="email@exemplo.com"
                         className="h-11"
-                        {...field} 
+                        {...field}
                       />
                     </FormControl>
                     <FormMessage />
@@ -66,15 +138,15 @@ const QuickPatientFormFields = ({ form }: QuickPatientFormFieldsProps) => {
 
               <FormField
                 control={form.control}
-                name="telefone"
+                name="cpf"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel className="font-medium">Telefone *</FormLabel>
+                    <FormLabel className="font-medium">CPF</FormLabel>
                     <FormControl>
-                      <Input 
-                        placeholder="(11) 99999-9999" 
+                      <Input
+                        placeholder="000.000.000-00"
                         className="h-11"
-                        {...field} 
+                        {...field}
                       />
                     </FormControl>
                     <FormMessage />
@@ -140,15 +212,15 @@ const QuickPatientFormFields = ({ form }: QuickPatientFormFieldsProps) => {
 
               <FormField
                 control={form.control}
-                name="cpf"
+                name="rg"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel className="font-medium">CPF</FormLabel>
+                    <FormLabel className="font-medium">RG</FormLabel>
                     <FormControl>
-                      <Input 
-                        placeholder="000.000.000-00" 
+                      <Input
+                        placeholder="00.000.000-0"
                         className="h-11"
-                        {...field} 
+                        {...field}
                       />
                     </FormControl>
                     <FormMessage />
@@ -160,33 +232,15 @@ const QuickPatientFormFields = ({ form }: QuickPatientFormFieldsProps) => {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <FormField
                 control={form.control}
-                name="rg"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel className="font-medium">RG</FormLabel>
-                    <FormControl>
-                      <Input 
-                        placeholder="00.000.000-0" 
-                        className="h-11"
-                        {...field} 
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <FormField
-                control={form.control}
                 name="profissao"
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel className="font-medium">Profissão</FormLabel>
                     <FormControl>
-                      <Input 
-                        placeholder="Profissão" 
+                      <Input
+                        placeholder="Profissão"
                         className="h-11"
-                        {...field} 
+                        {...field}
                       />
                     </FormControl>
                     <FormMessage />
@@ -264,25 +318,6 @@ const QuickPatientFormFields = ({ form }: QuickPatientFormFieldsProps) => {
                 )}
               />
             </div>
-
-            <FormField
-              control={form.control}
-              name="origemLead"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel className="font-medium">Origem do Lead</FormLabel>
-                  <FormControl>
-                    <SelectOrigemLead
-                      value={field.value || ''}
-                      onChange={field.onChange}
-                      placeholder="Como conheceu?"
-                      triggerClassName="h-11"
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
           </CardContent>
         </Card>
 
@@ -416,6 +451,8 @@ const QuickPatientFormFields = ({ form }: QuickPatientFormFieldsProps) => {
           </CardContent>
         </Card>
       </div>
+      </div>
+      )}
     </div>
   );
 };

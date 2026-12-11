@@ -235,6 +235,7 @@ function App() {
 
                   {/* Anamnese Pública */}
                   <Route path="/anamnese/:slug" element={<AssinarAnamnese />} />
+                  <Route path="/anamnese/assinar/:slug" element={<AssinarAnamnese />} />
                   <Route path="/anamnese-paciente/:slug" element={<AssinarAnamnese />} />
                   <Route path="/preencher-anamnese/:slug" element={<AssinarAnamnese />} />
                   <Route path="/preencher-anamnese" element={<AssinarAnamnese />} />

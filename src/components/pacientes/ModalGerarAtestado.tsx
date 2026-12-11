@@ -1,3 +1,4 @@
+import { hojeIsoMaceio, dataParaIsoMaceio } from '@/utils/dateMaceio';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   Dialog,
@@ -67,7 +68,7 @@ export const ModalGerarAtestado = ({ patient, isOpen, onClose }: ModalGerarAtest
   useEffect(() => {
     if (!isOpen || !patient?.id) return;
 
-    const hojeStr = new Date().toISOString().split('T')[0];
+    const hojeStr = hojeIsoMaceio();
     setDataAtendimento(hojeStr);
 
     // Buscar consultas deste paciente que não foram canceladas
@@ -81,7 +82,7 @@ export const ModalGerarAtestado = ({ patient, isOpen, onClose }: ModalGerarAtest
       // 1º: Consulta de hoje
       consultaAlvo = consultasPaciente.find((c) => {
         try {
-          const cData = new Date(c.data).toISOString().split('T')[0];
+          const cData = dataParaIsoMaceio(c.data);
           return cData === hojeStr;
         } catch {
           return false;
@@ -100,7 +101,7 @@ export const ModalGerarAtestado = ({ patient, isOpen, onClose }: ModalGerarAtest
     if (consultaAlvo) {
       setConsultaEncontrada(consultaAlvo);
       try {
-        const dStr = new Date(consultaAlvo.data).toISOString().split('T')[0];
+        const dStr = dataParaIsoMaceio(consultaAlvo.data);
         setDataAtendimento(dStr);
       } catch {
         setDataAtendimento(hojeStr);
@@ -185,8 +186,8 @@ export const ModalGerarAtestado = ({ patient, isOpen, onClose }: ModalGerarAtest
   };
 
   const gerarHtmlAtestado = () => {
-    const dataExtenso = formatarDataExtenso(dataAtendimento || new Date().toISOString().split('T')[0]);
-    const dataAtendBr = formatarDataBr(dataAtendimento || new Date().toISOString().split('T')[0]);
+    const dataExtenso = formatarDataExtenso(dataAtendimento || hojeIsoMaceio());
+    const dataAtendBr = formatarDataBr(dataAtendimento || hojeIsoMaceio());
 
     return `<!DOCTYPE html>
 <html lang="pt-BR">
@@ -461,7 +462,7 @@ export const ModalGerarAtestado = ({ patient, isOpen, onClose }: ModalGerarAtest
       return;
     }
 
-    const dataBr = formatarDataBr(dataAtendimento || new Date().toISOString().split('T')[0]);
+    const dataBr = formatarDataBr(dataAtendimento || hojeIsoMaceio());
     const msg = [
       `*Atestado Odontológico - ${nomeClinica}*`,
       '',
@@ -506,7 +507,7 @@ export const ModalGerarAtestado = ({ patient, isOpen, onClose }: ModalGerarAtest
             <Clock className="h-4 w-4 shrink-0 text-sky-600 mt-0.5" />
             <div>
               <strong>Horário identificado na agenda:</strong> Consulta de{' '}
-              {formatarDataBr(new Date(consultaEncontrada.data).toISOString().split('T')[0])} às{' '}
+              {formatarDataBr(dataParaIsoMaceio(consultaEncontrada.data))} às{' '}
               {consultaEncontrada.hora} ({consultaEncontrada.procedimento || 'Atendimento'}). Os campos foram preenchidos automaticamente.
             </div>
           </div>

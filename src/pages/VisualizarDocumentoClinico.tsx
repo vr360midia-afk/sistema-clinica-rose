@@ -1,3 +1,4 @@
+import { hojeIsoMaceio } from '@/utils/dateMaceio';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
@@ -146,7 +147,7 @@ const VisualizarDocumentoClinico: React.FC = () => {
     titulo: d.titulo,
     modelosUtilizados: [],
     status: d.status,
-    dataEmissao: d.dataEmissao || new Date().toISOString().slice(0, 10),
+    dataEmissao: d.dataEmissao || hojeIsoMaceio(),
     dataProcedimento: d.dataProcedimento || null,
     dataRetorno: d.dataRetorno || null,
     profissionalNome: d.profissionalNome,

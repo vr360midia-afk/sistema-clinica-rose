@@ -1,3 +1,4 @@
+import { hojeIsoMaceio } from '@/utils/dateMaceio';
 import React, { useState } from 'react';
 import {
   Dialog,
@@ -95,7 +96,7 @@ export default function ModalAgendamentoLead({
                 type="date"
                 value={data}
                 onChange={(e) => setData(e.target.value)}
-                min={new Date().toISOString().split('T')[0]}
+                min={hojeIsoMaceio()}
               />
             </div>
 

@@ -1,3 +1,4 @@
+import { hojeIsoMaceio } from '@/utils/dateMaceio';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -476,11 +477,11 @@ export const PainelPlanosTratamentoV450: React.FC<PainelPlanosTratamentoV450Prop
               tipo_registro: tipoLenteRest,
               material: materialLenteRest.trim() || undefined,
               elementos: elems,
-              data_registro: new Date().toISOString().slice(0, 10),
+              data_registro: hojeIsoMaceio(),
               observacoes: obsProc.trim() || undefined,
               historico: [
                 {
-                  data: new Date().toISOString().slice(0, 10),
+                  data: hojeIsoMaceio(),
                   tipo_registro: tipoLenteRest,
                   descricao: `${nomeProc.trim()} (${materialLenteRest.trim() || 'Clínico'})`,
                   profissional: user?.user_metadata?.nome || user?.email || 'Profissional',

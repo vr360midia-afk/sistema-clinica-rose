@@ -1,3 +1,4 @@
+import { hojeIsoMaceio } from '@/utils/dateMaceio';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Dialog,
@@ -138,7 +139,7 @@ const OrientacaoPosModal: React.FC<OrientacaoPosModalProps> = ({
   // Etapa 1 — Procedimentos EFETIVAMENTE realizados
   const [procedimentosSelecionados, setProcedimentosSelecionados] = useState<ProcedimentoRealizadoItem[]>([]);
   const [novoProcedimentoManual, setNovoProcedimentoManual] = useState('');
-  const [dataProcedimento, setDataProcedimento] = useState(() => new Date().toISOString().split('T')[0]);
+  const [dataProcedimento, setDataProcedimento] = useState(() => hojeIsoMaceio());
   const [dataRetorno, setDataRetorno] = useState('');
   const [profissionalNome, setProfissionalNome] = useState('');
   const [profissionalCro, setProfissionalCro] = useState('');
@@ -216,7 +217,7 @@ const OrientacaoPosModal: React.FC<OrientacaoPosModalProps> = ({
       setDocumentoAtual(documentoInicial);
       setProcedimentosSelecionados(documentoInicial.procedimentosRealizados || []);
       setDataProcedimento(
-        (documentoInicial.dataProcedimento || new Date().toISOString().split('T')[0]).slice(0, 10)
+        (documentoInicial.dataProcedimento || hojeIsoMaceio()).slice(0, 10)
       );
       setDataRetorno(documentoInicial.dataRetorno ? documentoInicial.dataRetorno.slice(0, 10) : '');
       setProfissionalNome(documentoInicial.profissionalNome || dentistaPadrao);
@@ -238,7 +239,7 @@ const OrientacaoPosModal: React.FC<OrientacaoPosModalProps> = ({
           : procedimentosRealizadosDisponiveis.slice(0, 1)
       );
       setDataProcedimento(
-        (dataProcedimentoInicial || new Date().toISOString().split('T')[0]).slice(0, 10)
+        (dataProcedimentoInicial || hojeIsoMaceio()).slice(0, 10)
       );
       setDataRetorno('');
       setProfissionalNome(dentistaPadrao);

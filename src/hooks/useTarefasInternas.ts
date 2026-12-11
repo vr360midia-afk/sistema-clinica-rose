@@ -1,3 +1,4 @@
+import { hojeIsoMaceio } from '@/utils/dateMaceio';
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/context/AuthContext';
@@ -89,7 +90,7 @@ export const TIPO_TAREFA_INFO: Record<TipoTarefa, { label: string; icon: string;
   },
 };
 
-const getHojeStr = () => new Date().toISOString().split('T')[0];
+const getHojeStr = () => hojeIsoMaceio();
 
 export const useTarefasInternas = () => {
   const { user, clinicaId } = useAuth();

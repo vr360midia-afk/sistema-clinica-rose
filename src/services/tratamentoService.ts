@@ -1,3 +1,4 @@
+import { hojeIsoMaceio } from '@/utils/dateMaceio';
 import { supabase } from '@/integrations/supabase/client';
 import {
   ProcedimentoTratamento,
@@ -113,7 +114,7 @@ export const tratamentoService = {
     }
 
     if (status === 'em_tratamento') {
-      updates.data_inicio = new Date().toISOString().split('T')[0];
+      updates.data_inicio = hojeIsoMaceio();
     }
 
     const { data: proc, error } = await supabase
@@ -174,7 +175,7 @@ export const tratamentoService = {
       .from('tratamentos_procedimentos')
       .update({
         status: 'em_tratamento',
-        data_inicio: new Date().toISOString().split('T')[0],
+        data_inicio: hojeIsoMaceio(),
         atualizado_em: new Date().toISOString(),
       })
       .eq('id', dados.tratamento_procedimento_id)

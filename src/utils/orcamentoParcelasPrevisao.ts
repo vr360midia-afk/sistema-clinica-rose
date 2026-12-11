@@ -1,3 +1,4 @@
+import { dataParaIsoMaceio } from '@/utils/dateMaceio';
 /**
  * Utilitário para Extração e Previsão de Parcelas de Orçamentos
  * Permite:
@@ -226,8 +227,8 @@ export function extrairTodasParcelasOrcamento(orcamento: any, transacoes: any[] 
         numeroParcela: idx + 1,
         totalParcelas: transVinculadas.length,
         valor: Number(t.valor || 0),
-        dataVencimento: typeof dt === 'string' ? dt : new Date(dt).toISOString().slice(0, 10),
-        dataBr: isoToBr(typeof dt === 'string' ? dt : new Date(dt).toISOString().slice(0, 10)),
+        dataVencimento: typeof dt === 'string' ? dt : dataParaIsoMaceio(dt),
+        dataBr: isoToBr(typeof dt === 'string' ? dt : dataParaIsoMaceio(dt)),
         ano: am.ano,
         mes0Indexed: am.mes,
         metodo: t.metodoPagamento || t.metodo_pagamento || 'receita',

@@ -1,4 +1,5 @@
 import React from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -17,6 +18,7 @@ import {
   MessageCircle,
   CalendarClock,
   RotateCcw,
+  ExternalLink,
 } from 'lucide-react';
 import { ConfirmacaoStatus, StatusConsulta } from '@/types/shared';
 import { buildConfirmacaoPacienteMessage, openWhatsApp } from '@/lib/whatsapp';
@@ -55,6 +57,7 @@ interface AppointmentDetailsModalProps {
   onConfirmacaoChange?: (appointmentId: string, novo: ConfirmacaoStatus) => void;
   onReschedule?: (appointment: any) => void;
   onAgendarRetorno?: (appointment: any) => void;
+  onAbrirFicha?: (pacienteId: string) => void;
 }
 
 const AppointmentDetailsModal = ({
@@ -67,8 +70,21 @@ const AppointmentDetailsModal = ({
   onConfirmacaoChange,
   onReschedule,
   onAgendarRetorno,
+  onAbrirFicha,
 }: AppointmentDetailsModalProps) => {
+  const navigate = useNavigate();
   if (!appointment) return null;
+
+  const pacienteIdEfetivo = appointment.pacienteId || appointment.paciente_id || '';
+  const handleAbrirFicha = () => {
+    if (!pacienteIdEfetivo) return;
+    onClose();
+    if (onAbrirFicha) {
+      onAbrirFicha(pacienteIdEfetivo);
+    } else {
+      navigate(`/pacientes?id=${encodeURIComponent(pacienteIdEfetivo)}`);
+    }
+  };
 
   const confirmacao: ConfirmacaoStatus = appointment.confirmacaoStatus || 'pendente';
 
@@ -222,6 +238,20 @@ const AppointmentDetailsModal = ({
                 <MessageCircle className="h-3.5 w-3.5" />
                 <span>Enviar WhatsApp</span>
               </Button>
+
+              {pacienteIdEfetivo && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={handleAbrirFicha}
+                  data-testid="btn-abrir-ficha-agendamento"
+                  className="h-8 text-xs font-semibold gap-1.5 border-primary/40 text-primary hover:bg-primary/10"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  <span>Abrir Ficha</span>
+                </Button>
+              )}
 
               {onConfirmacaoChange && (
                 <>
@@ -384,7 +414,7 @@ const AppointmentDetailsModal = ({
 
                   <div className="col-span-2">
                     <span className="text-[10px] text-muted-foreground uppercase font-semibold block">Dentista</span>
-                    <p className="font-medium text-foreground truncate">{appointment.dentist || 'Dra. Rosangela Santos'}</p>
+                    <p className="font-medium text-foreground truncate">{appointment.dentist || 'Dra. Rosângela Santos'}</p>
                   </div>
                 </div>
               </CardContent>

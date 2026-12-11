@@ -284,10 +284,10 @@ const Agenda = () => {
     setIsDetailsModalOpen(true);
   };
 
-  const handleNewAppointment = () => {
+  const handleNewAppointment = (dateOverride?: Date, timeOverride?: string) => {
     setConsultaEmEdicao(null);
-    setConsultaFormDate(selectedDate);
-    setConsultaFormTime(undefined);
+    setConsultaFormDate(dateOverride || selectedDate);
+    setConsultaFormTime(timeOverride);
     setIsConsultaModalOpen(true);
   };
 
@@ -482,8 +482,12 @@ const Agenda = () => {
         onEventDrop={handleEventDropOrResize}
         onEventResize={handleEventDropOrResize}
         onSelectSlot={(slotInfo) => {
-          setSelectedDate(slotInfo.start);
-          handleNewAppointment();
+          const clickedDate = slotInfo.start instanceof Date ? slotInfo.start : new Date(slotInfo.start);
+          const hasExplicitHour =
+            view === 'day' || view === 'week' || clickedDate.getHours() > 0 || clickedDate.getMinutes() > 0;
+          const clickedTime = hasExplicitHour ? format(clickedDate, 'HH:mm') : undefined;
+          setSelectedDate(clickedDate);
+          handleNewAppointment(clickedDate, clickedTime);
         }}
       />
     );

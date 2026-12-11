@@ -40,6 +40,36 @@ import {
   agruparPorPlanosDeTratamento,
   calcularProgressoProcedimento,
 } from '@/utils/integracaoClinicaEngine';
+import { dataParaIsoMaceio, hojeIsoMaceio } from '@/utils/dateMaceio';
+
+/**
+ * Mescla notas rápidas do Modo Atendimento em um campo de evolução/intercorrência
+ * sem sobrescrever conteúdo existente e sem duplicar o texto caso já esteja presente.
+ */
+export function mesclarNotasSemDuplicar(textoAtual: string, notasNovas?: string | null): string {
+  const atual = String(textoAtual || '').trim();
+  const novas = String(notasNovas || '').trim();
+  if (!novas) return textoAtual || '';
+  if (!atual) return novas;
+
+  const normalizar = (s: string) =>
+    s
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/\s+/g, ' ')
+      .toLowerCase()
+      .trim();
+
+  const atualNorm = normalizar(atual);
+  const novasNorm = normalizar(novas);
+  if (atualNorm.includes(novasNorm)) {
+    return atual;
+  }
+  if (novasNorm.includes(atualNorm)) {
+    return novas;
+  }
+  return `${atual}\n\n${novas}`;
+}
 import type { CampoVariavelModelo } from '@/utils/centralDocumentosClinicosEngine';
 import type { ProcedimentoTratamento, SessaoTratamento } from '@/types/tratamento';
 import type { Consulta, Paciente, Prontuario } from '@/types/shared';
@@ -67,6 +97,8 @@ interface RegistrarAtendimentoModalProps {
   procedimentosPreSelecionadosIds?: string[];
   etapaPreSelecionadaId?: string | null;
   atendimentoGrupoIdInicial?: string | null;
+  notasRapidasIniciais?: string;
+  intercorrenciasIniciais?: string;
   onAtendimentoSalvo?: (resultado: DadosCienciaPosAtendimento) => void;
   onAbrirCienciaSessao?: (dados: DadosCienciaPosAtendimento) => void;
   onAbrirOrientacoesPos?: (dados: DadosCienciaPosAtendimento) => void;
@@ -127,6 +159,8 @@ export const RegistrarAtendimentoModal: React.FC<RegistrarAtendimentoModalProps>
   procedimentosPreSelecionadosIds,
   etapaPreSelecionadaId,
   atendimentoGrupoIdInicial,
+  notasRapidasIniciais,
+  intercorrenciasIniciais,
   onAtendimentoSalvo,
   onAbrirCienciaSessao,
   onAbrirOrientacoesPos,
@@ -144,7 +178,7 @@ export const RegistrarAtendimentoModal: React.FC<RegistrarAtendimentoModalProps>
   const { configContrato } = useConfiguracoesContrato() as any;
   const { procedimentos: catalogoProcedimentos } = useProcedimentos();
 
-  const [dataAtendimento, setDataAtendimento] = useState(() => new Date().toISOString().split('T')[0]);
+  const [dataAtendimento, setDataAtendimento] = useState(() => hojeIsoMaceio());
   const [profissionalNome, setProfissionalNome] = useState('');
   const [profissionalCro, setProfissionalCro] = useState('');
   const [evolucaoClinica, setEvolucaoClinica] = useState('');
@@ -240,20 +274,20 @@ export const RegistrarAtendimentoModal: React.FC<RegistrarAtendimentoModalProps>
       configContrato?.croResponsavelContrato || dentistaAtivo?.cro || 'CRO-AL 06267';
 
     const dataBase = consultaVinculada?.data
-      ? new Date(consultaVinculada.data).toISOString().split('T')[0]
-      : new Date().toISOString().split('T')[0];
+      ? dataParaIsoMaceio(consultaVinculada.data)
+      : hojeIsoMaceio();
 
     setDataAtendimento(dataBase);
     setProfissionalNome(nomeProf);
     setProfissionalCro(croProf);
-    setEvolucaoClinica('');
+    setEvolucaoClinica((prev) => mesclarNotasSemDuplicar(prev, notasRapidasIniciais));
     setDiagnosticoAtual('');
     setElementosGlobais('');
     setRegiaoTratada('');
     setTecnicas('');
     setMateriais('');
     setAnestesia('');
-    setIntercorrencias('');
+    setIntercorrencias((prev) => mesclarNotasSemDuplicar(prev, intercorrenciasIniciais));
     setCondutas('');
     setOrientacoes('');
     setProximosPassos('');

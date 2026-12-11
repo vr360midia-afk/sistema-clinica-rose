@@ -1,3 +1,4 @@
+import { hojeIsoMaceio } from '@/utils/dateMaceio';
 import React, { useState, useEffect } from 'react';
 import { useParams, useSearchParams, Link } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -25,7 +26,7 @@ export default function VerificarRecibo() {
   const valorStr = searchParams.get('val') || searchParams.get('valor') || '0';
   const pacienteNome = searchParams.get('pac') || searchParams.get('paciente') || 'Paciente';
   const emissorNome = searchParams.get('emi') || searchParams.get('emissor') || 'Clínica Odontológica';
-  const dataStr = searchParams.get('dt') || searchParams.get('data') || new Date().toISOString().split('T')[0];
+  const dataStr = searchParams.get('dt') || searchParams.get('data') || hojeIsoMaceio();
 
   const valorNum = Number(valorStr);
   const valorFmt = valorNum > 0 ? valorNum.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) : 'R$ 0,00';

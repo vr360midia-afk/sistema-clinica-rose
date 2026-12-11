@@ -1,3 +1,4 @@
+import { dataParaIsoMaceio } from '@/utils/dateMaceio';
 import React, { useMemo, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -103,7 +104,7 @@ export const Inadimplencia = () => {
           // Checar se já existe transação pendente correspondente para não duplicar
           const jaExiste = pendentesTransacoes.some((pt) => {
             if (pt.t.orcamentoId !== orc.id) return false;
-            const ptVencStr = new Date(pt.venc).toISOString().slice(0, 10);
+            const ptVencStr = dataParaIsoMaceio(pt.venc);
             return ptVencStr === p.dataVencimento;
           });
 

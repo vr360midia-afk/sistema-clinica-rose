@@ -1,3 +1,4 @@
+import { hojeIsoMaceio } from '@/utils/dateMaceio';
 import React, { useMemo, useState } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -254,7 +255,7 @@ export const CentralIntegridadeAuditoria: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `auditoria_integridade_sanitizada_${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `auditoria_integridade_sanitizada_${hojeIsoMaceio()}.json`;
     a.click();
     URL.revokeObjectURL(url);
     toast.success('Relatório técnico sanitizado exportado (sem dados pessoais ou clínicos).');

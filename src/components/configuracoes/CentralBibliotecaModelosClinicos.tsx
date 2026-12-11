@@ -29,6 +29,7 @@ import {
 import { toast } from 'sonner';
 import { useBibliotecaModelosClinicos } from '@/hooks/useCentralDocumentosClinicos';
 import {
+  CATALOGO_INICIAL_MODELOS_CLINICOS,
   LABELS_GRUPO_DOCUMENTO,
   MATRIZ_NORMATIVA_ASSINATURAS_V440,
   MODELOS_PRESERVADOS_OFICIAIS,
@@ -236,7 +237,7 @@ const CentralBibliotecaModelosClinicos: React.FC = () => {
                 ) : (
                   <Sparkles className="h-4 w-4 mr-1.5 text-amber-600" />
                 )}
-                Importar 25 modelos da biblioteca
+                Importar {CATALOGO_INICIAL_MODELOS_CLINICOS.length} modelos da biblioteca
               </Button>
               <Button
                 type="button"
@@ -363,7 +364,7 @@ const CentralBibliotecaModelosClinicos: React.FC = () => {
               {modelos.length === 0 && (
                 <Button type="button" size="sm" variant="outline" onClick={handleImportar} disabled={importando}>
                   <Sparkles className="h-4 w-4 mr-1.5 text-amber-600" />
-                  Importar 25 modelos da biblioteca
+                  Importar {CATALOGO_INICIAL_MODELOS_CLINICOS.length} modelos da biblioteca
                 </Button>
               )}
             </div>

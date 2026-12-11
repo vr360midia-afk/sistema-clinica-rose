@@ -1,3 +1,4 @@
+import { hojeIsoMaceio } from '@/utils/dateMaceio';
 import React from 'react';
 import {
   TarefaInterna,
@@ -33,7 +34,7 @@ export const ListaTarefasView: React.FC<ListaTarefasViewProps> = ({
   onToggleConcluida,
   onRemoverTarefa,
 }) => {
-  const hojeStr = new Date().toISOString().split('T')[0];
+  const hojeStr = hojeIsoMaceio();
 
   const abrirWhatsApp = (tarefa: TarefaInterna) => {
     const fone = tarefa.leadTelefone || tarefa.pacienteTelefone;

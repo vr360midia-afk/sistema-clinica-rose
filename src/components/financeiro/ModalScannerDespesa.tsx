@@ -1,3 +1,4 @@
+import { hojeIsoMaceio } from '@/utils/dateMaceio';
 import React, { useState, useRef, useEffect } from 'react';
 import {
   Dialog,
@@ -116,7 +117,7 @@ export const ModalScannerDespesa = ({
   // Inicializa data padrão e garante conta bancária/cartão sem pré-seleção
   useEffect(() => {
     if (isOpen) {
-      const hoje = new Date().toISOString().split('T')[0];
+      const hoje = hojeIsoMaceio();
       setDataEmissao(hoje);
       setDataVencimento(hoje);
       setContaBancariaId('');

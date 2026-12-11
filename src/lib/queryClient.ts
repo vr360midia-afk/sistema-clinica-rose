@@ -1,5 +1,6 @@
 import { QueryClient } from '@tanstack/react-query';
 import { clearOfficialPdfSessionCache } from '@/utils/pdfSessionCache';
+import { limparTodosRascunhosSeguros } from '@/utils/rascunhoSeguroEngine';
 
 /**
  * Cliente centralizado TanStack Query (cache estritamente em memória RAM).
@@ -109,6 +110,7 @@ export function subscribeCrossTabSync(
 export function clearClinicalQueryCache() {
   currentSyncScope = { clinicaId: null, userId: null };
   clearOfficialPdfSessionCache();
+  limparTodosRascunhosSeguros();
   queryClient.cancelQueries().catch(() => {});
   queryClient.clear();
 

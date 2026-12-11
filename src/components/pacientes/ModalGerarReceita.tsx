@@ -1,3 +1,4 @@
+import { hojeIsoMaceio } from '@/utils/dateMaceio';
 import React, { useState, useEffect } from 'react';
 import {
   Dialog,
@@ -492,7 +493,7 @@ export const ModalGerarReceita = ({ patient, isOpen, onClose }: ModalGerarReceit
     setGerando(true);
     try {
       const html = gerarHtmlReceita();
-      const filename = `receita_${patient.nome.replace(/\s+/g, '_')}_${new Date().toISOString().split('T')[0]}`;
+      const filename = `receita_${patient.nome.replace(/\s+/g, '_')}_${hojeIsoMaceio()}`;
       const success = await downloadHtmlAsPdf(html, filename);
       if (success) {
         toast.success('Receituário em PDF gerado com sucesso!');

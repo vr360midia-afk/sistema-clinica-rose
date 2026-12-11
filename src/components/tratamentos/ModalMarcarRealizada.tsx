@@ -1,3 +1,4 @@
+import { hojeIsoMaceio } from '@/utils/dateMaceio';
 import React, { useState } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -32,7 +33,7 @@ export const ModalMarcarRealizada: React.FC<Props> = ({
   pacienteTelefone,
 }) => {
   const [dataRealizada, setDataRealizada] = useState<string>(
-    new Date().toISOString().split('T')[0]
+    hojeIsoMaceio()
   );
   const [horaRealizada, setHoraRealizada] = useState<string>(
     new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })

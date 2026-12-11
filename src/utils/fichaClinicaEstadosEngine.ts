@@ -1,3 +1,4 @@
+import { hojeIsoMaceio } from '@/utils/dateMaceio';
 /**
  * V4.5.0 — MOTOR CANÔNICO DE ESTADOS INDEPENDENTES DA FICHA CLÍNICA,
  * ELEGIBILIDADE DE ORÇAMENTO E AGRUPAMENTO UNIFICADO DE ATENDIMENTO
@@ -321,7 +322,7 @@ export function calcularEstadosProcedimentosClinicos(params: {
   const contratos = params.contratos || [];
   const transacoes = params.transacoes || [];
   const docsCentral = params.documentosCentral || [];
-  const hojeIso = params.hojeIso || new Date().toISOString().slice(0, 10);
+  const hojeIso = params.hojeIso || hojeIsoMaceio();
 
   const saldosPorOrcamento = calcularSaldosOrcamentos(orcamentos, transacoes);
 
@@ -686,7 +687,7 @@ export function montarPayloadMod28AtendimentoUnificado(params: {
   const dataIso =
     params.dataAtendimentoIso ||
     itens[0]?.sessao?.data_realizada ||
-    new Date().toISOString().slice(0, 10);
+    hojeIsoMaceio();
 
   const linhasProcedimentos = itens.map(({ procedimento, sessao }) => {
     const etapasTxt =

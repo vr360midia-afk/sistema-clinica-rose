@@ -1,3 +1,4 @@
+import { hojeIsoMaceio, dataParaIsoMaceio } from '@/utils/dateMaceio';
 
 import React, { useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -67,8 +68,8 @@ const PatientMedicalRecords = ({ patient }: PatientMedicalRecordsProps) => {
     const procsRaw = Array.isArray(data?.procedimentosRealizados) ? data.procedimentosRealizados : [];
     if (procsRaw.length > 0) {
       const dataStr = data?.data
-        ? new Date(data.data).toISOString().split('T')[0]
-        : new Date().toISOString().split('T')[0];
+        ? dataParaIsoMaceio(data.data)
+        : hojeIsoMaceio();
       const itens: ProcedimentoRealizadoItem[] = procsRaw.map((nome: string, idx: number) => ({
         id: `recem_${Date.now()}_${idx}`,
         nome: String(nome).trim(),
@@ -224,8 +225,8 @@ const PatientMedicalRecords = ({ patient }: PatientMedicalRecordsProps) => {
                     className="h-8 text-xs border-amber-500/40 text-amber-800 dark:text-amber-300 hover:bg-amber-500/10"
                     onClick={() => {
                       const dataStr = prontuario.data
-                        ? new Date(prontuario.data).toISOString().split('T')[0]
-                        : new Date().toISOString().split('T')[0];
+                        ? dataParaIsoMaceio(prontuario.data)
+                        : hojeIsoMaceio();
                       abrirOrientacoesDeProcedimentos(
                         prontuario.procedimentosRealizados.map((nome, idx) => ({
                           id: `pront_${prontuario.id}_${idx}`,
@@ -249,8 +250,8 @@ const PatientMedicalRecords = ({ patient }: PatientMedicalRecordsProps) => {
                     className="h-8 text-xs"
                     onClick={() => {
                       const dataStr = prontuario.data
-                        ? new Date(prontuario.data).toISOString().split('T')[0]
-                        : new Date().toISOString().split('T')[0];
+                        ? dataParaIsoMaceio(prontuario.data)
+                        : hojeIsoMaceio();
                       setOrientacaoProcs(
                         prontuario.procedimentosRealizados.map((nome, idx) => ({
                           id: `pront_${prontuario.id}_${idx}`,
@@ -275,8 +276,8 @@ const PatientMedicalRecords = ({ patient }: PatientMedicalRecordsProps) => {
                     className="h-8 text-xs border-emerald-500/40 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-500/10"
                     onClick={() => {
                       const dataStr = prontuario.data
-                        ? new Date(prontuario.data).toISOString().split('T')[0]
-                        : new Date().toISOString().split('T')[0];
+                        ? dataParaIsoMaceio(prontuario.data)
+                        : hojeIsoMaceio();
                       setOrientacaoProcs(
                         prontuario.procedimentosRealizados.map((nome, idx) => ({
                           id: `pront_${prontuario.id}_${idx}`,

@@ -1,3 +1,4 @@
+import { hojeIsoMaceio } from '@/utils/dateMaceio';
 import React, { useState, useEffect } from 'react';
 import {
   Dialog,
@@ -106,7 +107,7 @@ export const ModalNovaTarefa: React.FC<ModalNovaTarefaProps> = ({
   tarefaToEdit,
   initialDate,
 }) => {
-  const hojeStr = new Date().toISOString().split('T')[0];
+  const hojeStr = hojeIsoMaceio();
 
   const [titulo, setTitulo] = useState('');
   const [descricao, setDescricao] = useState('');

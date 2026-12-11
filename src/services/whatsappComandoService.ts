@@ -122,10 +122,10 @@ export async function processarComandoCriarFicha(
       pacienteId = pacienteSalvo.id;
     }
 
-    // Cria token e registro de Anamnese
+    // Cria token e registro de Anamnese usando a rota oficial /anamnese/:slug
     const token = crypto.randomUUID().replace(/-/g, '').slice(0, 16);
     const originApp = window.location.origin || 'https://app.lentesemresinamaceio.com.br';
-    const linkAnamnese = `${originApp}/anamnese/assinar/${pacienteId}?token=${token}&modo=preencher`;
+    const linkAnamnese = `${originApp}/anamnese/${pacienteId}?token=${token}&modo=preencher`;
 
     if (!jaExistia) {
       try {

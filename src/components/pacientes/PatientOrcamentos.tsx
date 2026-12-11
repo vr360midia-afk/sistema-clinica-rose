@@ -94,6 +94,14 @@ import {
   gerarResumoFinanceiroContratual,
 } from '@/utils/composicaoFinanceira';
 import { planejarSincronizacaoFinanceiraIdempotente } from '@/utils/sincronizacaoFinanceira';
+import { useAuth } from '@/context/AuthContext';
+import {
+  lerRascunhoSeguro,
+  removerRascunhoSeguro,
+  salvarRascunhoSeguro,
+  type EnvelopeRascunhoSeguro,
+} from '@/utils/rascunhoSeguroEngine';
+import { hojeIsoMaceio } from '@/utils/dateMaceio';
 import {
   AlertDialog,
   AlertDialogContent,
@@ -197,6 +205,7 @@ const PatientOrcamentos = ({ patient }: Props) => {
     deleteOrcamento,
     reload,
   } = useOrcamentos(patient?.id);
+  const { user, clinicaId } = useAuth();
   const { podeAprovarOrcamentos } = useUserRoles();
   const { procedimentos } = useProcedimentos();
   const { parceiros, addParceiro, refetch: refetchParceiros } = useParceiros();
@@ -246,6 +255,84 @@ const PatientOrcamentos = ({ patient }: Props) => {
   const [etapaCriacaoMobile, setEtapaCriacaoMobile] = useState<1 | 2 | 3>(1);
   const [pendenteSubstituirInteligente, setPendenteSubstituirInteligente] =
     useState<ResultadoInterpretacaoInteligente | null>(null);
+  const [rascunhoOrcamentoPendente, setRascunhoOrcamentoPendente] = useState<{
+    envelope: EnvelopeRascunhoSeguro<{
+      titulo: string;
+      itens: OrcamentoItem[];
+      desconto: number;
+      ocultarValorTotal: boolean;
+      observacoes: string;
+      propostasV3: PropostaComercialCanonica[];
+    }>;
+    conflitoServidor: boolean;
+    motivoConflito?: string;
+  } | null>(null);
+
+  const chaveRascunhoOrcamento = useMemo(() => {
+    if (!clinicaId || !user?.id || !patient?.id) return null;
+    return {
+      clinicaId,
+      userId: user.id,
+      escopo: 'orcamento' as const,
+      entidadeId: `${patient.id}:${editingId || 'novo'}`,
+    };
+  }, [clinicaId, user?.id, patient?.id, editingId]);
+
+  useEffect(() => {
+    if (!open || !chaveRascunhoOrcamento) {
+      setRascunhoOrcamentoPendente(null);
+      return;
+    }
+    const orcAtual = editingId ? orcamentos.find((o) => o.id === editingId) : null;
+    const leitura = lerRascunhoSeguro<{
+      titulo: string;
+      itens: OrcamentoItem[];
+      desconto: number;
+      ocultarValorTotal: boolean;
+      observacoes: string;
+      propostasV3: PropostaComercialCanonica[];
+    }>(chaveRascunhoOrcamento, {
+      servidorAtual: orcAtual
+        ? {
+            updatedAt: (orcAtual as any).atualizadoEm || (orcAtual as any).updated_at || null,
+            version: (orcAtual as any).versao ?? null,
+          }
+        : null,
+    });
+    if (leitura.encontrado && leitura.envelope) {
+      setRascunhoOrcamentoPendente({
+        envelope: leitura.envelope,
+        conflitoServidor: leitura.conflitoServidor,
+        motivoConflito: leitura.motivoConflito,
+      });
+    } else {
+      setRascunhoOrcamentoPendente(null);
+    }
+  }, [open, chaveRascunhoOrcamento, editingId, orcamentos]);
+
+  useEffect(() => {
+    if (!open || !chaveRascunhoOrcamento) return;
+    if (itens.length === 0 && !observacoes.trim() && propostasV3.length === 0) return;
+    const orcAtual = editingId ? orcamentos.find((o) => o.id === editingId) : null;
+    const timer = window.setTimeout(() => {
+      salvarRascunhoSeguro(
+        chaveRascunhoOrcamento,
+        {
+          titulo,
+          itens,
+          desconto,
+          ocultarValorTotal,
+          observacoes,
+          propostasV3,
+        },
+        {
+          baseServerUpdatedAt: (orcAtual as any)?.atualizadoEm || (orcAtual as any)?.updated_at || null,
+          baseServerVersion: (orcAtual as any)?.versao ?? null,
+        }
+      );
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [open, chaveRascunhoOrcamento, editingId, orcamentos, titulo, itens, desconto, ocultarValorTotal, observacoes, propostasV3]);
 
   // Captura estado inicial ao abrir o modal de criação/edição para proteger contra descarte acidental (Seção 8)
   useEffect(() => {
@@ -1832,7 +1919,7 @@ const PatientOrcamentos = ({ patient }: Props) => {
         const [d, m, y] = matchData[1].split('/');
         setDataEntrada(`${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`);
       } else {
-        setDataEntrada(formatIsoDate(new Date()));
+        setDataEntrada(hojeIsoMaceio());
       }
 
       const matchSit = parteEntrada.match(/\[(?:situa[çc][aã]o:\s*)?([^\]]+)\]/i);
@@ -1877,7 +1964,7 @@ const PatientOrcamentos = ({ patient }: Props) => {
       setEntradaAssistenteAtivo(false);
       setValorEntrada(0);
       setMetodoEntrada('pix');
-      setDataEntrada(formatIsoDate(new Date()));
+      setDataEntrada(hojeIsoMaceio());
       setSituacaoEntrada('Quitada');
       setModalidadeSaldo('combinar');
     }
@@ -2214,6 +2301,8 @@ const PatientOrcamentos = ({ patient }: Props) => {
           console.error('Erro ao atualizar status do paciente para Em Tratamento:', errP);
         }
       }
+      if (chaveRascunhoOrcamento) removerRascunhoSeguro(chaveRascunhoOrcamento);
+      setRascunhoOrcamentoPendente(null);
       setOpen(false);
       setEditingId(null);
       setStatusEdicao('rascunho');
@@ -2231,7 +2320,7 @@ const PatientOrcamentos = ({ patient }: Props) => {
       setEntradaAssistenteAtivo(false);
       setValorEntrada(0);
       setMetodoEntrada('pix');
-      setDataEntrada(formatIsoDate(new Date()));
+      setDataEntrada(hojeIsoMaceio());
       setSituacaoEntrada('Quitada');
       setModalidadeSaldo('combinar');
     } finally {
@@ -3212,6 +3301,61 @@ const PatientOrcamentos = ({ patient }: Props) => {
                 )}
               </SheetTitle>
             </SheetHeader>
+
+            {rascunhoOrcamentoPendente && (
+              <div
+                className={`rounded-xl border p-2.5 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                  rascunhoOrcamentoPendente.conflitoServidor
+                    ? 'border-rose-500/50 bg-rose-50/70 dark:bg-rose-950/30 text-rose-950 dark:text-rose-200'
+                    : 'border-amber-500/50 bg-amber-50/70 dark:bg-amber-950/30 text-amber-950 dark:text-amber-200'
+                }`}
+                data-testid="banner-rascunho-seguro-orcamento"
+              >
+                <div className="min-w-0">
+                  <p className="font-semibold">
+                    {rascunhoOrcamentoPendente.conflitoServidor
+                      ? 'Conflito detectado em rascunho de orçamento desta sessão'
+                      : 'Rascunho de orçamento não salvo encontrado nesta sessão'}
+                  </p>
+                  <p className="text-[11px] opacity-90">
+                    {rascunhoOrcamentoPendente.motivoConflito ||
+                      'Escolha se deseja restaurar suas alterações em andamento ou descartar.'}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="h-7 text-xs"
+                    onClick={() => {
+                      const p = rascunhoOrcamentoPendente.envelope.payload;
+                      if (p.titulo) setTitulo(p.titulo);
+                      if (Array.isArray(p.itens)) setItens(p.itens);
+                      if (typeof p.desconto === 'number') setDesconto(p.desconto);
+                      setOcultarValorTotal(Boolean(p.ocultarValorTotal));
+                      if (typeof p.observacoes === 'string') setObservacoes(p.observacoes);
+                      if (Array.isArray(p.propostasV3)) setPropostasV3(p.propostasV3);
+                      setRascunhoOrcamentoPendente(null);
+                      toast.success('Rascunho de orçamento restaurado com segurança.');
+                    }}
+                  >
+                    Restaurar
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 text-xs"
+                    onClick={() => {
+                      if (chaveRascunhoOrcamento) removerRascunhoSeguro(chaveRascunhoOrcamento);
+                      setRascunhoOrcamentoPendente(null);
+                    }}
+                  >
+                    Descartar
+                  </Button>
+                </div>
+              </div>
+            )}
 
             {/* Stepper unificado de 3 etapas — acessível em todas as resoluções preservando 100% dos dados */}
             <nav

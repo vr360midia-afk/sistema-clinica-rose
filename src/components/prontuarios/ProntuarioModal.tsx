@@ -1,3 +1,4 @@
+import { hojeIsoMaceio } from '@/utils/dateMaceio';
 import React, { useState, useEffect } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -41,7 +42,7 @@ const ProntuarioModal = ({ isOpen, onClose, onSave, preSelectedPatient, prontuar
   const { addProntuario, updateProntuario } = useDentalSystem();
   const { procedimentos } = useProcedimentos();
   const [selectedPatient, setSelectedPatient] = useState(preSelectedPatient || '');
-  const [dataEvento, setDataEvento] = useState(new Date().toISOString().split('T')[0]);
+  const [dataEvento, setDataEvento] = useState(hojeIsoMaceio());
   const [queixaPrincipal, setQueixaPrincipal] = useState('');
   const [historiaDoenca, setHistoriaDoenca] = useState('');
   const [exameClinico, setExameClinico] = useState('');
@@ -70,7 +71,7 @@ const ProntuarioModal = ({ isOpen, onClose, onSave, preSelectedPatient, prontuar
           ? prontuario.data.toISOString().split('T')[0]
           : typeof prontuario.data === 'string'
             ? prontuario.data.split('T')[0]
-            : new Date().toISOString().split('T')[0];
+            : hojeIsoMaceio();
         setDataEvento(dataStr);
         setQueixaPrincipal(prontuario.queixaPrincipal || '');
         setHistoriaDoenca(prontuario.historiaDoenca || '');
@@ -103,7 +104,7 @@ const ProntuarioModal = ({ isOpen, onClose, onSave, preSelectedPatient, prontuar
           setDataProximaManutencaoSemestral(calcularDataSemestral(dataStr));
         }
       } else {
-        const hojeStr = new Date().toISOString().split('T')[0];
+        const hojeStr = hojeIsoMaceio();
         setSelectedPatient(preSelectedPatient || '');
         setDataEvento(hojeStr);
         setQueixaPrincipal('');

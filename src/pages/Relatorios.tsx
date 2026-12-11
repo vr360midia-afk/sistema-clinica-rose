@@ -1,3 +1,4 @@
+import { hojeIsoMaceio } from '@/utils/dateMaceio';
 
 import React, { useState, useMemo } from 'react';
 import Layout from '@/components/layout/Layout';
@@ -266,7 +267,7 @@ const Relatorios = () => {
 
 
   const gerarRelatorio = async (tipo: string) => {
-    const hoje = new Date().toISOString().slice(0, 10);
+    const hoje = hojeIsoMaceio();
     try {
       switch (tipo) {
         case 'Relatório Financeiro Completo':

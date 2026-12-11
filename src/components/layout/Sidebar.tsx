@@ -1,3 +1,4 @@
+import { hojeIsoMaceio } from '@/utils/dateMaceio';
 
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
@@ -45,7 +46,7 @@ const Sidebar = ({ isOpen, onClose }: SidebarProps) => {
 
   // Contador discreto de pendências críticas em memória (zero egress extra)
   const pendenciasDiscretasCount = React.useMemo(() => {
-    const hojeIso = new Date().toISOString().slice(0, 10);
+    const hojeIso = hojeIsoMaceio();
     const vencidas = (transacoes || []).filter(
       (t: any) => t && t.tipo === 'receita' && t.status !== 'pago' && t.status !== 'cancelado' && String(t.data || '').slice(0, 10) < hojeIso
     ).length;

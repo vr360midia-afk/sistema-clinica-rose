@@ -1,3 +1,4 @@
+import { hojeIsoMaceio } from '@/utils/dateMaceio';
 import React, { useState } from 'react';
 import {
   Sheet,
@@ -38,7 +39,7 @@ export const ModalMarcarRealizado: React.FC<ModalMarcarRealizadoProps> = ({
   procedimentoDente,
   pacienteId,
 }) => {
-  const hoje = new Date().toISOString().split('T')[0];
+  const hoje = hojeIsoMaceio();
   const [dataSelecionada, setDataSelecionada] = useState<string>(hoje);
   const [observacoes, setObservacoes] = useState('');
   const [fotos, setFotos] = useState<FotoProcedimento[]>([]);

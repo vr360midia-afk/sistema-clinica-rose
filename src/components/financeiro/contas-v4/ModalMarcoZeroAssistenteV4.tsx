@@ -1,3 +1,4 @@
+import { hojeIsoMaceio } from '@/utils/dateMaceio';
 import React, { useState, useMemo } from 'react';
 import {
   Dialog,
@@ -75,7 +76,7 @@ export const ModalMarcoZeroAssistenteV4: React.FC<ModalMarcoZeroAssistenteV4Prop
   // Cadastro rápido de recebível futuro inicial de operadora (Passo 3)
   const [recOperadoraId, setRecOperadoraId] = useState('');
   const [recValorBrutoCentavos, setRecValorBrutoCentavos] = useState<number>(0);
-  const [recDataPrevista, setRecDataPrevista] = useState(() => new Date().toISOString().slice(0, 10));
+  const [recDataPrevista, setRecDataPrevista] = useState(() => hojeIsoMaceio());
   const [recDescricao, setRecDescricao] = useState('Recebível futuro pré-Marco Zero');
 
   const contasAtivas = useMemo(() => contas.filter((c) => c.ativa), [contas]);
@@ -153,7 +154,7 @@ export const ModalMarcoZeroAssistenteV4: React.FC<ModalMarcoZeroAssistenteV4Prop
       modoRepasse: 'programado',
       valorBrutoCentavos: cent,
       taxaOperadoraBps: 0,
-      dataVenda: new Date().toISOString().slice(0, 10),
+      dataVenda: hojeIsoMaceio(),
       prazoRepasseDias: Math.max(
         1,
         Math.round(

@@ -1,3 +1,4 @@
+import { hojeIsoMaceio } from '@/utils/dateMaceio';
 import React, { useState, useEffect } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -56,7 +57,7 @@ export const ModalSessaoTratamento: React.FC<Props> = ({
     } else {
       setNumeroSessao(proximoNumeroSessao);
       setNomeObjetivo(`Sessão ${proximoNumeroSessao}: `);
-      setDataPrevista(new Date().toISOString().split('T')[0]);
+      setDataPrevista(hojeIsoMaceio());
       if (dentistas && dentistas.length > 0) {
         setProfissionalNome(dentistas[0].nome);
         setProfissionalId(dentistas[0].id);

@@ -1,3 +1,4 @@
+import { hojeIsoMaceio, dataParaIsoMaceio } from '@/utils/dateMaceio';
 /**
  * V4.4.0 — MOTOR DO MÓDULO DE ORIENTAÇÕES PÓS-PROCEDIMENTO E PÓS-CIRÚRGICAS
  *
@@ -944,9 +945,9 @@ export function extrairProcedimentosEfetivamenteRealizados(params: {
   const chavesVistas = new Set<string>();
 
   const toDateStr = (d: any): string => {
-    if (!d) return new Date().toISOString().split('T')[0];
+    if (!d) return hojeIsoMaceio();
     try {
-      return new Date(d).toISOString().split('T')[0];
+      return dataParaIsoMaceio(d);
     } catch {
       return String(d).slice(0, 10);
     }

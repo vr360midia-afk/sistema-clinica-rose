@@ -820,6 +820,8 @@ const ModoAtendimentoWorkspace: React.FC<{
           patient={paciente}
           consultaVinculada={item.consulta}
           procedimentosPreSelecionadosIds={procedimentosVinculadosIds}
+          notasRapidasIniciais={notasRapidas}
+          intercorrenciasIniciais={intercorrencias}
           onAbrirCienciaSessao={(dados: DadosCienciaPosAtendimento) => {
             setDocModalState({
               open: true,

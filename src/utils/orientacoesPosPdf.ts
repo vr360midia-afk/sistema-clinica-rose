@@ -3,6 +3,19 @@ import {
   DECLARACAO_CIENCIA_ORIENTACOES_OFICIAL,
   type OrientacaoPosDocumento,
 } from '@/utils/orientacoesPosEngine';
+import { formatarDataBrMaceio, formatarDataHoraBrMaceio } from '@/utils/dateMaceio';
+
+/**
+ * Formata registro CRO sem duplicar prefixo (ex.: "CRO-AL 2925" -> "CRO-AL 2925", "2925" -> "CRO 2925").
+ */
+export function formatarCroSemDuplicacao(cro?: string | null): string {
+  const limpo = String(cro || '').trim();
+  if (!limpo) return '';
+  if (/^CRO\b/i.test(limpo)) {
+    return limpo.replace(/^cro\s*:?\s*/i, 'CRO');
+  }
+  return `CRO ${limpo}`;
+}
 
 /**
  * V4.4.0 — GERADOR DE PDF OFICIAL DE ORIENTAÇÕES PÓS-PROCEDIMENTO (Seções 5 e 10)
@@ -13,28 +26,9 @@ import {
  * - Assinaturas visíveis (profissional + paciente ou representante legal)
  */
 
-const formatarDataBR = (iso?: string | null): string => {
-  if (!iso) return '—';
-  try {
-    const clean = String(iso).includes('T') ? String(iso) : `${iso}T12:00:00`;
-    const d = new Date(clean);
-    if (Number.isNaN(d.getTime())) return String(iso);
-    return d.toLocaleDateString('pt-BR');
-  } catch {
-    return String(iso);
-  }
-};
+const formatarDataBR = (iso?: string | null): string => formatarDataBrMaceio(iso);
 
-const formatarDataHoraBR = (iso?: string | null): string => {
-  if (!iso) return '—';
-  try {
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return String(iso);
-    return d.toLocaleString('pt-BR');
-  } catch {
-    return String(iso);
-  }
-};
+const formatarDataHoraBR = (iso?: string | null): string => formatarDataHoraBrMaceio(iso);
 
 export interface OrientacaoPdfResultado {
   blob: Blob;
@@ -70,51 +64,69 @@ export async function gerarOrientacoesPosPdf(
     }
   };
 
-  // Cabeçalho institucional boutique Dra. Rosângela
-  pdf.setFillColor(250, 246, 238); // #FAF6EE
-  pdf.setDrawColor(218, 198, 162); // #DAC6A2
-  pdf.roundedRect(marginX, y, contentW, 28, 3, 3, 'FD');
-
+  // Cabeçalho institucional boutique Dra. Rosângela (altura dinâmica anti-sobreposição)
+  const rightColW = 54;
+  const leftMaxW = Math.max(80, contentW - rightColW - 10);
   const clinicaNome = docData.clinicaSnapshot?.nomeClinica || 'Dra. Rosângela Duracenski — Odontologia';
-  pdf.setTextColor(35, 30, 24);
-  pdf.setFont('helvetica', 'bold');
-  pdf.setFontSize(13);
-  pdf.text(clinicaNome, marginX + 5, y + 9);
 
-  pdf.setFont('helvetica', 'italic');
-  pdf.setFontSize(9);
-  pdf.setTextColor(140, 111, 62);
-  pdf.text('Lapidando sorrisos.', marginX + 5, y + 14.5);
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(12);
+  const nomeLinhas = pdf.splitTextToSize(clinicaNome, leftMaxW).slice(0, 2);
 
   pdf.setFont('helvetica', 'normal');
   pdf.setFontSize(8);
-  pdf.setTextColor(94, 84, 71);
   const contatoLinha = [
     docData.clinicaSnapshot?.telefone ? `Tel/WhatsApp: ${docData.clinicaSnapshot.telefone}` : null,
     docData.clinicaSnapshot?.endereco || null,
   ]
     .filter(Boolean)
     .join('  •  ');
-  if (contatoLinha) {
-    const linhasContato = pdf.splitTextToSize(contatoLinha, contentW - 55);
-    pdf.text(linhasContato.slice(0, 2), marginX + 5, y + 20.5);
+  const linhasContato = contatoLinha ? pdf.splitTextToSize(contatoLinha, leftMaxW).slice(0, 2) : [];
+
+  const sloganYOffset = 7 + nomeLinhas.length * 5.2 + 1;
+  const contatoYOffset = sloganYOffset + 5.2;
+  const headerH = Math.max(28, contatoYOffset + linhasContato.length * 3.8 + 4);
+
+  pdf.setFillColor(250, 246, 238); // #FAF6EE
+  pdf.setDrawColor(218, 198, 162); // #DAC6A2
+  pdf.roundedRect(marginX, y, contentW, headerH, 3, 3, 'FD');
+
+  pdf.setTextColor(35, 30, 24);
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(12);
+  pdf.text(nomeLinhas, marginX + 5, y + 7.5);
+
+  pdf.setFont('helvetica', 'italic');
+  pdf.setFontSize(9);
+  pdf.setTextColor(140, 111, 62);
+  pdf.text('Lapidando sorrisos.', marginX + 5, y + sloganYOffset);
+
+  if (linhasContato.length > 0) {
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(8);
+    pdf.setTextColor(94, 84, 71);
+    pdf.text(linhasContato, marginX + 5, y + contatoYOffset);
   }
 
-  // Selo de código e versão no canto superior direito
+  // Selo de código e versão no canto superior direito (isolado na coluna direita)
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(8.5);
   pdf.setTextColor(35, 30, 24);
-  pdf.text(`${docData.codigoDocumento} • v${docData.versao || 1}`, pageW - marginX - 5, y + 9, {
+  const codigoLinhas = pdf.splitTextToSize(`${docData.codigoDocumento} • v${docData.versao || 1}`, rightColW).slice(0, 2);
+  pdf.text(codigoLinhas, pageW - marginX - 5, y + 7.5, {
     align: 'right',
   });
   pdf.setFont('helvetica', 'normal');
   pdf.setFontSize(7.5);
   pdf.setTextColor(115, 102, 86);
-  pdf.text(`Emissão: ${formatarDataBR(docData.criadoEm || new Date().toISOString())}`, pageW - marginX - 5, y + 14.5, {
-    align: 'right',
-  });
+  pdf.text(
+    `Emissão: ${formatarDataBR(docData.criadoEm || new Date().toISOString())}`,
+    pageW - marginX - 5,
+    y + 7.5 + codigoLinhas.length * 4.4 + 1.5,
+    { align: 'right' }
+  );
 
-  y += 34;
+  y += headerH + 6;
 
   // Título Oficial (Seção 5)
   pdf.setFont('helvetica', 'bold');
@@ -127,14 +139,24 @@ export async function gerarOrientacoesPosPdf(
   pdf.text(tituloLinhas, pageW / 2, y, { align: 'center' });
   y += tituloLinhas.length * 5.8 + 3;
 
-  // Bloco de Identificação
+  // Bloco de Identificação (com quebra controlada e CRO normalizado sem duplicação)
   pdf.setFillColor(253, 251, 247);
   pdf.setDrawColor(230, 218, 199);
   const procsTexto =
     (docData.procedimentosRealizados || []).map((p) => p.nome).filter(Boolean).join(', ') ||
     'Procedimento odontológico realizado';
+  pdf.setFontSize(8.8);
   const procsLinhas = pdf.splitTextToSize(`Procedimentos realizados: ${procsTexto}`, contentW - 10);
-  const infoBoxH = 22 + procsLinhas.length * 4.5;
+  const croFormatado = formatarCroSemDuplicacao(docData.profissionalCro);
+  const profTxt = `${docData.profissionalNome || '—'}${croFormatado ? ` • ${croFormatado}` : ''}`;
+  const halfLeftW = pageW / 2 - marginX - 28;
+  pdf.setFontSize(9);
+  const pacLinhas = pdf.splitTextToSize(docData.pacienteNome || '—', Math.max(48, halfLeftW)).slice(0, 2);
+  const profLinhas = pdf.splitTextToSize(profTxt, Math.max(48, halfLeftW)).slice(0, 2);
+  const row1H = Math.max(6, pacLinhas.length * 4.4 + 2);
+  const row2H = Math.max(6, profLinhas.length * 4.4 + 2);
+  const procsYOffset = 6.5 + row1H + row2H + 1.5;
+  const infoBoxH = procsYOffset + procsLinhas.length * 4.4 + 3.5;
   ensureSpace(infoBoxH + 4);
   pdf.roundedRect(marginX, y, contentW, infoBoxH, 2.5, 2.5, 'FD');
 
@@ -143,29 +165,29 @@ export async function gerarOrientacoesPosPdf(
   pdf.setFont('helvetica', 'bold');
   pdf.text('Paciente:', marginX + 5, y + 6.5);
   pdf.setFont('helvetica', 'normal');
-  pdf.text(docData.pacienteNome || '—', marginX + 22, y + 6.5);
+  pdf.text(pacLinhas, marginX + 22, y + 6.5);
 
   pdf.setFont('helvetica', 'bold');
   pdf.text('Data do atendimento:', pageW / 2 + 4, y + 6.5);
   pdf.setFont('helvetica', 'normal');
   pdf.text(formatarDataBR(docData.dataProcedimento), pageW / 2 + 39, y + 6.5);
 
+  const row2Y = y + 6.5 + row1H;
   pdf.setFont('helvetica', 'bold');
-  pdf.text('Profissional:', marginX + 5, y + 12.5);
+  pdf.text('Profissional:', marginX + 5, row2Y);
   pdf.setFont('helvetica', 'normal');
-  const profTxt = `${docData.profissionalNome || '—'}${docData.profissionalCro ? ` • CRO: ${docData.profissionalCro}` : ''}`;
-  pdf.text(profTxt, marginX + 26, y + 12.5);
+  pdf.text(profLinhas, marginX + 26, row2Y);
 
   if (docData.dataRetorno) {
     pdf.setFont('helvetica', 'bold');
-    pdf.text('Retorno previsto:', pageW / 2 + 4, y + 12.5);
+    pdf.text('Retorno previsto:', pageW / 2 + 4, row2Y);
     pdf.setFont('helvetica', 'normal');
-    pdf.text(formatarDataBR(docData.dataRetorno), pageW / 2 + 34, y + 12.5);
+    pdf.text(formatarDataBR(docData.dataRetorno), pageW / 2 + 34, row2Y);
   }
 
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(8.8);
-  pdf.text(procsLinhas, marginX + 5, y + 19);
+  pdf.text(procsLinhas, marginX + 5, y + procsYOffset);
   y += infoBoxH + 6;
 
   // Helper para renderizar seções com controle de quebra de página
@@ -288,7 +310,7 @@ export async function gerarOrientacoesPosPdf(
     marginX,
     'Profissional Responsável',
     docData.assinaturaProfissional?.assinanteNome || docData.profissionalNome,
-    docData.profissionalCro ? `CRO ${docData.profissionalCro}` : 'Cirurgiã-Dentista',
+    croFormatado || 'Cirurgiã-Dentista',
     docData.assinadoProfissionalEm || docData.assinaturaProfissional?.dataHora,
     docData.assinaturaProfissional?.assinaturaData
   );
