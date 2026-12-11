@@ -458,6 +458,7 @@ const AppointmentDetailsModal = ({
                 variant="destructive"
                 size="sm"
                 onClick={() => {
+                  if (!window.confirm('Tem certeza que deseja excluir esta consulta?')) return;
                   onDelete(appointment.id);
                   onClose();
                 }}

@@ -480,7 +480,10 @@ const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPat
       form.reset();
     } catch (error: any) {
       console.error('Erro ao salvar consulta:', error);
-      toast.error('Erro ao salvar remarcação: ' + (error?.message || 'Tente novamente'));
+      toast.error(
+        (editingAppointment ? 'Erro ao salvar remarcação: ' : 'Erro ao agendar consulta: ') +
+          (error?.message || 'Tente novamente')
+      );
     } finally {
       setIsLoading(false);
     }

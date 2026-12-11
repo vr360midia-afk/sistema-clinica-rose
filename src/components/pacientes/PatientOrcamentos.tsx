@@ -2145,7 +2145,11 @@ const PatientOrcamentos = ({ patient }: Props) => {
     });
   }, [totalCentavos, open, ocultarValorTotal, statusEdicao, propostaAprovadaIdV3]);
 
+  const [isSavingOrcamento, setIsSavingOrcamento] = useState(false);
+  const inFlightSaveRef = React.useRef(false);
+
   const handleSave = async () => {
+    if (inFlightSaveRef.current || isSavingOrcamento) return;
     // 1. Prepara propostas sincronizadas e valida a hierarquia financeira completa (BUG-004)
     let propostasFinais = propostasV3.map((p) => recalcularPropostaComercial(p));
     if (propostasFinais.length === 0 && !ocultarValorTotal) {
@@ -2183,50 +2187,57 @@ const PatientOrcamentos = ({ patient }: Props) => {
     const formasParaSalvar =
       propostasFinais.length > 0 ? serializarNegociacaoV3(negV3) : formasPagamento;
 
-    const savedId = await saveOrcamento({
-      id: editingId || undefined,
-      titulo,
-      itens,
-      desconto: centavosParaReais(descontoCentavos),
-      ocultarValorTotal,
-      observacoes,
-      formasPagamento: formasParaSalvar,
-      pacienteId: patient.id,
-      pacienteNome: patient.nome,
-      status: statusEdicao,
-      parceiroId: parceriaAtiva ? parceiroId || null : null,
-      parceiroNome: parceriaAtiva ? parceiroSelecionado?.nome || novoNome || null : null,
-      parceiroTipoRepasse: parceriaAtiva ? tipoRepasse : null,
-      parceiroValorRepasse: parceriaAtiva ? valorRepasse || 0 : 0,
-    });
-    if (!savedId) return;
-    if (statusEdicao === 'aprovado' && updatePaciente && patient?.id) {
-      try {
-        await updatePaciente(patient.id, { status: 'Em Tratamento' });
-      } catch (errP) {
-        console.error('Erro ao atualizar status do paciente para Em Tratamento:', errP);
+    inFlightSaveRef.current = true;
+    setIsSavingOrcamento(true);
+    try {
+      const savedId = await saveOrcamento({
+        id: editingId || undefined,
+        titulo,
+        itens,
+        desconto: centavosParaReais(descontoCentavos),
+        ocultarValorTotal,
+        observacoes,
+        formasPagamento: formasParaSalvar,
+        pacienteId: patient.id,
+        pacienteNome: patient.nome,
+        status: statusEdicao,
+        parceiroId: parceriaAtiva ? parceiroId || null : null,
+        parceiroNome: parceriaAtiva ? parceiroSelecionado?.nome || novoNome || null : null,
+        parceiroTipoRepasse: parceriaAtiva ? tipoRepasse : null,
+        parceiroValorRepasse: parceriaAtiva ? valorRepasse || 0 : 0,
+      });
+      if (!savedId) return;
+      if (statusEdicao === 'aprovado' && updatePaciente && patient?.id) {
+        try {
+          await updatePaciente(patient.id, { status: 'Em Tratamento' });
+        } catch (errP) {
+          console.error('Erro ao atualizar status do paciente para Em Tratamento:', errP);
+        }
       }
+      setOpen(false);
+      setEditingId(null);
+      setStatusEdicao('rascunho');
+      setTitulo('Plano de tratamento');
+      setItens([]);
+      setDesconto(0);
+      setOcultarValorTotal(false);
+      setObservacoes('');
+      setFormasPagamento('');
+      setParceriaAtiva(false);
+      setParceiroId('');
+      setValorRepasse(0);
+      setNovoParceiro(false);
+      setNovoNome('');
+      setEntradaAssistenteAtivo(false);
+      setValorEntrada(0);
+      setMetodoEntrada('pix');
+      setDataEntrada(formatIsoDate(new Date()));
+      setSituacaoEntrada('Quitada');
+      setModalidadeSaldo('combinar');
+    } finally {
+      inFlightSaveRef.current = false;
+      setIsSavingOrcamento(false);
     }
-    setOpen(false);
-    setEditingId(null);
-    setStatusEdicao('rascunho');
-    setTitulo('Plano de tratamento');
-    setItens([]);
-    setDesconto(0);
-    setOcultarValorTotal(false);
-    setObservacoes('');
-    setFormasPagamento('');
-    setParceriaAtiva(false);
-    setParceiroId('');
-    setValorRepasse(0);
-    setNovoParceiro(false);
-    setNovoNome('');
-    setEntradaAssistenteAtivo(false);
-    setValorEntrada(0);
-    setMetodoEntrada('pix');
-    setDataEntrada(formatIsoDate(new Date()));
-    setSituacaoEntrada('Quitada');
-    setModalidadeSaldo('combinar');
   };
 
   const baixarPdf = async (o: (typeof orcamentos)[number]) => {
@@ -2274,10 +2285,14 @@ const PatientOrcamentos = ({ patient }: Props) => {
   const copiarLinkOrcamento = async (o: (typeof orcamentos)[number]) => {
     const res = await garantirOrcamentoPersistidoComToken(o, patient);
     if (res.link) {
-      navigator.clipboard.writeText(res.link);
-      toast.success('Link do orçamento copiado com sucesso!', {
-        description: 'Envie para o paciente visualizar a proposta e aprovar pelo celular.',
-      });
+      const copiado = await copiarTextoParaClipboard(res.link);
+      if (copiado) {
+        toast.success('Link do orçamento copiado com sucesso!', {
+          description: 'Envie para o paciente visualizar a proposta e aprovar pelo celular.',
+        });
+      } else {
+        toast.error('Não foi possível copiar o link automaticamente.');
+      }
     } else {
       toast.error('Erro ao gerar link do orçamento.');
     }
@@ -4245,10 +4260,11 @@ const PatientOrcamentos = ({ patient }: Props) => {
                 <Button
                   type="button"
                   data-testid="btn-salvar-orcamento"
+                  disabled={isSavingOrcamento}
                   onClick={handleSave}
                   className="h-10 min-h-0 px-4 sm:px-5 font-semibold"
                 >
-                  Salvar orçamento
+                  {isSavingOrcamento ? 'Salvando...' : 'Salvar orçamento'}
                 </Button>
               )}
             </div>

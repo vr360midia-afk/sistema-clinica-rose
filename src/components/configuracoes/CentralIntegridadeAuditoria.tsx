@@ -184,31 +184,43 @@ export const CentralIntegridadeAuditoria: React.FC = () => {
         ),
       ]);
 
-      // Listagem leve de metadados do Storage (apenas nomes de arquivos sob contratos/ — ZERO download de PDF)
+      // Listagem leve de metadados do Storage (1 RPC única multitenant-safe com fallback — ZERO download de PDF)
       let storagePathsExistentes: Set<string> | null = null;
       if (verificarStorageMetadados) {
         try {
           const setPaths = new Set<string>();
-          const { data: folders } = await supabase.storage
-            .from('documentos-pacientes')
-            .list('contratos', { limit: 200 });
-          if (Array.isArray(folders)) {
-            const subChecks = folders
-              .filter((f) => f.id === null)
-              .slice(0, 60)
-              .map(async (folder) => {
-                const { data: sub } = await supabase.storage
-                  .from('documentos-pacientes')
-                  .list(`contratos/${folder.name}`, { limit: 20 });
-                for (const sf of sub || []) {
-                  setPaths.add(`contratos/${folder.name}/${sf.name}`.toLowerCase());
-                }
-              });
-            await Promise.all(subChecks);
-            for (const f of folders.filter((x) => x.id !== null)) {
-              setPaths.add(`contratos/${f.name}`.toLowerCase());
+          const { data: rpcPaths, error: rpcErr } = await (supabase as any).rpc(
+            'listar_metadados_storage_contratos_clinica'
+          );
+          if (!rpcErr && Array.isArray(rpcPaths)) {
+            for (const row of rpcPaths) {
+              const objName = typeof row === 'string' ? row : row?.object_name;
+              if (objName) setPaths.add(String(objName).toLowerCase());
             }
             storagePathsExistentes = setPaths;
+          } else {
+            // Fallback seguro caso a RPC otimizada ainda não exista no ambiente
+            const { data: folders } = await supabase.storage
+              .from('documentos-pacientes')
+              .list('contratos', { limit: 200 });
+            if (Array.isArray(folders)) {
+              const subChecks = folders
+                .filter((f) => f.id === null)
+                .slice(0, 60)
+                .map(async (folder) => {
+                  const { data: sub } = await supabase.storage
+                    .from('documentos-pacientes')
+                    .list(`contratos/${folder.name}`, { limit: 20 });
+                  for (const sf of sub || []) {
+                    setPaths.add(`contratos/${folder.name}/${sf.name}`.toLowerCase());
+                  }
+                });
+              await Promise.all(subChecks);
+              for (const f of folders.filter((x) => x.id !== null)) {
+                setPaths.add(`contratos/${f.name}`.toLowerCase());
+              }
+              storagePathsExistentes = setPaths;
+            }
           }
         } catch (err) {
           console.warn('[CentralIntegridade] Listagem de metadados do Storage indisponível:', err);

@@ -343,3 +343,22 @@ CREATE POLICY "documentos_pacientes_clinica_delete"
     bucket_id = 'documentos-pacientes'
     AND public.pode_acessar_objeto_storage_clinica(name, owner, 'DELETE')
   );
+
+-- RPC somente leitura otimizada para listagem de metadados de contratos no Storage (elimina N+1 de 61 requisições HTTP)
+CREATE OR REPLACE FUNCTION public.listar_metadados_storage_contratos_clinica()
+RETURNS TABLE (object_name TEXT)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, storage, pg_temp
+AS $$
+  SELECT o.name AS object_name
+    FROM storage.objects o
+   WHERE o.bucket_id = 'documentos-pacientes'
+     AND o.name LIKE 'contratos/%'
+     AND public.pode_acessar_objeto_storage_clinica(o.name, o.owner, 'SELECT')
+   ORDER BY o.name;
+$$;
+
+REVOKE ALL ON FUNCTION public.listar_metadados_storage_contratos_clinica() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.listar_metadados_storage_contratos_clinica() TO authenticated;

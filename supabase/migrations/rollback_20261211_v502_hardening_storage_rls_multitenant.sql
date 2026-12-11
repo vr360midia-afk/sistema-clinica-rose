@@ -192,3 +192,5 @@ CREATE POLICY "documentos_pacientes_clinica_delete"
   FOR DELETE
   TO authenticated
   USING (FALSE);
+
+DROP FUNCTION IF EXISTS public.listar_metadados_storage_contratos_clinica();

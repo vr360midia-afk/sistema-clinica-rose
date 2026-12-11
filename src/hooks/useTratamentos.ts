@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useCallback } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useAuth } from '@/context/AuthContext';
 import {
@@ -14,34 +15,38 @@ import { tratamentoService } from '@/services/tratamentoService';
 
 export function useTratamentos(pacienteId?: string) {
   const { user, clinicaId } = useAuth();
-  const [procedimentos, setProcedimentos] = useState<ProcedimentoTratamento[]>([]);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const queryClient = useQueryClient();
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
 
-  const carregar = useCallback(async (silencioso = false) => {
-    if (!pacienteId) {
-      setProcedimentos([]);
-      setIsLoading(false);
-      return;
-    }
+  const queryKey = ['tratamentos_paciente', clinicaId || user?.id || 'anon', pacienteId || ''] as const;
 
-    if (!silencioso) setIsLoading(true);
-    try {
-      const dados = await tratamentoService.carregarProcedimentosPaciente(pacienteId);
-      setProcedimentos(dados);
-    } catch (err: any) {
-      console.error('[useTratamentos] Erro ao carregar procedimentos:', err);
-      if (!silencioso) {
+  const {
+    data: procedimentos = [],
+    isLoading,
+    refetch,
+  } = useQuery<ProcedimentoTratamento[]>({
+    queryKey,
+    enabled: Boolean(pacienteId && (clinicaId || user?.id)),
+    staleTime: 2 * 60 * 1000,
+    gcTime: 10 * 60 * 1000,
+    refetchOnWindowFocus: false,
+    queryFn: async () => {
+      if (!pacienteId) return [];
+      try {
+        return await tratamentoService.carregarProcedimentosPaciente(pacienteId);
+      } catch (err: any) {
+        console.error('[useTratamentos] Erro ao carregar procedimentos:', err);
         toast.error('Erro ao carregar etapas do tratamento.');
+        throw err;
       }
-    } finally {
-      if (!silencioso) setIsLoading(false);
-    }
-  }, [pacienteId]);
+    },
+  });
 
-  useEffect(() => {
-    carregar();
-  }, [carregar]);
+  const carregar = useCallback(async (_silencioso = false) => {
+    if (!pacienteId) return;
+    await queryClient.invalidateQueries({ queryKey });
+    await refetch();
+  }, [pacienteId, queryClient, refetch, clinicaId, user?.id]);
 
   const sincronizarOrcamento = async (orcamentoId: string, indicesSelecionados?: number[]) => {
     if (!user?.id) throw new Error('Usuário não autenticado');

@@ -576,8 +576,8 @@ const CentralPendencias: React.FC = () => {
             <Button type="button" variant="outline" onClick={() => setPendenciaEditando(null)} className="h-9 text-xs">
               Cancelar
             </Button>
-            <Button type="button" onClick={salvarGestao} className="h-9 text-xs font-semibold">
-              Salvar gestão
+            <Button type="button" onClick={salvarGestao} disabled={salvandoGestao} className="h-9 text-xs font-semibold">
+              {salvandoGestao ? 'Salvando...' : 'Salvar gestão'}
             </Button>
           </DialogFooter>
         </DialogContent>

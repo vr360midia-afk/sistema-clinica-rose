@@ -1525,7 +1525,7 @@ export const ModalApresentarOrcamento: React.FC<ModalApresentarOrcamentoProps> =
                                     + {c.saldoParcelas || 1}x de{' '}
                                     {formatMoney(
                                       c.saldoValorParcela ||
-                                        Math.max(0, vTotalCond - (c.valorEntrada || 0)) / (c.saldoParcelas || 1)
+                                      Math.max(0, vTotalCond - (c.valorEntrada || 0)) / (c.saldoParcelas || 1)
                                     )}
                                   </div>
                                   <div className="text-[11px] text-muted-foreground tabular-nums">

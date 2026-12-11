@@ -21,6 +21,7 @@ export const EvolucaoSorriso = ({ patient }: { patient: any }) => {
     let active = true;
     const resolveUrls = async () => {
       const next: Record<string, string> = {};
+      const toSign: { id: string; cleanPath: string }[] = [];
       for (const f of fotos) {
         const raw = f.arquivo || '';
         if (!raw) continue;
@@ -33,8 +34,23 @@ export const EvolucaoSorriso = ({ patient }: { patient: any }) => {
           .split('?')[0]
           .replace(/^\/+/, '')
           .trim();
-        const { data } = await supabase.storage.from('documentos-pacientes').createSignedUrl(cleanPath, 3600);
-        if (data?.signedUrl) next[f.id] = data.signedUrl;
+        if (cleanPath) toSign.push({ id: f.id, cleanPath });
+      }
+      if (toSign.length > 0) {
+        // Batch único createSignedUrls (1 chamada HTTP em vez de N sequenciais!)
+        const { data } = await supabase.storage
+          .from('documentos-pacientes')
+          .createSignedUrls(
+            toSign.map((x) => x.cleanPath),
+            3600
+          );
+        if (Array.isArray(data)) {
+          data.forEach((item, idx) => {
+            if (item?.signedUrl && toSign[idx]) {
+              next[toSign[idx].id] = item.signedUrl;
+            }
+          });
+        }
       }
       if (active) setSignedUrls(next);
     };
