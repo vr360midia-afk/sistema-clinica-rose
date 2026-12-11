@@ -43,6 +43,8 @@ const Pacientes = lazy(() => import('@/pages/Pacientes'));
 const CRM = lazy(() => import('@/pages/CRM'));
 const NovosLeads = lazy(() => import('@/pages/NovosLeads'));
 const Agenda = lazy(() => import('@/pages/Agenda'));
+const CentralAtendimentoDia = lazy(() => import('@/pages/CentralAtendimentoDia'));
+const CentralPendencias = lazy(() => import('@/pages/CentralPendencias'));
 const Financeiro = lazy(() => import('@/pages/Financeiro'));
 const FaturamentoParceiros = lazy(() => import('@/pages/FaturamentoParceiros'));
 const Prontuarios = lazy(() => import('@/pages/Prontuarios'));
@@ -297,6 +299,8 @@ function App() {
                     <Route path="/crm" element={<CRM />} />
                     <Route path="/pacientes" element={<PermissionRoute modulo="pacientes"><Pacientes /></PermissionRoute>} />
                     <Route path="/agenda" element={<PermissionRoute modulo="agenda"><Agenda /></PermissionRoute>} />
+                    <Route path="/atendimento-dia" element={<PermissionRoute modulo="agenda"><CentralAtendimentoDia /></PermissionRoute>} />
+                    <Route path="/pendencias" element={<CentralPendencias />} />
                     <Route path="/tarefas" element={<Tarefas />} />
                     <Route path="/financeiro" element={<PermissionRoute modulo="financeiro"><Financeiro /></PermissionRoute>} />
                     <Route path="/faturamento-parceiros" element={<RoleRoute allow={['admin']}><FaturamentoParceiros /></RoleRoute>} />

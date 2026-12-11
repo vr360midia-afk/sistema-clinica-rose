@@ -20,6 +20,8 @@ import {
   Settings,
   Trash2,
   Shield,
+  Stethoscope,
+  BellRing,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -78,6 +80,24 @@ export const MENU_ITENS_PADRAO: MenuItemConfig[] = [
     icon: Calendar,
     ativo: true,
     descricao: 'Controle de consultas e horários clínicos',
+  },
+  {
+    id: 'atendimento_dia',
+    name: 'Atendimento do Dia',
+    href: '/atendimento-dia',
+    iconName: 'Stethoscope',
+    icon: Stethoscope,
+    ativo: true,
+    descricao: 'Central inteligente do atendimento diário e modo atendimento unificado',
+  },
+  {
+    id: 'pendencias',
+    name: 'Pendências',
+    href: '/pendencias',
+    iconName: 'BellRing',
+    icon: BellRing,
+    ativo: true,
+    descricao: 'Central proativa de pendências comerciais, clínicas e financeiras',
   },
   {
     id: 'tarefas',

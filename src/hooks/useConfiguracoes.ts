@@ -5,6 +5,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/hooks/use-toast';
 import { broadcastTableChange } from '@/lib/queryClient';
 import { MapaMensagensWhatsapp, setCacheMensagensWhatsapp } from '@/utils/mensagensWhatsappCentral';
+import { ConfigInteligenciaFinanceira } from '@/utils/inteligenciaFinanceiraEngine';
 
 export interface ConfiguracoesGerais {
   nomeClinica: string;
@@ -26,6 +27,7 @@ export interface ConfiguracoesGerais {
   openaiModel: string;
   openaiSystemPrompt: string;
   mensagensWhatsappPadrao?: MapaMensagensWhatsapp;
+  inteligenciaFinanceiraConfig?: ConfigInteligenciaFinanceira;
 }
 
 export const defaultConfiguracoes: ConfiguracoesGerais = {
@@ -132,6 +134,10 @@ export const useConfiguracoes = () => {
           openaiModel: (row.openai_model as string) || localAi.openaiModel || 'gpt-4o-mini',
           openaiSystemPrompt: (row.openai_system_prompt as string) || localAi.openaiSystemPrompt || '',
           mensagensWhatsappPadrao: mensagensMap,
+          inteligenciaFinanceiraConfig:
+            row.inteligencia_financeira_config && typeof row.inteligencia_financeira_config === 'object'
+              ? (row.inteligencia_financeira_config as ConfigInteligenciaFinanceira)
+              : undefined,
         };
       }
       if (localAi.openaiApiKey || localAi.geminiApiKey) {
@@ -211,6 +217,9 @@ export const useConfiguracoes = () => {
         gemini_api_key: values.geminiApiKey || null,
         gemini_model: values.geminiModel || null,
         mensagens_whatsapp_padrao: values.mensagensWhatsappPadrao || {},
+        ...(values.inteligenciaFinanceiraConfig
+          ? { inteligencia_financeira_config: values.inteligenciaFinanceiraConfig }
+          : {}),
       };
 
       // Verifica se já existe registro de configurações para a clínica (evita erro 42P10 quando não há UNIQUE(user_id))

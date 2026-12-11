@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { useNovosLeadsBadgeCount } from '@/hooks/useNovosLeadsBadgeCount';
 import { useMenuConfig, MenuItemConfig } from '@/hooks/useMenuConfig';
+import { useDentalSystem } from '@/context/DentalSystemContext';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -40,6 +41,20 @@ const Sidebar = ({ isOpen, onClose }: SidebarProps) => {
   const unreviewedLeadsCount = useNovosLeadsBadgeCount();
   const { theme, toggleTheme } = useTheme();
   const { menuItens } = useMenuConfig();
+  const { transacoes, pacientes, anamneses } = useDentalSystem();
+
+  // Contador discreto de pendências críticas em memória (zero egress extra)
+  const pendenciasDiscretasCount = React.useMemo(() => {
+    const hojeIso = new Date().toISOString().slice(0, 10);
+    const vencidas = (transacoes || []).filter(
+      (t: any) => t && t.tipo === 'receita' && t.status !== 'pago' && t.status !== 'cancelado' && String(t.data || '').slice(0, 10) < hojeIso
+    ).length;
+    const anamSet = new Set((anamneses || []).map((a: any) => a?.pacienteId || a?.paciente_id).filter(Boolean));
+    const semAnamnese = (pacientes || []).filter(
+      (p: any) => p && p.status !== 'Arquivado' && p.status !== 'Concluído' && !anamSet.has(p.id)
+    ).length;
+    return vencidas + semAnamnese;
+  }, [transacoes, pacientes, anamneses]);
 
   const { roles } = useUserRoles();
   const semPerfil = roles.length === 0;
@@ -103,6 +118,14 @@ const Sidebar = ({ isOpen, onClose }: SidebarProps) => {
                     {item.badge && unreviewedLeadsCount > 0 && (
                       <span className="ml-auto inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 text-[11px] font-bold text-white bg-purple-600 rounded-full shadow-sm animate-pulse">
                         {unreviewedLeadsCount > 99 ? '99+' : unreviewedLeadsCount}
+                      </span>
+                    )}
+                    {item.id === 'pendencias' && pendenciasDiscretasCount > 0 && (
+                      <span
+                        data-testid="sidebar-badge-pendencias"
+                        className="ml-auto inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 text-[10px] font-semibold text-amber-800 dark:text-amber-200 bg-amber-500/20 border border-amber-500/35 rounded-full"
+                      >
+                        {pendenciasDiscretasCount > 99 ? '99+' : pendenciasDiscretasCount}
                       </span>
                     )}
                   </Link>

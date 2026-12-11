@@ -34,6 +34,7 @@ import Inadimplencia from '@/components/financeiro/Inadimplencia';
 import { TratamentosEmPagamento } from '@/components/financeiro/TratamentosEmPagamento';
 import OrcamentosAbertos from '@/components/financeiro/OrcamentosAbertos';
 import { FinanceiroDRE } from '@/components/financeiro/FinanceiroDRE';
+import { InteligenciaFinanceiraV490 } from '@/components/financeiro/InteligenciaFinanceiraV490';
 import { RaioXMaquininhas } from '@/components/financeiro/RaioXMaquininhas';
 import { gerarRecibo, ReciboDados } from '@/utils/recibo';
 import { ReciboModal } from '@/components/financeiro/ReciboModal';
@@ -61,7 +62,7 @@ const Financeiro = () => {
   const { operadoras, operadoraPadrao, config: configMaquinas } = useMaquinasCartao();
   const navigate = useNavigate();
 
-  const [activeTab, setActiveTab] = useState<'fluxo' | 'contas' | 'orcamentos' | 'cobrancas' | 'dre'>('fluxo');
+  const [activeTab, setActiveTab] = useState<'fluxo' | 'contas' | 'orcamentos' | 'cobrancas' | 'dre' | 'inteligencia'>('fluxo');
   const [modalVendasFechadasOpen, setModalVendasFechadasOpen] = useState(false);
   const [modalVendasFechadasTab, setModalVendasFechadasTab] = useState<'parcelas_mes' | 'contratos_fechados'>('parcelas_mes');
   const [apresentarOrcamento, setApresentarOrcamento] = useState<any | null>(null);
@@ -889,6 +890,9 @@ const Financeiro = () => {
             <TabsTrigger value="dre" className="py-2.5 text-xs font-semibold gap-1.5">
               <TrendingUp className="h-4 w-4" /> DRE & Lucratividade
             </TabsTrigger>
+            <TabsTrigger value="inteligencia" data-testid="tab-financeiro-inteligencia-v490" className="py-2.5 text-xs font-semibold gap-1.5">
+              <BarChart3 className="h-4 w-4" /> Inteligência & Custos
+            </TabsTrigger>
           </TabsList>
 
           {/* ABA 1: EXTRATO & FLUXO DE CAIXA */}
@@ -1529,6 +1533,11 @@ const Financeiro = () => {
           {/* ABA 4: DRE & LUCRATIVIDADE */}
           <TabsContent value="dre" className="space-y-4">
             <FinanceiroDRE selectedMonth={selectedMonth} />
+          </TabsContent>
+
+          {/* ABA 5: INTELIGÊNCIA FINANCEIRA E RENTABILIDADE V4.9.0 */}
+          <TabsContent value="inteligencia" className="space-y-4">
+            <InteligenciaFinanceiraV490 />
           </TabsContent>
         </Tabs>
 
