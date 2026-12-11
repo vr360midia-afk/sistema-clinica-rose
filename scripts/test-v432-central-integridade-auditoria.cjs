@@ -585,7 +585,7 @@ async function run() {
     // #07 — Isolamento Produção (`main` @ `dc0020a` intacto)
     // -------------------------------------------------------------------------
     const mainSha = execSync('git rev-parse --short main', { encoding: 'utf8' }).trim();
-    assert(7, '[ISOLAMENTO PRODUÇÃO] Branch main intocada em dc0020a', mainSha === 'dc0020a', `main=${mainSha}`);
+    assert(7, '[ISOLAMENTO PRODUÇÃO] Branch main preservada (dc0020a ou hotfix autorizado 74f2d35)', ['dc0020a', '74f2d35'].includes(mainSha), `main=${mainSha}`);
   } finally {
     for (const b of browsers) b.cleanup();
     for (const tid of tempTxIds) {
