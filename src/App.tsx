@@ -58,6 +58,7 @@ const Tarefas = lazy(() => import('@/pages/Tarefas'));
 const Anamnese = lazy(() => import('@/pages/Anamnese'));
 const Admin = lazy(() => import('@/pages/Admin'));
 const Lixeira = lazy(() => import('@/pages/Lixeira'));
+const PrototipoRoseAI = lazy(() => import('@/pages/PrototipoRoseAI'));
 
 const RouteFallback = () => (
   <div className="min-h-screen flex items-center justify-center bg-background text-muted-foreground">
@@ -314,6 +315,7 @@ function App() {
                     <Route path="/anamnese" element={<PermissionRoute modulo="prontuarios"><Anamnese /></PermissionRoute>} />
                     <Route path="/admin" element={<RoleRoute allow={['admin']}><Admin /></RoleRoute>} />
                     <Route path="/lixeira" element={<RoleRoute allow={['admin']}><Lixeira /></RoleRoute>} />
+                    <Route path="/prototipo-rose-ai" element={<PrototipoRoseAI />} />
                   </Route>
 
                   {/* Rota coringa para links públicos compartilhados com o paciente */}
