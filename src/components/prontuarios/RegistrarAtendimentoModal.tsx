@@ -64,6 +64,7 @@ interface RegistrarAtendimentoModalProps {
   patient: Paciente;
   consultaVinculada?: Consulta | null;
   procedimentoPreSelecionado?: ProcedimentoTratamento | null;
+  procedimentosPreSelecionadosIds?: string[];
   etapaPreSelecionadaId?: string | null;
   atendimentoGrupoIdInicial?: string | null;
   onAtendimentoSalvo?: (resultado: DadosCienciaPosAtendimento) => void;
@@ -123,6 +124,7 @@ export const RegistrarAtendimentoModal: React.FC<RegistrarAtendimentoModalProps>
   patient,
   consultaVinculada,
   procedimentoPreSelecionado,
+  procedimentosPreSelecionadosIds,
   etapaPreSelecionadaId,
   atendimentoGrupoIdInicial,
   onAtendimentoSalvo,
@@ -275,23 +277,30 @@ export const RegistrarAtendimentoModal: React.FC<RegistrarAtendimentoModalProps>
     setPosRegistro(null);
 
     const selecoesIniciais: Record<string, SelecaoProcedimentoPlano> = {};
+    const idsExtrasPre = Array.isArray(procedimentosPreSelecionadosIds)
+      ? procedimentosPreSelecionadosIds.filter(Boolean)
+      : [];
     const targetProcId =
       procedimentoPreSelecionado?.id || consultaVinculada?.tratamentoProcedimentoId || null;
     const targetEtapaId = etapaPreSelecionadaId || consultaVinculada?.etapaId || null;
 
-    if (targetProcId) {
-      selecoesIniciais[targetProcId] = {
+    const todosIdsPre = Array.from(new Set([...(targetProcId ? [targetProcId] : []), ...idsExtrasPre]));
+    for (const pid of todosIdsPre) {
+      const obj =
+        (pid === procedimentoPreSelecionado?.id ? procedimentoPreSelecionado : null) ||
+        (procedimentosTratamento || []).find((p) => p.id === pid);
+      selecoesIniciais[pid] = {
         selecionado: true,
-        etapasIds: targetEtapaId ? [targetEtapaId] : [],
+        etapasIds: pid === targetProcId && targetEtapaId ? [targetEtapaId] : [],
         quantidadeRealizada: '1',
-        elementosTexto: (procedimentoPreSelecionado?.elementos_dentarios || []).join(', '),
+        elementosTexto: (obj?.elementos_dentarios || []).join(', '),
         marcarConcluido: false,
       };
     }
     setSelecoesPlano(selecoesIniciais);
 
     // Restaura rascunho salvo deste paciente se não veio de um procedimento pré-selecionado específico
-    if (patient?.id && !targetProcId && !atendimentoGrupoIdInicial) {
+    if (patient?.id && todosIdsPre.length === 0 && !atendimentoGrupoIdInicial) {
       try {
         const rawDraft = sessionStorage.getItem(`atendimento_rascunho_v450_${patient.id}`);
         if (rawDraft) {

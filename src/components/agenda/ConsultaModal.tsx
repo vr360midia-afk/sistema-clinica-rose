@@ -9,7 +9,9 @@ import { Textarea } from '@/components/ui/textarea';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
 import { consultaSchema, ConsultaFormData } from '@/schemas/validations';
 import { useDentalSystem } from '@/context/DentalSystemContext';
-import { CalendarIcon, Clock, User, UserPlus, Loader2, ChevronDown, ChevronUp, SlidersHorizontal, Stethoscope } from 'lucide-react';
+import { CalendarIcon, Clock, User, UserPlus, Loader2, ChevronDown, ChevronUp, SlidersHorizontal, Stethoscope, Layers, CheckCircle2 } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Checkbox } from '@/components/ui/checkbox';
 import { format } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { useAuth } from '@/context/AuthContext';
@@ -18,7 +20,12 @@ import { PacienteCombobox } from '@/components/pacientes/PacienteCombobox';
 import { useDentistas } from '@/hooks/useDentistas';
 import { useProcedimentos } from '@/hooks/useProcedimentos';
 import { useTratamentos } from '@/hooks/useTratamentos';
-import RegistrarAtendimentoModal from '@/components/prontuarios/RegistrarAtendimentoModal';
+import { useOrcamentos } from '@/hooks/useOrcamentos';
+import { useDocumentosClinicos } from '@/hooks/useDocumentosClinicos';
+import { useCentralDocumentosClinicos } from '@/hooks/useCentralDocumentosClinicos';
+import { calcularEstadosProcedimentosClinicos, isSessaoRealizada } from '@/utils/fichaClinicaEstadosEngine';
+import RegistrarAtendimentoModal, { type DadosCienciaPosAtendimento } from '@/components/prontuarios/RegistrarAtendimentoModal';
+import CentralDocumentoClinicoModal, { type ReferenciasClinicasDocumento } from '@/components/documentos-clinicos/CentralDocumentoClinicoModal';
 import { useBloqueios, encontrarBloqueio, toISODate } from '@/hooks/useBloqueios';
 import { Link } from 'react-router-dom';
 import { Calendar } from '@/components/ui/calendar';
@@ -52,7 +59,7 @@ interface ConsultaModalProps {
 }
 
 const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPatientId, editingConsulta, onSaved }: ConsultaModalProps) => {
-  const { pacientes, consultas, addConsulta, updateConsulta } = useDentalSystem();
+  const { pacientes, consultas, transacoes, addConsulta, updateConsulta } = useDentalSystem();
   const { user } = useAuth();
   const { dentistas } = useDentistas();
   const { bloqueios, addBloqueio, reload: reloadBloqueios } = useBloqueios();
@@ -66,11 +73,23 @@ const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPat
   const [isCalendarOpen, setIsCalendarOpen] = React.useState(false);
   const [mostrarOpcoesAdicionais, setMostrarOpcoesAdicionais] = React.useState(false);
 
-  // V4.5.0: Vínculo clínico opcional com plano / procedimento / etapa / sessão + Iniciar atendimento
+  // V4.5.0: Agendamento integrado em destaque — múltiplos procedimentos, tipo de sessão e atendimento unificado
+  type TipoSessaoAgenda = 'proxima_sessao' | 'sessao_planejada' | 'sessao_adicional' | 'retorno' | 'manutencao';
   const [vinculoProcId, setVinculoProcId] = React.useState<string>('nenhum');
+  const [vinculoProcsIds, setVinculoProcsIds] = React.useState<string[]>([]);
+  const [tipoSessaoAgenda, setTipoSessaoAgenda] = React.useState<TipoSessaoAgenda>('proxima_sessao');
+  const [sessaoPlanejadaSelecionadaId, setSessaoPlanejadaSelecionadaId] = React.useState<string>('');
   const [vinculoEtapaId, setVinculoEtapaId] = React.useState<string>('nenhuma');
   const [sessaoPrevistaNum, setSessaoPrevistaNum] = React.useState<string>('');
   const [atendimentoModalOpen, setAtendimentoModalOpen] = React.useState(false);
+  const [cienciaModalState, setCienciaModalState] = React.useState<{
+    open: boolean;
+    modeloCodigo?: string;
+    valores?: Record<string, string>;
+    refs?: ReferenciasClinicasDocumento;
+    procs?: Array<{ id: string; nome: string; dataRealizacao?: string; origem?: string }>;
+    dataIso?: string;
+  }>({ open: false });
 
 
   const horaInicialPadrao = (selectedTime || '09:00').substring(0, 5);
@@ -123,7 +142,7 @@ const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPat
           procedimento: editingConsulta.procedimento || editingConsulta.procedure || '',
           dentista: (editingConsulta.dentista || editingConsulta.dentist || '') === 'none' ? '' : (editingConsulta.dentista || editingConsulta.dentist || ''),
           pacienteId: editingConsulta.pacienteId || editingConsulta.paciente_id || initialPatientId || '',
-          observacoes: editingConsulta.observacoes || '',
+          observacoes: String(editingConsulta.observacoes || '').replace(/\s*\[V450_PROCS:[^\]]+\]/g, '').trim(),
           valor: editingConsulta.valor !== null && editingConsulta.valor !== undefined && !isNaN(Number(editingConsulta.valor)) ? Number(editingConsulta.valor) : undefined,
         });
       } else {
@@ -143,8 +162,20 @@ const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPat
       }
       setPeriodoSelecionado(null);
       setIsCalendarOpen(false);
-      setMostrarOpcoesAdicionais(Boolean(editingConsulta?.tratamentoProcedimentoId));
-      setVinculoProcId(editingConsulta?.tratamentoProcedimentoId || 'nenhum');
+      setMostrarOpcoesAdicionais(false);
+      const idPrincipal = editingConsulta?.tratamentoProcedimentoId || 'nenhum';
+      // Extrai múltiplos IDs se salvos anteriormente nas observações técnicas ou usa o principal
+      const obsRaw = String(editingConsulta?.observacoes || '');
+      const matchMulti = obsRaw.match(/\[V450_PROCS:([^\]]+)\]/);
+      const idsSalvos = matchMulti
+        ? matchMulti[1].split(',').map((s) => s.trim()).filter(Boolean)
+        : idPrincipal !== 'nenhum'
+          ? [idPrincipal]
+          : [];
+      setVinculoProcId(idPrincipal);
+      setVinculoProcsIds(idsSalvos);
+      setTipoSessaoAgenda('proxima_sessao');
+      setSessaoPlanejadaSelecionadaId('');
       setVinculoEtapaId(editingConsulta?.etapaId || 'nenhuma');
       setSessaoPrevistaNum(
         editingConsulta?.sessaoPrevistaNumero ? String(editingConsulta.sessaoPrevistaNumero) : ''
@@ -160,17 +191,100 @@ const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPat
   const { procedimentos: tratamentosPaciente } = useTratamentos(
     isOpen && pacienteSelecionadoId ? pacienteSelecionadoId : undefined
   );
-  const tratamentosAtivosPaciente = React.useMemo(
+  const { orcamentos: orcamentosPaciente } = useOrcamentos(
+    isOpen && pacienteSelecionadoId ? pacienteSelecionadoId : undefined
+  );
+  const { documentos: docsPaciente } = useDocumentosClinicos(
+    isOpen && pacienteSelecionadoId ? pacienteSelecionadoId : undefined
+  );
+  const { documentos: docsCentralPaciente } = useCentralDocumentosClinicos(
+    pacienteSelecionadoId || undefined,
+    isOpen && Boolean(pacienteSelecionadoId)
+  );
+
+  const estadosTratamentosPaciente = React.useMemo(
     () =>
-      (tratamentosPaciente || []).filter(
-        (t) => t.status !== 'cancelado' && t.status !== 'pre_existente'
-      ),
-    [tratamentosPaciente]
+      calcularEstadosProcedimentosClinicos({
+        procedimentos: tratamentosPaciente || [],
+        orcamentos: orcamentosPaciente || [],
+        contratos: (docsPaciente || []).filter((d) => d.tipo === 'contrato'),
+        transacoes: (transacoes || []).filter(
+          (t: any) => !pacienteSelecionadoId || !t?.pacienteId || t.pacienteId === pacienteSelecionadoId
+        ),
+        documentosCentral: docsCentralPaciente || [],
+      }),
+    [tratamentosPaciente, orcamentosPaciente, docsPaciente, transacoes, pacienteSelecionadoId, docsCentralPaciente]
   );
+
+  // Prioriza: (1) contratados/aprovados em andamento ou a realizar (inclusive quitados!), (2) sessões pendentes, (3) demais ativos
+  const tratamentosAtivosPaciente = React.useMemo(() => {
+    const elegiveis = (tratamentosPaciente || []).filter(
+      (t) => t.status !== 'cancelado' && t.status !== 'pre_existente'
+    );
+    const pesoPrioridade = (t: (typeof elegiveis)[number]) => {
+      const est = estadosTratamentosPaciente.get(t.id);
+      let score = 0;
+      if (est?.situacaoClinica === 'em_andamento') score += 50;
+      else if (est?.situacaoClinica === 'a_realizar') score += 45;
+      else if (est?.situacaoClinica === 'planejado') score += 20;
+      else if (est?.situacaoClinica === 'concluido') score -= 30;
+      if (est?.situacaoComercial === 'contratado') score += 30;
+      else if (est?.situacaoComercial === 'contrato_aguardando_assinatura' || est?.situacaoComercial === 'aprovado_contrato_pendente') score += 25;
+      if (est?.situacaoFinanceira === 'quitado' && est?.situacaoClinica !== 'concluido') score += 15;
+      if ((est?.sessoesPlanejadasQtd || 0) > 0) score += 10;
+      return score;
+    };
+    return [...elegiveis].sort((a, b) => pesoPrioridade(b) - pesoPrioridade(a));
+  }, [tratamentosPaciente, estadosTratamentosPaciente]);
+
   const procVinculadoObj = React.useMemo(
-    () => tratamentosAtivosPaciente.find((t) => t.id === vinculoProcId) || null,
-    [tratamentosAtivosPaciente, vinculoProcId]
+    () =>
+      tratamentosAtivosPaciente.find((t) => t.id === (vinculoProcsIds[0] || vinculoProcId)) || null,
+    [tratamentosAtivosPaciente, vinculoProcsIds, vinculoProcId]
   );
+
+  const atualizarResumoProcedimentoAgenda = (
+    idsSelecionados: string[],
+    tipoSess: TipoSessaoAgenda,
+    numSess?: string
+  ) => {
+    const procs = tratamentosAtivosPaciente.filter((t) => idsSelecionados.includes(t.id));
+    if (procs.length === 0) return;
+    const labelTipo: Record<TipoSessaoAgenda, string> = {
+      proxima_sessao: numSess ? `Sessão ${numSess}` : 'Próxima sessão',
+      sessao_planejada: numSess ? `Sessão planejada ${numSess}` : 'Sessão planejada',
+      sessao_adicional: numSess ? `Sessão adicional ${numSess}` : 'Sessão adicional',
+      retorno: 'Retorno',
+      manutencao: 'Manutenção',
+    };
+    const texto =
+      procs.length === 1
+        ? `${procs[0].procedimento_nome} — ${labelTipo[tipoSess]}`
+        : `${procs.map((p) => p.procedimento_nome).join(' + ')} (${labelTipo[tipoSess]})`;
+    form.setValue('procedimento', texto, { shouldDirty: true, shouldValidate: true });
+  };
+
+  const toggleTratamentoNoAgendamento = (proc: (typeof tratamentosAtivosPaciente)[number]) => {
+    setVinculoProcsIds((prev) => {
+      const existe = prev.includes(proc.id);
+      const next = existe ? prev.filter((id) => id !== proc.id) : [...prev, proc.id];
+      const principal = next[0] || 'nenhum';
+      setVinculoProcId(principal);
+      setVinculoEtapaId('nenhuma');
+      setSessaoPlanejadaSelecionadaId('');
+
+      if (next.length > 0) {
+        const firstObj = tratamentosAtivosPaciente.find((t) => t.id === next[0]);
+        const realizadas = (firstObj?.sessoes || []).filter(isSessaoRealizada).length;
+        const proxNum = String(realizadas + 1);
+        setSessaoPrevistaNum(proxNum);
+        atualizarResumoProcedimentoAgenda(next, tipoSessaoAgenda, proxNum);
+      } else {
+        setSessaoPrevistaNum('');
+      }
+      return next;
+    });
+  };
 
   const handleHoraInicioChange = (novoInicio: string) => {
     form.setValue('hora', novoInicio, { shouldValidate: true, shouldDirty: true });
@@ -281,6 +395,12 @@ const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPat
 
     try {
       setIsLoading(true);
+      const obsLimpa = String(data.observacoes || '').replace(/\s*\[V450_PROCS:[^\]]+\]/g, '').trim();
+      const obsComMulti =
+        vinculoProcsIds.length > 1
+          ? `${obsLimpa ? `${obsLimpa}\n` : ''}[V450_PROCS:${vinculoProcsIds.join(',')}]`
+          : obsLimpa;
+
       const consultaData = {
         pacienteId: data.pacienteId,
         pacienteNome: pacienteNome || '',
@@ -290,11 +410,11 @@ const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPat
         procedimento: data.procedimento,
         status: data.status,
         dentista: data.dentista === 'none' ? '' : (data.dentista || ''),
-        observacoes: data.observacoes || '',
+        observacoes: obsComMulti,
         valor: data.valor ?? undefined,
         confirmacaoStatus: 'pendente' as const,
         orcamentoId: procVinculadoObj?.orcamento_id || editingConsulta?.orcamentoId || undefined,
-        tratamentoProcedimentoId: vinculoProcId !== 'nenhum' ? vinculoProcId : undefined,
+        tratamentoProcedimentoId: vinculoProcsIds[0] || (vinculoProcId !== 'nenhum' ? vinculoProcId : undefined),
         etapaId: vinculoEtapaId !== 'nenhuma' ? vinculoEtapaId : undefined,
         sessaoPrevistaNumero: sessaoPrevistaNum ? Number(sessaoPrevistaNum) || undefined : undefined,
       };
@@ -455,6 +575,174 @@ const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPat
                     </FormItem>
                   )}
                 />
+
+                {/* 1B. AGENDAMENTO INTEGRADO EM DESTAQUE — Tratamentos Contratados e Sessões (V4.5.0 Seção 2) */}
+                {pacienteSelecionadoId && tratamentosAtivosPaciente.length > 0 && (
+                  <div
+                    data-testid="bloco-tratamentos-agendamento-destaque"
+                    className="rounded-xl border border-emerald-500/35 bg-emerald-500/[0.06] p-3 space-y-2.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="text-xs font-bold text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5">
+                        <Layers className="h-3.5 w-3.5 shrink-0" />
+                        Tratamentos do paciente ({tratamentosAtivosPaciente.length})
+                      </span>
+                      <span className="text-[11px] text-muted-foreground">
+                        Opcional • marque 1 ou mais procedimentos (ou agende avulso abaixo)
+                      </span>
+                    </div>
+
+                    <div className="space-y-1.5 max-h-52 overflow-y-auto pr-0.5">
+                      {tratamentosAtivosPaciente.map((t) => {
+                        const est = estadosTratamentosPaciente.get(t.id);
+                        const marcado = vinculoProcsIds.includes(t.id);
+                        const sessReal = est?.sessoesRealizadasQtd || 0;
+                        const sessPlan = est?.sessoesPlanejadasQtd || 0;
+                        return (
+                          <label
+                            key={t.id}
+                            data-testid={`agenda-tratamento-item-${t.id}`}
+                            className={`flex items-start gap-2.5 rounded-lg border p-2.5 cursor-pointer transition-colors ${
+                              marcado
+                                ? 'border-emerald-500 bg-emerald-500/12'
+                                : 'border-border/80 bg-background hover:border-emerald-500/40'
+                            }`}
+                          >
+                            <Checkbox
+                              checked={marcado}
+                              onCheckedChange={() => toggleTratamentoNoAgendamento(t)}
+                              className="mt-0.5 shrink-0"
+                            />
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-xs font-semibold text-foreground leading-snug">
+                                  {t.procedimento_nome}
+                                </span>
+                                {est && (
+                                  <Badge variant="outline" className="text-[10px] px-1.5 py-0">
+                                    {est.labelClinica}
+                                  </Badge>
+                                )}
+                                {est?.situacaoComercial === 'contratado' && (
+                                  <Badge className="text-[10px] px-1.5 py-0 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                                    Contratado
+                                  </Badge>
+                                )}
+                                {est?.situacaoFinanceira === 'quitado' && est?.situacaoClinica !== 'concluido' && (
+                                  <Badge variant="secondary" className="text-[10px] px-1.5 py-0">
+                                    Quitado
+                                  </Badge>
+                                )}
+                              </div>
+                              <p className="text-[11px] text-muted-foreground">
+                                {sessReal} {sessReal === 1 ? 'sessão realizada' : 'sessões realizadas'}
+                                {t.sessoes_estimadas ? ` (est. ${t.sessoes_estimadas})` : ''}
+                                {sessPlan > 0 ? ` • ${sessPlan} planejada(s)` : ''}
+                                {t.plano_titulo ? ` • ${t.plano_titulo}` : ''}
+                              </p>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+
+                    {/* Opções de sessão quando 1 ou mais tratamentos forem marcados */}
+                    {vinculoProcsIds.length > 0 && (
+                      <div className="pt-2 border-t border-emerald-500/25 space-y-2">
+                        <div className="flex flex-wrap gap-1.5" data-testid="seletor-tipo-sessao-agenda">
+                          {(
+                            [
+                              { id: 'proxima_sessao', label: 'Próxima sessão' },
+                              { id: 'sessao_planejada', label: 'Sessão planejada' },
+                              { id: 'sessao_adicional', label: 'Sessão adicional' },
+                              { id: 'retorno', label: 'Retorno' },
+                              { id: 'manutencao', label: 'Manutenção' },
+                            ] as const
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => {
+                                setTipoSessaoAgenda(opt.id);
+                                atualizarResumoProcedimentoAgenda(vinculoProcsIds, opt.id, sessaoPrevistaNum);
+                              }}
+                              className={`h-7 min-h-0 px-2.5 rounded-full text-[11px] font-semibold border transition-colors ${
+                                tipoSessaoAgenda === opt.id
+                                  ? 'bg-emerald-600 text-white border-emerald-600'
+                                  : 'bg-background text-foreground border-border hover:border-emerald-500/50'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {tipoSessaoAgenda === 'sessao_planejada' && procVinculadoObj && (
+                            <Select
+                              value={sessaoPlanejadaSelecionadaId || 'nenhuma'}
+                              onValueChange={(sid) => {
+                                setSessaoPlanejadaSelecionadaId(sid === 'nenhuma' ? '' : sid);
+                                const sp = (procVinculadoObj.sessoes || []).find((s) => s.id === sid);
+                                if (sp) {
+                                  const numStr = String(sp.numero_sessao);
+                                  setSessaoPrevistaNum(numStr);
+                                  atualizarResumoProcedimentoAgenda(vinculoProcsIds, 'sessao_planejada', numStr);
+                                }
+                              }}
+                            >
+                              <SelectTrigger className="h-8 text-xs bg-background">
+                                <SelectValue placeholder="Escolher sessão planejada..." />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="nenhuma" className="text-xs">Nova / sem pré-cadastro</SelectItem>
+                                {(procVinculadoObj.sessoes || [])
+                                  .filter((s) => s.status === 'prevista' || s.status === 'agendada')
+                                  .map((s) => (
+                                    <SelectItem key={s.id} value={s.id} className="text-xs">
+                                      Sessão #{s.numero_sessao} — {s.nome_objetivo}
+                                    </SelectItem>
+                                  ))}
+                              </SelectContent>
+                            </Select>
+                          )}
+
+                          {procVinculadoObj?.etapas && procVinculadoObj.etapas.length > 0 && (
+                            <Select value={vinculoEtapaId} onValueChange={setVinculoEtapaId}>
+                              <SelectTrigger className="h-8 text-xs bg-background">
+                                <SelectValue placeholder="Etapa prevista (opcional)" />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="nenhuma" className="text-xs">Etapa livre / todas</SelectItem>
+                                {procVinculadoObj.etapas.map((et) => (
+                                  <SelectItem key={et.id} value={et.id} className="text-xs">
+                                    {et.ordem}. {et.titulo}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          )}
+
+                          <Input
+                            type="number"
+                            min={1}
+                            value={sessaoPrevistaNum}
+                            onChange={(e) => {
+                              setSessaoPrevistaNum(e.target.value);
+                              atualizarResumoProcedimentoAgenda(vinculoProcsIds, tipoSessaoAgenda, e.target.value);
+                            }}
+                            placeholder="Sessão nº (sem limite fixo)"
+                            className="h-8 text-xs bg-background"
+                          />
+                        </div>
+
+                        <p className="text-[10px] text-muted-foreground">
+                          Agendar esta sessão não a marca como realizada nem gera cobrança financeira.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* 2. Procedimento */}
                 <FormField
@@ -762,66 +1050,6 @@ const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPat
                         </Select>
                       </div>
 
-                      {tratamentosAtivosPaciente.length > 0 && (
-                        <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 p-2.5 space-y-2">
-                          <label className="text-xs font-semibold text-emerald-800 dark:text-emerald-300 block">
-                            Vínculo com plano de tratamento (opcional)
-                          </label>
-                          <Select
-                            value={vinculoProcId}
-                            onValueChange={(val) => {
-                              setVinculoProcId(val);
-                              setVinculoEtapaId('nenhuma');
-                              const chosen = tratamentosAtivosPaciente.find((t) => t.id === val);
-                              if (chosen && !form.getValues('procedimento')) {
-                                form.setValue('procedimento', chosen.procedimento_nome, { shouldDirty: true });
-                              }
-                            }}
-                          >
-                            <SelectTrigger className="h-9 text-xs bg-background" data-testid="select-consulta-vinculo-proc">
-                              <SelectValue placeholder="Sem vínculo com plano" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="nenhum" className="text-xs">Sem vínculo com plano</SelectItem>
-                              {tratamentosAtivosPaciente.map((t) => (
-                                <SelectItem key={t.id} value={t.id} className="text-xs">
-                                  {t.procedimento_nome}
-                                  {t.plano_titulo ? ` (${t.plano_titulo})` : ''}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-
-                          {procVinculadoObj && (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                              {procVinculadoObj.etapas && procVinculadoObj.etapas.length > 0 && (
-                                <Select value={vinculoEtapaId} onValueChange={setVinculoEtapaId}>
-                                  <SelectTrigger className="h-8 text-xs bg-background">
-                                    <SelectValue placeholder="Etapa prevista (opcional)" />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    <SelectItem value="nenhuma" className="text-xs">Todas / etapa livre</SelectItem>
-                                    {procVinculadoObj.etapas.map((et) => (
-                                      <SelectItem key={et.id} value={et.id} className="text-xs">
-                                        {et.ordem}. {et.titulo}
-                                      </SelectItem>
-                                    ))}
-                                  </SelectContent>
-                                </Select>
-                              )}
-                              <Input
-                                type="number"
-                                min={1}
-                                value={sessaoPrevistaNum}
-                                onChange={(e) => setSessaoPrevistaNum(e.target.value)}
-                                placeholder="Sessão nº (ex: 2)"
-                                className="h-8 text-xs bg-background"
-                              />
-                            </div>
-                          )}
-                        </div>
-                      )}
-
                       <FormField
                         control={form.control}
                         name="observacoes"
@@ -882,12 +1110,48 @@ const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPat
           open={atendimentoModalOpen}
           onOpenChange={(v) => {
             setAtendimentoModalOpen(v);
-            if (!v) onClose();
+            if (!v && !cienciaModalState.open) onClose();
           }}
           patient={pacienteSelecionadoObj}
           consultaVinculada={editingConsulta}
           procedimentoPreSelecionado={procVinculadoObj}
+          procedimentosPreSelecionadosIds={vinculoProcsIds}
           etapaPreSelecionadaId={vinculoEtapaId !== 'nenhuma' ? vinculoEtapaId : null}
+          onAbrirCienciaSessao={(dados: DadosCienciaPosAtendimento) => {
+            setCienciaModalState({
+              open: true,
+              modeloCodigo: 'MOD-28',
+              dataIso: dados.procedimentosRealizados[0]?.dataRealizacao,
+              procs: dados.procedimentosRealizados,
+              valores: dados.valoresPrePreenchidos,
+              refs: {
+                prontuarioId: dados.prontuario.id,
+                sessaoId: dados.sessaoPrincipal?.id || dados.sessoesIds?.[0] || null,
+                sessoesIds: dados.sessoesIds || (dados.sessaoPrincipal?.id ? [dados.sessaoPrincipal.id] : []),
+                atendimentoGrupoId: dados.atendimentoGrupoId || null,
+                tratamentoProcedimentoId: dados.tratamentoProcedimentoId || null,
+                etapaId: dados.etapaId || null,
+                orcamentoId: dados.orcamentoId || null,
+                modalidadeCiencia: dados.modalidadeCiencia,
+              },
+            });
+          }}
+        />
+      )}
+
+      {cienciaModalState.open && pacienteSelecionadoObj && (
+        <CentralDocumentoClinicoModal
+          open={cienciaModalState.open}
+          onOpenChange={(v) => {
+            setCienciaModalState((prev) => ({ ...prev, open: v }));
+            if (!v) onClose();
+          }}
+          paciente={pacienteSelecionadoObj}
+          modeloPreSelecionadoCodigo={cienciaModalState.modeloCodigo}
+          valoresPrePreenchidos={cienciaModalState.valores}
+          referenciasClinicas={cienciaModalState.refs}
+          procedimentosPreSelecionados={cienciaModalState.procs}
+          dataProcedimentoInicial={cienciaModalState.dataIso}
         />
       )}
 

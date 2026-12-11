@@ -306,8 +306,10 @@ export const PainelPlanosTratamentoV450: React.FC<PainelPlanosTratamentoV450Prop
   const [justificativaIndisponivel, setJustificativaIndisponivel] = useState('');
   const [salvandoIndisponivel, setSalvandoIndisponivel] = useState(false);
 
-  // Modal: Conferência histórica controlada
+  // Modal: Conferência histórica controlada (individual ou em lote com confirmação explícita — Seção 4)
   const [historicoModalOpen, setHistoricoModalOpen] = useState(false);
+  const [orcsSelecionadosLote, setOrcsSelecionadosLote] = useState<string[]>([]);
+  const [sincronizandoLote, setSincronizandoLote] = useState(false);
 
   // Contratos oficiais do paciente
   const contratosPaciente = useMemo(
@@ -2453,45 +2455,126 @@ export const PainelPlanosTratamentoV450: React.FC<PainelPlanosTratamentoV450Prop
         </DialogContent>
       </Dialog>
 
-      {/* MODAL: CONFERÊNCIA HISTÓRICA CONTROLADA */}
-      <Dialog open={historicoModalOpen} onOpenChange={setHistoricoModalOpen}>
+      {/* MODAL: CONFERÊNCIA HISTÓRICA CONTROLADA (INDIVIDUAL OU EM LOTE — SEÇÃO 4) */}
+      <Dialog
+        open={historicoModalOpen}
+        onOpenChange={(o) => {
+          setHistoricoModalOpen(o);
+          if (!o) setOrcsSelecionadosLote([]);
+        }}
+      >
         <DialogContent mobileFullScreen className="max-w-2xl max-h-[88vh] overflow-y-auto" data-testid="modal-conferencia-historica-v450">
           <DialogHeader>
-            <DialogTitle>Conferência Controlada — Orçamentos Aprovados</DialogTitle>
+            <DialogTitle>Sincronização Segura — Orçamentos Aprovados</DialogTitle>
             <DialogDescription>
-              Auditoria somente leitura. Orçamentos antigos só são vinculados à Ficha Clínica mediante confirmação explícita.
+              Novas aprovações sincronizam automaticamente via trigger oficial. Registros aprovados anteriormente exigem sua conferência individual ou em lote, sem duplicar procedimentos nem alterar valores financeiros ou documentos assinados.
             </DialogDescription>
           </DialogHeader>
+
+          {orcamentosPendentesSync.length > 0 && (
+            <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={
+                    orcamentosPendentesSync.length > 0 &&
+                    orcamentosPendentesSync.every((p) => orcsSelecionadosLote.includes(p.orcamentoId))
+                  }
+                  onChange={(e) => {
+                    if (e.target.checked) {
+                      setOrcsSelecionadosLote(orcamentosPendentesSync.map((p) => p.orcamentoId));
+                    } else {
+                      setOrcsSelecionadosLote([]);
+                    }
+                  }}
+                  className="h-4 w-4 accent-primary"
+                />
+                <span>Selecionar todos os pendentes ({orcamentosPendentesSync.length})</span>
+              </label>
+
+              <Button
+                type="button"
+                size="sm"
+                disabled={sincronizandoLote || isSyncing || orcsSelecionadosLote.length === 0}
+                onClick={async () => {
+                  const ok = window.confirm(
+                    `Confirmar sincronização segura de ${orcsSelecionadosLote.length} orçamento(s) aprovado(s) para a Ficha Clínica? Valores financeiros e contratos assinados não serão alterados.`
+                  );
+                  if (!ok) return;
+                  setSincronizandoLote(true);
+                  try {
+                    for (const oid of orcsSelecionadosLote) {
+                      await sincronizarOrcamento(oid);
+                    }
+                    setOrcsSelecionadosLote([]);
+                  } finally {
+                    setSincronizandoLote(false);
+                  }
+                }}
+                className="h-8 min-h-0 text-xs font-semibold"
+                data-testid="btn-sincronizar-lote-confirmado"
+              >
+                {sincronizandoLote && <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />}
+                Sincronizar selecionados ({orcsSelecionadosLote.length})
+              </Button>
+            </div>
+          )}
+
           <div className="space-y-3 py-1">
-            {previaHistorica.map((item) => (
-              <div key={item.orcamentoId} className="rounded-xl border border-border p-3 space-y-2 text-xs">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <span className="font-semibold">{item.orcamentoTitulo}</span>
-                  <Badge variant={item.itensPendentesVinculo === 0 ? 'secondary' : 'outline'}>
-                    {item.itensPendentesVinculo === 0
-                      ? 'Já vinculado à Ficha'
-                      : `Situação a revisar (${item.itensPendentesVinculo} pendente(s))`}
-                  </Badge>
+            {previaHistorica.map((item) => {
+              const pendente = item.itensPendentesVinculo > 0;
+              const selecionado = orcsSelecionadosLote.includes(item.orcamentoId);
+              return (
+                <div key={item.orcamentoId} className="rounded-xl border border-border p-3 space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2 min-w-0">
+                      {pendente && (
+                        <input
+                          type="checkbox"
+                          checked={selecionado}
+                          onChange={() =>
+                            setOrcsSelecionadosLote((prev) =>
+                              prev.includes(item.orcamentoId)
+                                ? prev.filter((x) => x !== item.orcamentoId)
+                                : [...prev, item.orcamentoId]
+                            )
+                          }
+                          className="h-4 w-4 accent-primary shrink-0"
+                        />
+                      )}
+                      <span className="font-semibold truncate">{item.orcamentoTitulo}</span>
+                    </div>
+                    <Badge variant={!pendente ? 'secondary' : 'outline'}>
+                      {!pendente
+                        ? 'Já vinculado à Ficha'
+                        : `Pendente (${item.itensPendentesVinculo} item(ns))`}
+                    </Badge>
+                  </div>
+                  <p className="text-muted-foreground">
+                    Itens contratados:{' '}
+                    {item.itensContratados.map((i) => `${i.nome} (${i.quantidade}x)`).join(' • ') || 'Nenhum item clínico'}
+                  </p>
+                  {item.possiveisDuplicidades.length > 0 && (
+                    <p className="text-amber-700 dark:text-amber-300">
+                      ⚠ {item.possiveisDuplicidades.join(' ')}
+                    </p>
+                  )}
+                  {pendente && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-7 min-h-0 text-xs"
+                      disabled={isSyncing || sincronizandoLote}
+                      onClick={() => sincronizarOrcamento(item.orcamentoId)}
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5 mr-1 text-emerald-600" />
+                      Sincronizar apenas este orçamento
+                    </Button>
+                  )}
                 </div>
-                <p className="text-muted-foreground">
-                  Itens contratados:{' '}
-                  {item.itensContratados.map((i) => `${i.nome} (${i.quantidade}x)`).join(' • ') || 'Nenhum item clínico'}
-                </p>
-                {item.itensPendentesVinculo > 0 && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="h-7 min-h-0 text-xs"
-                    disabled={isSyncing}
-                    onClick={() => sincronizarOrcamento(item.orcamentoId)}
-                  >
-                    <CheckCircle2 className="h-3.5 w-3.5 mr-1 text-emerald-600" />
-                    Confirmar vinculação deste orçamento
-                  </Button>
-                )}
-              </div>
-            ))}
+              );
+            })}
           </div>
         </DialogContent>
       </Dialog>
