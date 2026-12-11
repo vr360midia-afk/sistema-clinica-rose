@@ -13,6 +13,8 @@ interface DictationTextareaProps {
   placeholder?: string;
   rows?: number;
   className?: string;
+  /** Política estrita de privacidade clínica (Seção 8): transcrição externa bloqueada por padrão. */
+  allowExternalTranscription?: boolean;
 }
 
 const MAX_SECONDS = 120;
@@ -27,6 +29,7 @@ export const DictationTextarea: React.FC<DictationTextareaProps> = ({
   placeholder,
   rows = 3,
   className,
+  allowExternalTranscription = false,
 }) => {
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
@@ -119,6 +122,13 @@ export const DictationTextarea: React.FC<DictationTextareaProps> = ({
   }, [value, onChange, stopRecording]);
 
   const toggle = () => {
+    if (!allowExternalTranscription) {
+      toast.info('Transcrição remota de áudio desativada por privacidade clínica (LGPD)', {
+        description:
+          'Para proteger dados sensíveis do prontuário, o envio de voz a servidores externos permanece bloqueado. Utilize a digitação manual ou o Preenchimento Clínico Inteligente por texto.',
+      });
+      return;
+    }
     if (transcribing) return;
     if (recording) stopRecording();
     else startRecording();
