@@ -595,7 +595,183 @@ Conteúdo da segunda página com **negrito**, *itálico* e __sublinhado__.`;
     assert(Number(redCampos) >= 85 && Number(redCliques) >= 50 && Number(redTempo) >= 75, 'Benchmark abaixo da meta');
   });
 
-  console.log(`\nRESUMO 18 TESTES OBRIGATÓRIOS V5.2: ${passed}/${passed + failed} APROVADOS | ${failed} FALHA(S)`);
+  // 19. Item 7 — Detecção de 8 estruturas criptográficas distintas de PDFs assinados com ZERO bytes alterados
+  await test('19. PDFs assinados (PKCS#7, PAdES/CAdES, #XX hex, RFC3161 DocTimeStamp, DocMDP, PAdES-LTV DSS, AcroForm e ObjStm) são bloqueados sem alterar 1 byte', async () => {
+    const crypto = require('crypto');
+    const zlib = require('zlib');
+    const sha256 = (u8) => crypto.createHash('sha256').update(Buffer.from(u8)).digest('hex');
+
+    const objStmCompressed = zlib.deflateSync(
+      Buffer.from('10 0 << /Type /Sig /Filter /Adobe.PPKLite /SubFilter /ETSI.CAdES.detached /ByteRange [0 100 200 300] >>')
+    );
+    const pdfObjStmPrefix = Buffer.from('%PDF-1.7\n1 0 obj << /Type /ObjStm /Filter /FlateDecode /N 1 /First 5 >> stream\n', 'latin1');
+    const pdfObjStmSuffix = Buffer.from('\nendstream\nendobj\n%%EOF', 'latin1');
+    const pdfObjStmBytes = new Uint8Array(Buffer.concat([pdfObjStmPrefix, objStmCompressed, pdfObjStmSuffix]));
+
+    const casosAssinados = [
+      {
+        nome: 'PKCS#7 Detached',
+        bytes: new Uint8Array(Buffer.from('%PDF-1.7\n<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /ByteRange [0 100 500 200] /Contents <308205A0AABBCCDD11223344556677889900AABB> >>\n%%EOF', 'latin1')),
+      },
+      {
+        nome: 'PAdES / ETSI.CAdES.detached (ICP-Brasil)',
+        bytes: new Uint8Array(Buffer.from('%PDF-1.7\n<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /ETSI.CAdES.detached /ByteRange [0 200 900 400] >>\n%%EOF', 'latin1')),
+      },
+      {
+        nome: 'Nome PDF com escape hexadecimal #2E',
+        bytes: new Uint8Array(Buffer.from('%PDF-1.7\n<< /Type /Sig /SubFilter /ETSI#2ECAdES#2Edetached /ByteRange [0 10 20 30] >>\n%%EOF', 'latin1')),
+      },
+      {
+        nome: 'Carimbo de Tempo RFC 3161 (/DocTimeStamp)',
+        bytes: new Uint8Array(Buffer.from('%PDF-1.7\n<< /Type /DocTimeStamp /Filter /Adobe.PPKLite /SubFilter /ETSI.RFC3161 /ByteRange [0 120 300 450] >>\n%%EOF', 'latin1')),
+      },
+      {
+        nome: 'Certificação /DocMDP + /Perms (Safeweb/Adobe)',
+        bytes: new Uint8Array(Buffer.from('%PDF-1.7\n<< /Perms << /DocMDP 5 0 R >> /TransformMethod /DocMDP /P 2 >>\n%%EOF', 'latin1')),
+      },
+      {
+        nome: 'PAdES-LTV (/DSS + /VRI + /Certs)',
+        bytes: new Uint8Array(Buffer.from('%PDF-1.7\n<< /DSS << /VRI << /ABC123 9 0 R >> /Certs [10 0 R] /OCSPs [11 0 R] >> >>\n%%EOF', 'latin1')),
+      },
+      {
+        nome: 'AcroForm /SigFlags 3 + /FT /Sig /V + literal /Contents (...)',
+        bytes: new Uint8Array(Buffer.from('%PDF-1.7\n<< /AcroForm << /SigFlags 3 >> >>\n<< /FT /Sig /T (Assinatura1) /V 8 0 R >>\n<< /Type /Sig /Contents (RAW_PKCS7_BINARY_SIGNATURE_BYTES_123456) >>\n%%EOF', 'latin1')),
+      },
+      {
+        nome: 'Object Stream comprimido FlateDecode (/ObjStm)',
+        bytes: pdfObjStmBytes,
+      },
+    ];
+
+    for (const caso of casosAssinados) {
+      const hashAntes = sha256(caso.bytes);
+      const det = await imp.detectarAssinaturaDigitalEmPdfProfunda(caso.bytes);
+      const hashDepois = sha256(caso.bytes);
+      assert(det.assinadoDigitalmente === true, `Estrutura "${caso.nome}" deveria ser detectada como assinada`);
+      assert(hashAntes === hashDepois, `Bytes do PDF "${caso.nome}" foram alterados durante detecção!`);
+    }
+
+    // PDF comum sem assinatura deve passar limpo
+    const pdfLimpo = new Uint8Array(Buffer.from('%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n%%EOF', 'latin1'));
+    const detLimpo = await imp.detectarAssinaturaDigitalEmPdfProfunda(pdfLimpo);
+    assert(detLimpo.assinadoDigitalmente === false, 'PDF comum sem assinatura não deveria gerar falso positivo');
+  });
+
+  // 20. Item 8 — Individualização clínica nos 7 TCLEs sem tornar obrigatórios campos clínicos em documentos simples
+  await test('20. Os 7 TCLEs preservam individualização clínica (com alerta quando prontuário vazio) e documentos simples exigem 0 campos clínicos', () => {
+    const tcles = central.BIBLIOTECA_INICIAL_CENTRAL_V440.filter((m) => m.grupo === 'consentimento_previo');
+    assert(tcles.length === 7, `Esperado 7 TCLEs na biblioteca, encontrado ${tcles.length}`);
+    for (const tcle of tcles) {
+      const hidVazio = pers.hidratarContextoDocumentoClinico({
+        paciente: pacB,
+        prontuarios: [],
+        orcamentos: [],
+        tratamentos: [],
+        grupoDocumento: tcle.grupo,
+        camposModelo: tcle.camposVariaveis,
+      });
+      assert(
+        Array.isArray(hidVazio.alertasIndividualizacaoTcle) && hidVazio.alertasIndividualizacaoTcle.length >= 1,
+        `${tcle.codigoCatalogo} deveria alertar sobre individualização clínica quando prontuário está vazio`
+      );
+      assert(!hidVazio.valoresHidratados.diagnostico, `${tcle.codigoCatalogo} nunca pode inventar diagnóstico`);
+      assert(!hidVazio.valoresHidratados.regiao_tratada, `${tcle.codigoCatalogo} nunca pode inventar elementos dentários`);
+    }
+
+    // Documentos simples (declaração / autorização / em branco) NÃO exigem campos clínicos nem disparam alertas clínicos
+    for (const starter of pers.STARTERS_DOCUMENTOS_PERSONALIZAVEIS) {
+      const hidSimples = pers.hidratarContextoDocumentoClinico({
+        paciente: pacB,
+        prontuarios: [],
+        grupoDocumento: starter.grupo,
+        camposModelo: [],
+      });
+      assert(hidSimples.alertasIndividualizacaoTcle.length === 0, `Starter ${starter.id} não deve exigir/alertar individualização de TCLE`);
+    }
+  });
+
+  // 21. Item 9 — Diferenciação rigorosa entre procedimentos PROPOSTOS, APROVADOS e EFETIVAMENTE REALIZADOS
+  await test('21. Separação estrita entre procedimentos PROPOSTOS, APROVADOS e EFETIVAMENTE REALIZADOS sem mistura entre estágios', () => {
+    const modTcle = central.BIBLIOTECA_INICIAL_CENTRAL_V440.find((m) => m.codigoCatalogo === 'MOD-04');
+    const modPos = central.BIBLIOTECA_INICIAL_CENTRAL_V440.find((m) => m.codigoCatalogo === 'MOD-10');
+    const contextoMisto = {
+      paciente: pacA,
+      orcamentos: [
+        {
+          id: 'orc-prop-1',
+          pacienteId: pacA.id,
+          status: 'enviado',
+          titulo: 'Proposta Estética Inicial',
+          criadoEm: new Date().toISOString(),
+          itens: [{ nome: 'Facetas em Porcelana (Proposto)' }],
+        },
+        {
+          id: 'orc-aprov-1',
+          pacienteId: pacA.id,
+          status: 'aprovado',
+          titulo: 'Plano Aprovado Clareamento',
+          criadoEm: new Date().toISOString(),
+          itens: [{ nome: 'Clareamento Dental Supervisionado (Aprovado)' }],
+        },
+      ],
+      prontuarios: [
+        {
+          id: 'pront-real-1',
+          pacienteId: pacA.id,
+          data: new Date(),
+          queixaPrincipal: 'Revisão',
+          historiaDoenca: '',
+          exameClinico: 'Normal',
+          diagnostico: 'Cálculo supragengival',
+          planoTratamento: 'Profilaxia',
+          procedimentosRealizados: ['Profilaxia e Raspagem (Realizado)'],
+        },
+      ],
+    };
+
+    // A. TCLE prévio: prioriza APROVADO, oferece PROPOSTO como opção separada, NÃO contamina com REALIZADO anterior
+    const hidTcle = pers.hidratarContextoDocumentoClinico({
+      ...contextoMisto,
+      grupoDocumento: modTcle.grupo,
+      camposModelo: modTcle.camposVariaveis,
+    });
+    assert(
+      hidTcle.resumoProcedimentosPorEstagio.propostos.includes('Facetas em Porcelana (Proposto)') &&
+        hidTcle.resumoProcedimentosPorEstagio.aprovados.includes('Clareamento Dental Supervisionado (Aprovado)') &&
+        hidTcle.resumoProcedimentosPorEstagio.realizados.includes('Profilaxia e Raspagem (Realizado)'),
+      'Resumo por estágio deve separar rigorosamente propostos, aprovados e realizados'
+    );
+    assert(
+      hidTcle.valoresHidratados.procedimento_proposto === 'Clareamento Dental Supervisionado (Aprovado)',
+      `TCLE deve priorizar procedimento APROVADO, obteve: ${hidTcle.valoresHidratados.procedimento_proposto}`
+    );
+    assert(hidTcle.origensPorCampo.procedimento_proposto === 'orcamento_aprovado', 'Origem deve ser orcamento_aprovado');
+    const opcoesTcle = hidTcle.opcoesMultiplasPorCampo.procedimento_proposto || [];
+    assert(
+      opcoesTcle.some((o) => o.estagioProcedimento === 'aprovado') &&
+        opcoesTcle.some((o) => o.estagioProcedimento === 'proposto') &&
+        !opcoesTcle.some((o) => o.estagioProcedimento === 'realizado'),
+      'Opções do TCLE devem distinguir aprovado vs proposto sem misturar procedimento realizado'
+    );
+
+    // B. Orientações Pós-Procedimento: puxa EXCLUSIVAMENTE EFETIVAMENTE REALIZADO (nunca proposto ou aprovado não executado!)
+    const hidPos = pers.hidratarContextoDocumentoClinico({
+      ...contextoMisto,
+      grupoDocumento: modPos.grupo,
+      camposModelo: modPos.camposVariaveis,
+    });
+    assert(
+      hidPos.valoresHidratados.procedimentos_realizados === 'Profilaxia e Raspagem (Realizado)',
+      `Pós-procedimento deve puxar EXCLUSIVAMENTE realizados, obteve: ${hidPos.valoresHidratados.procedimentos_realizados}`
+    );
+    assert(
+      !String(hidPos.valoresHidratados.procedimentos_realizados || '').includes('Proposto') &&
+        !String(hidPos.valoresHidratados.procedimentos_realizados || '').includes('Aprovado'),
+      'Pós-procedimento NUNCA pode listar procedimento proposto ou aprovado ainda não executado'
+    );
+  });
+
+  console.log(`\nRESUMO 21 TESTES CERTIFICAÇÃO V5.2: ${passed}/${passed + failed} APROVADOS | ${failed} FALHA(S)`);
   if (failed > 0) {
     console.error(JSON.stringify(failures, null, 2));
     process.exit(1);

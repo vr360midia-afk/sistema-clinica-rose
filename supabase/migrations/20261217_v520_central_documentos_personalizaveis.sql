@@ -86,7 +86,9 @@ BEGIN
         NEW.variaveis_preenchidas IS DISTINCT FROM OLD.variaveis_preenchidas OR
         NEW.texto_renderizado IS DISTINCT FROM OLD.texto_renderizado OR
         NEW.bloco_declaracao IS DISTINCT FROM OLD.bloco_declaracao OR
+        NEW.modo_criacao IS DISTINCT FROM OLD.modo_criacao OR
         NEW.config_visual IS DISTINCT FROM OLD.config_visual OR
+        NEW.origem_preenchimento IS DISTINCT FROM OLD.origem_preenchimento OR
         NEW.clinica_snapshot IS DISTINCT FROM OLD.clinica_snapshot OR
         NEW.paciente_snapshot IS DISTINCT FROM OLD.paciente_snapshot OR
         NEW.assinatura_profissional IS DISTINCT FROM OLD.assinatura_profissional OR

@@ -63,18 +63,18 @@ export const MAPA_ORIGEM_VISUAL: Record<OrigemDadoCampo, InfoOrigemVisual> = {
     badgeClass: 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border-emerald-500/30',
   },
   ficha_clinica: {
-    categoria: 'planejamento_clinico',
-    label: 'Planejamento clínico',
-    badgeClass: 'bg-violet-500/15 text-violet-800 dark:text-violet-300 border-violet-500/30',
+    categoria: 'prontuario',
+    label: 'Realizado (Ficha clínica)',
+    badgeClass: 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border-emerald-500/30',
   },
   planejamento: {
     categoria: 'planejamento_clinico',
-    label: 'Planejamento clínico',
-    badgeClass: 'bg-violet-500/15 text-violet-800 dark:text-violet-300 border-violet-500/30',
+    label: 'Proposto (Planejamento)',
+    badgeClass: 'bg-indigo-500/15 text-indigo-800 dark:text-indigo-300 border-indigo-500/30',
   },
   orcamento_aprovado: {
     categoria: 'planejamento_clinico',
-    label: 'Planejamento clínico',
+    label: 'Aprovado (Orçamento)',
     badgeClass: 'bg-violet-500/15 text-violet-800 dark:text-violet-300 border-violet-500/30',
   },
   procedimentos_vinculados: {
@@ -84,7 +84,7 @@ export const MAPA_ORIGEM_VISUAL: Record<OrigemDadoCampo, InfoOrigemVisual> = {
   },
   atendimento_atual: {
     categoria: 'prontuario',
-    label: 'Prontuário',
+    label: 'Realizado (Atendimento)',
     badgeClass: 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border-emerald-500/30',
   },
   sugestao_modelo: {
@@ -104,7 +104,14 @@ export interface OpcaoContextualCampo {
   valor: string;
   origem: OrigemDadoCampo;
   rotuloOrigem: string;
+  estagioProcedimento?: 'proposto' | 'aprovado' | 'realizado';
   detalhe?: string;
+}
+
+export interface ResumoProcedimentosPorEstagio {
+  propostos: string[];
+  aprovados: string[];
+  realizados: string[];
 }
 
 export interface ContextoClinicoPacienteInput {
@@ -132,6 +139,10 @@ export interface ResultadoHidratacaoContextual {
   camposAtualizados: string[];
   camposPreservadosManuais: string[];
   resumoFontesUtilizadas: string[];
+  /** Separação rigorosa de procedimentos por estágio clínico (propostos ≠ aprovados ≠ efetivamente realizados) */
+  resumoProcedimentosPorEstagio: ResumoProcedimentosPorEstagio;
+  /** Em TCLEs, indica campos de individualização clínica (ex.: diagnóstico, elementos) ainda sem registro no prontuário */
+  alertasIndividualizacaoTcle: string[];
 }
 
 function dedupOpcoes(opcoes: OpcaoContextualCampo[]): OpcaoContextualCampo[] {
@@ -201,26 +212,45 @@ export function hidratarContextoDocumentoClinico(
   const tratamentosPac = (input.tratamentos || []).filter(
     (t) => (!pacId || t.paciente_id === pacId) && t.status !== 'cancelado'
   );
-  const orcamentosAprovados = (input.orcamentos || [])
-    .filter((o) => (!pacId || o.pacienteId === pacId) && o.status === 'aprovado')
+  const orcamentosPac = (input.orcamentos || [])
+    .filter((o) => !pacId || o.pacienteId === pacId)
     .sort((a, b) => new Date(b.criadoEm).getTime() - new Date(a.criadoEm).getTime());
+
+  // Separação rigorosa de orçamentos: APROVADOS vs. PROPOSTOS (nunca misturar com rejeitados/cancelados)
+  const orcamentosAprovados = orcamentosPac.filter((o) => o.status === 'aprovado');
+  const orcamentosPropostos = orcamentosPac.filter(
+    (o) =>
+      o.status !== 'aprovado' &&
+      o.status !== 'rejeitado' &&
+      o.status !== 'cancelado' &&
+      o.status !== 'expirado'
+  );
 
   const consultasPac = (input.consultas || [])
     .filter((c) => (!pacId || c.pacienteId === pacId) && c.status !== 'cancelado')
     .sort((a, b) => new Date(b.data).getTime() - new Date(a.data).getTime());
 
   // -------------------------------------------------------------------------
-  // Coleta candidatos reais por tipo de dado (SEM NUNCA INVENTAR INFORMAÇÃO)
+  // Coleta candidatos reais por ESTÁGIO ESTRITO (SEM NUNCA INVENTAR OU MISTURAR)
+  //   1. EFETIVAMENTE REALIZADOS (Prontuário / Atendimento atual / Tratamentos executados)
+  //   2. APROVADOS (Orçamentos com status='aprovado' / Tratamentos aprovados em andamento)
+  //   3. PROPOSTOS (Orçamentos em rascunho/enviados/pendentes / Planejamento não aprovado / Agendados)
   // -------------------------------------------------------------------------
+  const nomesRealizadosSet = new Set<string>();
+  const nomesAprovadosSet = new Set<string>();
+  const nomesPropostosSet = new Set<string>();
+
   const candidatosRealizados: OpcaoContextualCampo[] = [];
   if (input.procedimentosPreSelecionados && input.procedimentosPreSelecionados.length > 0) {
     const nomes = input.procedimentosPreSelecionados.map((p) => p.nome.trim()).filter(Boolean);
     if (nomes.length > 0) {
+      nomes.forEach((n) => nomesRealizadosSet.add(n));
       candidatosRealizados.push({
         id: 'atend-pre-sel',
         valor: nomes.join(', '),
         origem: 'atendimento_atual',
-        rotuloOrigem: 'Atendimento atual',
+        rotuloOrigem: 'Efetivamente realizado (Atendimento atual)',
+        estagioProcedimento: 'realizado',
         detalhe: `${nomes.length} procedimento(s) selecionado(s)`,
       });
     }
@@ -229,11 +259,13 @@ export function hidratarContextoDocumentoClinico(
     if (Array.isArray(pr.procedimentosRealizados) && pr.procedimentosRealizados.length > 0) {
       const lista = pr.procedimentosRealizados.map((x) => String(x).trim()).filter(Boolean);
       if (lista.length > 0) {
+        lista.forEach((n) => nomesRealizadosSet.add(n));
         candidatosRealizados.push({
           id: `pront-proc-${pr.id}`,
           valor: lista.join(', '),
           origem: 'prontuario',
-          rotuloOrigem: 'Prontuário',
+          rotuloOrigem: 'Efetivamente realizado (Prontuário)',
+          estagioProcedimento: 'realizado',
           detalhe: pr.data ? new Date(pr.data).toLocaleDateString('pt-BR') : undefined,
         });
       }
@@ -243,11 +275,15 @@ export function hidratarContextoDocumentoClinico(
     (t) => t.status === 'concluido' || t.status === 'parcialmente_realizado' || (t.quantidade_realizada || 0) > 0
   );
   if (tratConcluidosOuParciais.length > 0) {
+    tratConcluidosOuParciais.forEach((t) => {
+      if (t.procedimento_nome?.trim()) nomesRealizadosSet.add(t.procedimento_nome.trim());
+    });
     candidatosRealizados.push({
       id: 'trat-realizados-todos',
       valor: tratConcluidosOuParciais.map((t) => t.procedimento_nome).join(', '),
       origem: 'ficha_clinica',
-      rotuloOrigem: 'Ficha clínica',
+      rotuloOrigem: 'Efetivamente realizado (Ficha clínica)',
+      estagioProcedimento: 'realizado',
       detalhe: `${tratConcluidosOuParciais.length} procedimento(s) executado(s)`,
     });
     for (const t of tratConcluidosOuParciais) {
@@ -255,62 +291,119 @@ export function hidratarContextoDocumentoClinico(
         id: `trat-real-${t.id}`,
         valor: t.procedimento_nome,
         origem: 'ficha_clinica',
-        rotuloOrigem: 'Ficha clínica',
+        rotuloOrigem: 'Efetivamente realizado (Ficha clínica)',
+        estagioProcedimento: 'realizado',
         detalhe: t.plano_titulo || undefined,
       });
     }
   }
 
-  const candidatosPlanejados: OpcaoContextualCampo[] = [];
+  // 2. APROVADOS — exclusivamente orçamentos com status='aprovado' ou tratamentos em execução vinculados a plano aprovado
+  const candidatosAprovados: OpcaoContextualCampo[] = [];
   for (const orc of orcamentosAprovados.slice(0, 3)) {
     const itensNomes = (orc.itens || []).map((i) => String(i.nome || '').trim()).filter(Boolean);
     if (itensNomes.length > 0) {
-      candidatosPlanejados.push({
+      itensNomes.forEach((n) => nomesAprovadosSet.add(n));
+      candidatosAprovados.push({
         id: `orc-aprov-${orc.id}`,
         valor: itensNomes.join(', '),
         origem: 'orcamento_aprovado',
-        rotuloOrigem: 'Orçamento aprovado',
+        rotuloOrigem: 'Procedimento aprovado (Orçamento)',
+        estagioProcedimento: 'aprovado',
         detalhe: orc.titulo || orc.identificador,
       });
     }
     for (const nomeItem of itensNomes) {
-      candidatosPlanejados.push({
+      candidatosAprovados.push({
         id: `orc-item-${orc.id}-${nomeItem}`,
         valor: nomeItem,
         origem: 'orcamento_aprovado',
-        rotuloOrigem: 'Orçamento aprovado',
+        rotuloOrigem: 'Procedimento aprovado (Orçamento)',
+        estagioProcedimento: 'aprovado',
         detalhe: orc.titulo,
       });
     }
   }
-  const tratPlanejados = tratamentosPac.filter(
-    (t) => t.status === 'nao_iniciado' || t.status === 'em_tratamento' || t.status === 'parcialmente_realizado'
+  const tratAprovadosEmPlano = tratamentosPac.filter(
+    (t) =>
+      (t.status === 'em_tratamento' || t.status === 'nao_iniciado') &&
+      Boolean((t as any).orcamento_id || (t as any).plano_id)
   );
-  if (tratPlanejados.length > 0) {
-    candidatosPlanejados.push({
-      id: 'trat-plan-todos',
-      valor: tratPlanejados.map((t) => t.procedimento_nome).join(', '),
-      origem: 'planejamento',
-      rotuloOrigem: 'Planejamento clínico',
-      detalhe: `${tratPlanejados.length} procedimento(s) em plano`,
+  if (tratAprovadosEmPlano.length > 0) {
+    tratAprovadosEmPlano.forEach((t) => {
+      if (t.procedimento_nome?.trim()) nomesAprovadosSet.add(t.procedimento_nome.trim());
     });
-    for (const t of tratPlanejados) {
-      candidatosPlanejados.push({
-        id: `trat-plan-${t.id}`,
+    candidatosAprovados.push({
+      id: 'trat-aprov-todos',
+      valor: tratAprovadosEmPlano.map((t) => t.procedimento_nome).join(', '),
+      origem: 'orcamento_aprovado',
+      rotuloOrigem: 'Procedimento aprovado (Plano vinculado)',
+      estagioProcedimento: 'aprovado',
+      detalhe: `${tratAprovadosEmPlano.length} procedimento(s) aprovado(s)`,
+    });
+  }
+
+  // 3. PROPOSTOS — orçamentos em proposta/enviados/rascunho, planejamento ainda não vinculado a orçamento aprovado, ou consultas agendadas
+  const candidatosPropostos: OpcaoContextualCampo[] = [];
+  for (const orc of orcamentosPropostos.slice(0, 3)) {
+    const itensNomes = (orc.itens || []).map((i) => String(i.nome || '').trim()).filter(Boolean);
+    if (itensNomes.length > 0) {
+      itensNomes.forEach((n) => nomesPropostosSet.add(n));
+      candidatosPropostos.push({
+        id: `orc-prop-${orc.id}`,
+        valor: itensNomes.join(', '),
+        origem: 'planejamento',
+        rotuloOrigem: 'Procedimento proposto (Orçamento em análise)',
+        estagioProcedimento: 'proposto',
+        detalhe: orc.titulo || orc.identificador,
+      });
+    }
+    for (const nomeItem of itensNomes) {
+      candidatosPropostos.push({
+        id: `orc-prop-item-${orc.id}-${nomeItem}`,
+        valor: nomeItem,
+        origem: 'planejamento',
+        rotuloOrigem: 'Procedimento proposto (Orçamento em análise)',
+        estagioProcedimento: 'proposto',
+        detalhe: orc.titulo,
+      });
+    }
+  }
+  const tratPropostos = tratamentosPac.filter(
+    (t) => t.status === 'nao_iniciado' && !(t as any).orcamento_id && !(t as any).plano_id
+  );
+  if (tratPropostos.length > 0) {
+    tratPropostos.forEach((t) => {
+      if (t.procedimento_nome?.trim()) nomesPropostosSet.add(t.procedimento_nome.trim());
+    });
+    candidatosPropostos.push({
+      id: 'trat-prop-todos',
+      valor: tratPropostos.map((t) => t.procedimento_nome).join(', '),
+      origem: 'planejamento',
+      rotuloOrigem: 'Procedimento proposto (Planejamento clínico)',
+      estagioProcedimento: 'proposto',
+      detalhe: `${tratPropostos.length} procedimento(s) proposto(s)`,
+    });
+    for (const t of tratPropostos) {
+      candidatosPropostos.push({
+        id: `trat-prop-${t.id}`,
         valor: t.procedimento_nome,
         origem: 'planejamento',
-        rotuloOrigem: 'Planejamento clínico',
+        rotuloOrigem: 'Procedimento proposto (Planejamento clínico)',
+        estagioProcedimento: 'proposto',
         detalhe: t.plano_titulo || undefined,
       });
     }
   }
   const consultaProxima = consultasPac.find((c) => c.status === 'agendado' || c.status === 'confirmado');
   if (consultaProxima?.procedimento?.trim()) {
-    candidatosPlanejados.push({
+    nomesPropostosSet.add(consultaProxima.procedimento.trim());
+    candidatosPropostos.push({
       id: `cons-prox-${consultaProxima.id}`,
       valor: consultaProxima.procedimento.trim(),
-      origem: 'atendimento_atual',
-      rotuloOrigem: 'Atendimento agendado',
+      origem: 'planejamento',
+      rotuloOrigem: 'Procedimento proposto (Atendimento agendado)',
+      estagioProcedimento: 'proposto',
       detalhe: consultaProxima.data ? new Date(consultaProxima.data).toLocaleDateString('pt-BR') : undefined,
     });
   }
@@ -385,19 +478,26 @@ export function hidratarContextoDocumentoClinico(
     const chave = campo.chave;
     const origemAuto = campo.origemAuto;
 
-    // 1. Dados de prontuário / planejamento / orçamento / anamnese
+    // 1. Dados de prontuário / planejamento / orçamento / anamnese (SEM MISTURAR ESTÁGIOS)
     if (origemAuto === 'procedimentos_realizados' || chave === 'procedimentos_realizados') {
+      // Estritamente EFETIVAMENTE REALIZADOS — nunca puxa orçamento proposto ou aprovado ainda não executado
       lista.push(...candidatosRealizados);
+    } else if (chave === 'procedimento_aprovado' || chave === 'tratamento_aprovado') {
+      // Estritamente APROVADOS
+      lista.push(...candidatosAprovados);
     } else if (
       origemAuto === 'procedimentos_planejados' ||
       chave === 'procedimento_proposto' ||
       chave === 'tratamento'
     ) {
       if (input.grupoDocumento === 'consentimento_previo') {
-        // Em TCLE prévio, prioriza estritamente procedimentos planejados/aprovados
-        lista.push(...candidatosPlanejados);
+        // Em TCLE prévio: prioriza APROVADOS e depois PROPOSTOS (ambos rotulados claramente; nunca puxa realizados antigos)
+        lista.push(...candidatosAprovados, ...candidatosPropostos);
+      } else if (input.grupoDocumento === 'orientacoes_pos' || input.grupoDocumento === 'termo_entrega') {
+        // Pós-procedimento / entrega: prioriza exclusivamente REALIZADOS
+        lista.push(...candidatosRealizados);
       } else {
-        lista.push(...candidatosPlanejados, ...candidatosRealizados);
+        lista.push(...candidatosAprovados, ...candidatosPropostos);
       }
     } else if (origemAuto === 'regiao_tratada' || chave === 'regiao_tratada' || chave === 'elementos_dentarios') {
       lista.push(...candidatosRegiao);
@@ -587,6 +687,27 @@ export function hidratarContextoDocumentoClinico(
     }
   }
 
+  const alertasIndividualizacaoTcle: string[] = [];
+  if (input.grupoDocumento === 'consentimento_previo') {
+    const temCampoDiagnostico = input.camposModelo.some((c) => c.chave === 'diagnostico');
+    const temCampoRegiao = input.camposModelo.some(
+      (c) => c.chave === 'regiao_tratada' || c.chave === 'elementos_dentarios'
+    );
+    if (temCampoDiagnostico && !String(valores.diagnostico || '').trim()) {
+      alertasIndividualizacaoTcle.push(
+        'Diagnóstico clínico individual não encontrado no prontuário — se aplicável ao caso, preencha manualmente para individualizar o TCLE (o sistema nunca inventa diagnósticos).'
+      );
+    }
+    if (
+      temCampoRegiao &&
+      !String(valores.regiao_tratada || valores.elementos_dentarios || '').trim()
+    ) {
+      alertasIndividualizacaoTcle.push(
+        'Região anatômica / elementos dentários não encontrados no prontuário — informe manualmente se aplicável ao procedimento consentido.'
+      );
+    }
+  }
+
   return {
     valoresHidratados: valores,
     origensPorCampo: origens,
@@ -594,6 +715,12 @@ export function hidratarContextoDocumentoClinico(
     camposAtualizados,
     camposPreservadosManuais,
     resumoFontesUtilizadas: Array.from(fontesUsadasSet),
+    resumoProcedimentosPorEstagio: {
+      propostos: Array.from(nomesPropostosSet),
+      aprovados: Array.from(nomesAprovadosSet),
+      realizados: Array.from(nomesRealizadosSet),
+    },
+    alertasIndividualizacaoTcle,
   };
 }
 

@@ -112,42 +112,209 @@ export function validarArquivoUploadDocumento(params: {
   return { valido: true, extensao: ext };
 }
 
-/**
- * Detecta se um PDF possui assinatura digital embutida (/ByteRange + /SubFilter /adbe.pkcs7 / ETSI.CAdES / /Type /Sig).
- * Regra obrigatória: NUNCA modificar PDFs previamente assinados digitalmente.
- */
-export function detectarAssinaturaDigitalEmPdf(buffer: ArrayBuffer | Uint8Array): {
-  assinadoDigitalmente: boolean;
-  motivo?: string;
-} {
-  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+function decodificarNomesPdfHex(texto: string): string {
+  // PDF Name objects permitem escape hexadecimal #XX (ex.: /ETSI#2ECAdES#2Edetached)
+  return texto.replace(/#([0-9a-fA-F]{2})/g, (_, hex) => {
+    const code = parseInt(hex, 16);
+    return code >= 32 && code <= 126 ? String.fromCharCode(code) : _;
+  });
+}
+
+function bytesParaLatin1(bytes: Uint8Array): string {
   let text = '';
   const step = 32768;
   for (let i = 0; i < bytes.length; i += step) {
     text += String.fromCharCode(...bytes.subarray(i, Math.min(bytes.length, i + step)));
   }
+  return text;
+}
+
+function inspecionarTextoEstruturasAssinaturaPdf(textoBruto: string): {
+  assinadoDigitalmente: boolean;
+  tipoDetectado?: string;
+  motivo?: string;
+} {
+  const text = decodificarNomesPdfHex(textoBruto);
 
   const temByteRange = /\/ByteRange\s*\[\s*\d+\s+\d+\s+\d+\s+\d+\s*\]/.test(text);
-  const temSubFilterSig =
-    /\/SubFilter\s*\/(?:adbe\.pkcs7\.(?:detached|sha1)|adbe\.x509\.rsa_sha1|ETSI\.CAdES\.detached|ETSI\.RFC3161)/i.test(
-      text
-    );
-  const temTypeSig = /\/Type\s*\/Sig\b/.test(text) && /\/Contents\s*<[0-9a-fA-F]{32,}>/.test(text);
+  const matchSubFilter = text.match(
+    /\/SubFilter\s*\/(adbe\.pkcs7\.(?:detached|sha1)|adbe\.x509\.rsa_sha1|ETSI\.CAdES\.detached|ETSI\.RFC3161)/i
+  );
+  const temTypeSig = /\/Type\s*\/Sig\b/.test(text);
+  const temDocTimeStamp = /\/Type\s*\/DocTimeStamp\b/i.test(text);
+  const temContentsHexOuBinario =
+    /\/Contents\s*<[0-9a-fA-F\s]{32,}>/.test(text) || /\/Contents\s*\([^)]{16,}\)/.test(text);
+  const temDocMdpOuFieldMdp =
+    /\/TransformMethod\s*\/(?:DocMDP|FieldMDP|UR3)\b/i.test(text) ||
+    (/\/Perms\s*<<[\s\S]{0,400}\/(?:DocMDP|UR3)\b/i.test(text));
+  const temPadesLtvDss =
+    /\/DSS\b/.test(text) && /\/(?:VRI|Certs|OCSPs|CRLs)\b/.test(text);
+  const matchSigFlags = text.match(/\/SigFlags\s+(\d+)/);
+  const sigFlagsTemAssinatura = matchSigFlags ? (parseInt(matchSigFlags[1], 10) & 1) === 1 : false;
+  const temCampoSigPreenchido =
+    /\/FT\s*\/Sig\b[\s\S]{0,600}\/V\s+(?:\d+\s+\d+\s+R|<<)/.test(text) ||
+    /\/V\s+(?:\d+\s+\d+\s+R|<<)[\s\S]{0,600}\/FT\s*\/Sig\b/.test(text);
 
-  if (temByteRange && (temSubFilterSig || temTypeSig)) {
+  if (temDocTimeStamp || (matchSubFilter && /ETSI\.RFC3161/i.test(matchSubFilter[1]))) {
     return {
       assinadoDigitalmente: true,
+      tipoDetectado: 'DOC_TIMESTAMP_RFC3161',
       motivo:
-        'PDF previamente assinado digitalmente detectado (/ByteRange + assinatura criptográfica). Por integridade documental, PDFs assinados não podem ser modificados.',
+        'PDF com carimbo de tempo criptográfico (PAdES-T / RFC 3161 /DocTimeStamp) detectado. Arquivos selados não podem ser modificados.',
     };
   }
 
-  if (temSubFilterSig) {
+  if (matchSubFilter) {
+    const sf = matchSubFilter[1];
+    const isCades = /ETSI\.CAdES/i.test(sf);
     return {
       assinadoDigitalmente: true,
-      motivo:
-        'PDF com certificado/assinatura digital embutida (PKCS#7 / CAdES). Não é permitido modificar arquivos previamente assinados.',
+      tipoDetectado: isCades ? 'PADES_CADES' : 'PKCS7_ADBE',
+      motivo: `PDF previamente assinado digitalmente detectado (/SubFilter /${sf}${temByteRange ? ' + /ByteRange' : ''}). Por integridade documental, PDFs assinados não podem ser modificados.`,
     };
+  }
+
+  if (temByteRange && (temTypeSig || temContentsHexOuBinario)) {
+    return {
+      assinadoDigitalmente: true,
+      tipoDetectado: 'BYTERANGE_CRYPTO_SIG',
+      motivo:
+        'PDF previamente assinado digitalmente detectado (/ByteRange + bloco criptográfico). Por integridade documental, PDFs assinados não podem ser modificados.',
+    };
+  }
+
+  if (temDocMdpOuFieldMdp) {
+    return {
+      assinadoDigitalmente: true,
+      tipoDetectado: 'CERTIFICATION_DOCMDP',
+      motivo:
+        'PDF com assinatura de certificação ou bloqueio de integridade (/DocMDP / /FieldMDP / /Perms) detectado. Não é permitido modificar arquivos certificados.',
+    };
+  }
+
+  if (temPadesLtvDss) {
+    return {
+      assinadoDigitalmente: true,
+      tipoDetectado: 'PADES_LTV_DSS',
+      motivo:
+        'PDF com validação de longo prazo PAdES-LTV (/DSS / /VRI / certificados embutidos) detectado. Por integridade documental, não pode ser modificado.',
+    };
+  }
+
+  if ((sigFlagsTemAssinatura && temCampoSigPreenchido) || (temTypeSig && temContentsHexOuBinario)) {
+    return {
+      assinadoDigitalmente: true,
+      tipoDetectado: 'ACROFORM_SIGNED_FIELD',
+      motivo:
+        'PDF com campo de assinatura digital preenchido (/AcroForm /SigFlags + /FT /Sig /V) detectado. Arquivos assinados não podem ser modificados.',
+    };
+  }
+
+  return { assinadoDigitalmente: false };
+}
+
+/**
+ * Detecta se um PDF possui assinatura digital embutida em múltiplas estruturas criptográficas:
+ * PKCS#7 (adbe.pkcs7.detached/sha1, x509), PAdES/CAdES (ETSI.CAdES.detached), ICP-Brasil,
+ * Carimbo de Tempo (RFC3161 / /DocTimeStamp), Certificação (/DocMDP / /FieldMDP / /Perms),
+ * PAdES-LTV (/DSS + /VRI|/Certs), e AcroForm assinado (/SigFlags + /FT /Sig /V), inclusive nomes #XX.
+ * Regra obrigatória: NUNCA modificar PDFs previamente assinados digitalmente (0 bytes alterados).
+ */
+export function detectarAssinaturaDigitalEmPdf(buffer: ArrayBuffer | Uint8Array): {
+  assinadoDigitalmente: boolean;
+  tipoDetectado?: string;
+  motivo?: string;
+} {
+  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  const text = bytesParaLatin1(bytes);
+  return inspecionarTextoEstruturasAssinaturaPdf(text);
+}
+
+async function inflarZlibStream(compressed: Uint8Array): Promise<Uint8Array | null> {
+  if (typeof DecompressionStream === 'undefined') return null;
+  for (const format of ['deflate', 'deflate-raw'] as const) {
+    try {
+      const ds = new DecompressionStream(format);
+      const writer = ds.writable.getWriter();
+      await writer.write(compressed as unknown as BufferSource);
+      await writer.close();
+      const reader = ds.readable.getReader();
+      const chunks: Uint8Array[] = [];
+      let totalLen = 0;
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (value) {
+          chunks.push(value);
+          totalLen += value.length;
+        }
+      }
+      const merged = new Uint8Array(totalLen);
+      let offset = 0;
+      for (const c of chunks) {
+        merged.set(c, offset);
+        offset += c.length;
+      }
+      return merged;
+    } catch {
+      // tenta próximo formato
+    }
+  }
+  return null;
+}
+
+/**
+ * Inspeção profunda assíncrona: além da varredura direta, descomprime Object Streams
+ * FlateDecode (/ObjStm) de PDFs 1.5+ para detectar assinaturas/certificações compactadas
+ * sem alterar um único byte do arquivo original.
+ */
+export async function detectarAssinaturaDigitalEmPdfProfunda(
+  buffer: ArrayBuffer | Uint8Array
+): Promise<{
+  assinadoDigitalmente: boolean;
+  tipoDetectado?: string;
+  motivo?: string;
+}> {
+  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  const direta = detectarAssinaturaDigitalEmPdf(bytes);
+  if (direta.assinadoDigitalmente) return direta;
+
+  const rawText = bytesParaLatin1(bytes);
+  if (!/\/ObjStm\b/.test(rawText) && !/\/FlateDecode\b/.test(rawText)) {
+    return { assinadoDigitalmente: false };
+  }
+
+  // Varre streams FlateDecode (limitado a até 24 streams de até 512 KB cada para segurança de memória)
+  const streamRegex = /<<[\s\S]{0,600}\/FlateDecode[\s\S]{0,400}>>\s*stream\r?\n/g;
+  let match: RegExpExecArray | null;
+  let inspecionados = 0;
+  let textoDescomprimido = '';
+
+  while ((match = streamRegex.exec(rawText)) !== null && inspecionados < 24) {
+    const startIdx = match.index + match[0].length;
+    const endIdx = rawText.indexOf('endstream', startIdx);
+    if (endIdx <= startIdx) continue;
+    let sliceEnd = endIdx;
+    while (sliceEnd > startIdx && (bytes[sliceEnd - 1] === 0x0a || bytes[sliceEnd - 1] === 0x0d)) {
+      sliceEnd--;
+    }
+    const len = sliceEnd - startIdx;
+    if (len <= 2 || len > 512 * 1024) continue;
+    inspecionados++;
+    const inflated = await inflarZlibStream(bytes.subarray(startIdx, sliceEnd));
+    if (inflated && inflated.length > 0) {
+      textoDescomprimido += '\n' + bytesParaLatin1(inflated);
+    }
+  }
+
+  if (textoDescomprimido) {
+    const det = inspecionarTextoEstruturasAssinaturaPdf(rawText + '\n' + textoDescomprimido);
+    if (det.assinadoDigitalmente) {
+      return {
+        ...det,
+        tipoDetectado: det.tipoDetectado ? `OBJSTM_${det.tipoDetectado}` : 'OBJSTM_COMPRESSED_SIG',
+      };
+    }
   }
 
   return { assinadoDigitalmente: false };
@@ -454,8 +621,8 @@ export async function importarArquivoParaDocumentoClinico(
     conteudo = extrairTextoEstruturadoDeDocumentXml(xml);
   } else if (ext === 'pdf') {
     formatoOrigem = 'pdf';
-    // Regra obrigatória: verificar se o PDF já possui assinatura digital e impedir modificação!
-    const detSig = detectarAssinaturaDigitalEmPdf(buf);
+    // Regra obrigatória: verificar se o PDF já possui assinatura digital (inclusive /ObjStm) e impedir modificação!
+    const detSig = await detectarAssinaturaDigitalEmPdfProfunda(buf);
     if (detSig.assinadoDigitalmente) {
       throw new Error(
         detSig.motivo ||
