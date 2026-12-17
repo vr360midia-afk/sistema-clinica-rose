@@ -1,5 +1,6 @@
 
-import React, { useState } from 'react';
+import React, { lazy, Suspense, useState } from 'react';
+const CentralDocumentoClinicoModal = lazy(() => import('@/components/documentos-clinicos/CentralDocumentoClinicoModal'));
 import Layout from '@/components/layout/Layout';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -23,6 +24,7 @@ const Prontuarios = () => {
   const [selectedProntuario, setSelectedProntuario] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [novoDocProntuarioOpen, setNovoDocProntuarioOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<'odontograma' | 'ficha' | 'anexos' | 'orientacoes' | 'central'>('odontograma');
 
   const handleNewProntuario = (data: any) => {
@@ -217,6 +219,19 @@ const Prontuarios = () => {
                         <BookOpen className="h-4 w-4 inline mr-1" />
                         Central Clínica
                       </button>
+                      <div className="ml-auto flex items-center px-3 py-1.5">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setNovoDocProntuarioOpen(true)}
+                          className="h-8 text-xs font-semibold border-amber-500/40 text-amber-800 dark:text-amber-300"
+                          data-testid="btn-novo-doc-prontuario"
+                        >
+                          <Plus className="h-3.5 w-3.5 mr-1" />
+                          + Novo Documento
+                        </Button>
+                      </div>
                     </div>
                   </CardContent>
                 </Card>
@@ -352,6 +367,17 @@ const Prontuarios = () => {
           onClose={() => setIsModalOpen(false)}
           onSave={handleNewProntuario}
         />
+
+        {novoDocProntuarioOpen && selectedPatient && (
+          <Suspense fallback={null}>
+            <CentralDocumentoClinicoModal
+              open={novoDocProntuarioOpen}
+              onOpenChange={setNovoDocProntuarioOpen}
+              paciente={selectedPatient}
+              prontuarioVinculado={selectedProntuarioData || null}
+            />
+          </Suspense>
+        )}
       </div>
     </Layout>
   );

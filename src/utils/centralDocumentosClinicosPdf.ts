@@ -394,88 +394,140 @@ export async function gerarCentralDocumentoClinicoPdf(
     y += recH + 6;
   }
 
-  // Assinaturas principais
-  ensureSpace(46);
-  const colW = docData.exigeAssinaturaPaciente === false ? contentW : (contentW - 8) / 2;
+  // Assinaturas principais respeitando os 7 modos configuráveis (Seção 6)
+  const cfgAssin = visual.configAssinatura;
+  const modoAssin = cfgAssin?.modo || (docData.exigeAssinaturaPaciente === false ? 'somente_profissional' : 'paciente_e_profissional');
+  const exibirAssinProf = modoAssin !== 'sem_assinatura' && modoAssin !== 'somente_paciente';
+  const exibirAssinPac = modoAssin !== 'sem_assinatura' && modoAssin !== 'somente_profissional' && docData.exigeAssinaturaPaciente !== false;
 
-  const drawBox = (
-    x: number,
-    w: number,
-    papel: string,
-    nome: string,
-    sub: string,
-    dataHora?: string | null,
-    sigUrl?: string | null
-  ) => {
+  if (modoAssin === 'sem_assinatura') {
+    ensureSpace(14);
+    pdf.setFillColor(250, 246, 238);
     pdf.setDrawColor(218, 204, 180);
-    pdf.setFillColor(255, 255, 255);
-    pdf.roundedRect(x, y, w, 38, 2, 2, 'FD');
+    pdf.roundedRect(marginX, y, contentW, 11, 2, 2, 'FD');
+    pdf.setFont('helvetica', 'italic');
+    pdf.setFontSize(8.2);
+    pdf.setTextColor(95, 86, 75);
+    pdf.text(
+      `Documento emitido em modo informativo (dispensa coleta de assinatura) • Responsável: ${docData.profissionalNome}`,
+      pageW / 2,
+      y + 6.8,
+      { align: 'center', maxWidth: contentW - 8 }
+    );
+    y += 15;
+  } else {
+    ensureSpace(46);
+    const colW = exibirAssinProf && exibirAssinPac ? (contentW - 8) / 2 : contentW;
 
-    if (sigUrl && sigUrl.startsWith('data:image/')) {
-      try {
-        const fmt = sigUrl.includes('image/jpeg') ? 'JPEG' : 'PNG';
-        pdf.addImage(sigUrl, fmt, x + 8, y + 3, Math.min(w - 16, 65), 17, undefined, 'FAST');
-      } catch {}
-    } else {
-      pdf.setFont('helvetica', 'italic');
-      pdf.setFontSize(8);
-      pdf.setTextColor(145, 135, 125);
-      pdf.text(
-        docData.status === 'recusa_registrada' ? 'Recusa registrada sem assinatura' : 'Aguardando assinatura',
-        x + w / 2,
-        y + 13,
-        { align: 'center' }
+    const drawBox = (
+      x: number,
+      w: number,
+      papel: string,
+      nome: string,
+      sub: string,
+      dataHora?: string | null,
+      sigUrl?: string | null
+    ) => {
+      pdf.setDrawColor(218, 204, 180);
+      pdf.setFillColor(255, 255, 255);
+      pdf.roundedRect(x, y, w, 38, 2, 2, 'FD');
+
+      if (sigUrl && sigUrl.startsWith('data:image/')) {
+        try {
+          const fmt = sigUrl.includes('image/jpeg') ? 'JPEG' : 'PNG';
+          pdf.addImage(sigUrl, fmt, x + 8, y + 3, Math.min(w - 16, 65), 17, undefined, 'FAST');
+        } catch {}
+      } else {
+        pdf.setFont('helvetica', 'italic');
+        pdf.setFontSize(8);
+        pdf.setTextColor(145, 135, 125);
+        pdf.text(
+          docData.status === 'recusa_registrada' ? 'Recusa registrada sem assinatura' : 'Aguardando assinatura',
+          x + w / 2,
+          y + 13,
+          { align: 'center' }
+        );
+      }
+
+      pdf.setDrawColor(165, 152, 136);
+      pdf.line(x + 6, y + 22, x + w - 6, y + 22);
+      pdf.setFont('helvetica', 'bold');
+      pdf.setFontSize(8.5);
+      pdf.setTextColor(35, 30, 24);
+      pdf.text(nome || '—', x + w / 2, y + 26.5, { align: 'center', maxWidth: w - 8 });
+
+      pdf.setFont('helvetica', 'normal');
+      pdf.setFontSize(7.5);
+      pdf.setTextColor(95, 86, 75);
+      pdf.text(papel, x + w / 2, y + 30.5, { align: 'center', maxWidth: w - 8 });
+      pdf.text(dataHora ? `${sub} • ${formatarDataHoraBR(dataHora)}` : sub, x + w / 2, y + 34.5, {
+        align: 'center',
+        maxWidth: w - 8,
+      });
+    };
+
+    if (exibirAssinProf) {
+      drawBox(
+        marginX,
+        colW,
+        'Profissional Responsável',
+        docData.assinaturaProfissional?.assinanteNome || docData.profissionalNome,
+        docData.profissionalCro || 'Cirurgiã-Dentista',
+        docData.assinadoProfissionalEm || docData.assinaturaProfissional?.dataHora,
+        docData.assinaturaProfissional?.assinaturaData
       );
     }
 
-    pdf.setDrawColor(165, 152, 136);
-    pdf.line(x + 6, y + 22, x + w - 6, y + 22);
-    pdf.setFont('helvetica', 'bold');
-    pdf.setFontSize(8.5);
-    pdf.setTextColor(35, 30, 24);
-    pdf.text(nome || '—', x + w / 2, y + 26.5, { align: 'center', maxWidth: w - 8 });
-
-    pdf.setFont('helvetica', 'normal');
-    pdf.setFontSize(7.5);
-    pdf.setTextColor(95, 86, 75);
-    pdf.text(papel, x + w / 2, y + 30.5, { align: 'center', maxWidth: w - 8 });
-    pdf.text(dataHora ? `${sub} • ${formatarDataHoraBR(dataHora)}` : sub, x + w / 2, y + 34.5, {
-      align: 'center',
-      maxWidth: w - 8,
-    });
-  };
-
-  drawBox(
-    marginX,
-    colW,
-    'Profissional Responsável',
-    docData.assinaturaProfissional?.assinanteNome || docData.profissionalNome,
-    docData.profissionalCro || 'Cirurgiã-Dentista',
-    docData.assinadoProfissionalEm || docData.assinaturaProfissional?.dataHora,
-    docData.assinaturaProfissional?.assinaturaData
-  );
-
-  if (docData.exigeAssinaturaPaciente !== false) {
-    const pacSig = docData.assinaturaPaciente;
-    const papelPac =
-      pacSig?.tipoAssinante === 'representante_legal'
-        ? `Representante Legal${pacSig.representanteParentesco ? ` (${pacSig.representanteParentesco})` : ''}`
+    if (exibirAssinPac) {
+      const pacSig = docData.assinaturaPaciente;
+      const isRespLegal =
+        pacSig?.tipoAssinante === 'representante_legal' ||
+        modoAssin === 'responsavel_legal' ||
+        Boolean(cfgAssin?.exigeResponsavelLegal);
+      const vinculoResp = pacSig?.representanteParentesco || cfgAssin?.responsavelLegalParentesco || '';
+      const papelPac = isRespLegal
+        ? `Responsável Legal${vinculoResp ? ` (${vinculoResp})` : ''}`
         : 'Paciente / Destinatário';
-    drawBox(
-      marginX + colW + 8,
-      colW,
-      papelPac,
-      pacSig?.assinanteNome || docData.pacienteNome,
-      pacSig?.canal === 'presencial' ? 'Assinatura presencial' : 'Assinatura eletrônica',
-      docData.assinadoPacienteEm || pacSig?.dataHora,
-      pacSig?.assinaturaData
-    );
+      const nomePacBox =
+        pacSig?.assinanteNome ||
+        (isRespLegal && cfgAssin?.responsavelLegalNome ? cfgAssin.responsavelLegalNome : docData.pacienteNome);
+      const subPacBox =
+        isRespLegal && cfgAssin?.responsavelLegalCpf && !pacSig
+          ? `CPF: ${cfgAssin.responsavelLegalCpf}`
+          : pacSig?.canal === 'presencial'
+            ? 'Assinatura presencial'
+            : 'Assinatura eletrônica';
+
+      drawBox(
+        exibirAssinProf ? marginX + colW + 8 : marginX,
+        colW,
+        papelPac,
+        nomePacBox,
+        subPacBox,
+        docData.assinadoPacienteEm || pacSig?.dataHora,
+        pacSig?.assinaturaData
+      );
+    }
+
+    y += 42;
   }
 
-  y += 42;
-
-  // Campos extras de assinatura configurados no Editor Visual (ex.: Testemunha, Responsável)
-  const extrasSig = (visual.assinaturasExtras || []).filter((s) => s.papel?.trim());
+  // Testemunhas opcionais e múltiplos signatários configurados
+  const extrasSig = [
+    ...(visual.assinaturasExtras || []),
+    ...(cfgAssin?.testemunhas || []).map((t) => ({
+      id: t.id,
+      papel: t.opcional ? 'Testemunha (opcional)' : 'Testemunha',
+      nome: t.nome,
+      documento: t.documento,
+    })),
+    ...(cfgAssin?.multiplosSignatarios || []).map((s) => ({
+      id: s.id,
+      papel: s.papel,
+      nome: s.nome,
+      documento: s.documento,
+    })),
+  ].filter((s) => s.papel?.trim());
   if (extrasSig.length > 0) {
     for (let i = 0; i < extrasSig.length; i += 2) {
       ensureSpace(32);

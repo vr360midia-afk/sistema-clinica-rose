@@ -26,6 +26,7 @@ import {
   Bold,
   CheckSquare,
   Eye,
+  FileCheck2,
   FilePlus2,
   Heading1,
   Heading2,
@@ -40,6 +41,7 @@ import {
   Redo2,
   RotateCcw,
   Scissors,
+  Search,
   SlidersHorizontal,
   Sparkles,
   Table2,
@@ -49,10 +51,11 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import DocumentoClinicoTextoFormatado from './DocumentoClinicoTextoFormatado';
-import type {
-  AssinaturaExtraConfig,
-  ConfigVisualDocumento,
-  ImagemDocumentoConfig,
+import {
+  VARIAVEIS_AUTOMATICAS_CATALOGO,
+  type AssinaturaExtraConfig,
+  type ConfigVisualDocumento,
+  type ImagemDocumentoConfig,
 } from '@/utils/centralDocumentosClinicosEngine';
 
 interface CampoAutomaticoOpcao {
@@ -88,21 +91,16 @@ interface EditorVisualDocumentoClinicoProps {
   /** Em modo template (Biblioteca), inserir campo automático grava {{chave}}; em emissão, insere o dado real já preenchido */
   modoTemplate?: boolean;
   camposAutomaticosDisponiveis?: CampoAutomaticoOpcao[];
+  /** Upload opcional de imagens no Storage privado para evitar Base64 pesado no banco */
+  onUploadImagemPrivada?: (file: File) => Promise<{ storagePath: string; signedUrl: string | null } | null>;
   /** Identificador de teste mantido para compatibilidade com suítes existentes */
   textareaTestId?: string;
 }
 
-const CAMPOS_AUTO_PADRAO: CampoAutomaticoOpcao[] = [
-  { chave: 'nome_paciente', rotulo: 'Nome do paciente' },
-  { chave: 'identificacao_paciente', rotulo: 'CPF / Documento do paciente' },
-  { chave: 'data_procedimento', rotulo: 'Data do procedimento' },
-  { chave: 'data_emissao', rotulo: 'Data de emissão' },
-  { chave: 'data_retorno', rotulo: 'Data de retorno' },
-  { chave: 'nome_profissional', rotulo: 'Profissional responsável' },
-  { chave: 'cro_profissional', rotulo: 'CRO da profissional' },
-  { chave: 'nome_clinica', rotulo: 'Nome da clínica' },
-  { chave: 'telefone_clinica', rotulo: 'Telefone da clínica' },
-];
+const CAMPOS_AUTO_PADRAO: CampoAutomaticoOpcao[] = VARIAVEIS_AUTOMATICAS_CATALOGO.map((v) => ({
+  chave: v.chave,
+  rotulo: v.rotulo,
+}));
 
 const EditorVisualDocumentoClinico: React.FC<EditorVisualDocumentoClinicoProps> = ({
   titulo,
@@ -124,11 +122,14 @@ const EditorVisualDocumentoClinico: React.FC<EditorVisualDocumentoClinicoProps> 
   onSolicitarRestauracao,
   modoTemplate = false,
   camposAutomaticosDisponiveis,
+  onUploadImagemPrivada,
   textareaTestId = 'central-texto-integral',
 }) => {
   const [modoVisao, setModoVisao] = useState<'editar' | 'preview_a4' | 'dividido'>('editar');
   const [telaCheia, setTelaCheia] = useState(false);
   const [mostrarConfigLayout, setMostrarConfigLayout] = useState(false);
+  const [mostrarSeletorVariaveis, setMostrarSeletorVariaveis] = useState(false);
+  const [buscaVariavel, setBuscaVariavel] = useState('');
   const [novoAssinantePapel, setNovoAssinantePapel] = useState('');
   const [novoAssinanteNome, setNovoAssinanteNome] = useState('');
 
@@ -265,12 +266,13 @@ const EditorVisualDocumentoClinico: React.FC<EditorVisualDocumentoClinicoProps> 
     });
   };
 
-  const handleUploadImagem = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleUploadImagem = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      toast.error('Selecione um arquivo de imagem (PNG, JPG ou WEBP).');
+    const ext = (file.name.split('.').pop() || '').toLowerCase();
+    if (!['png', 'jpg', 'jpeg', 'webp'].includes(ext) || !file.type.startsWith('image/')) {
+      toast.error('Formato não permitido. Utilize imagens PNG, JPG ou WEBP (SVG bloqueado por segurança).');
       return;
     }
     if (file.size > 4 * 1024 * 1024) {
@@ -278,13 +280,26 @@ const EditorVisualDocumentoClinico: React.FC<EditorVisualDocumentoClinicoProps> 
       return;
     }
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = String(reader.result || '');
-      if (!dataUrl.startsWith('data:image/')) return;
+    let storagePath: string | undefined;
+    let previewUrl = '';
+
+    if (onUploadImagemPrivada) {
+      try {
+        const up = await onUploadImagemPrivada(file);
+        if (up?.storagePath) {
+          storagePath = up.storagePath;
+          previewUrl = up.signedUrl || '';
+        }
+      } catch {
+        // fallback local controlado
+      }
+    }
+
+    const finalizar = (urlFinal: string) => {
       const novaImg: ImagemDocumentoConfig = {
         id: `img_${Date.now().toString(36)}`,
-        dataUrl,
+        storagePath,
+        dataUrl: urlFinal,
         legenda: file.name.replace(/\.[^.]+$/, ''),
         larguraPercent: 65,
         alinhamento: 'center',
@@ -294,7 +309,19 @@ const EditorVisualDocumentoClinico: React.FC<EditorVisualDocumentoClinicoProps> 
         imagens: [...(configVisual.imagens || []), novaImg],
       });
       inserirNoCursor((_, ini) => `${ini ? '' : '\n'}[IMG:${novaImg.id}]\n`);
-      toast.success('Imagem inserida no documento.');
+      toast.success(storagePath ? 'Imagem salva no Storage privado e inserida.' : 'Imagem inserida no documento.');
+    };
+
+    if (previewUrl) {
+      finalizar(previewUrl);
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      if (!dataUrl.startsWith('data:image/')) return;
+      finalizar(dataUrl);
     };
     reader.readAsDataURL(file);
   };
@@ -557,20 +584,18 @@ const EditorVisualDocumentoClinico: React.FC<EditorVisualDocumentoClinicoProps> 
 
       <span className="h-4 w-px bg-border mx-0.5" />
 
-      {/* Inserir dado automático amigável (sem exibir códigos técnicos ao usuário) */}
-      <Select onValueChange={handleInserirCampoAuto}>
-        <SelectTrigger className="h-7 w-auto min-w-[130px] text-[11px] bg-background">
-          <Sparkles className="h-3 w-3 mr-1 text-amber-600 shrink-0" />
-          <SelectValue placeholder="Dado automático" />
-        </SelectTrigger>
-        <SelectContent>
-          {camposAutoLista.map((c) => (
-            <SelectItem key={c.chave} value={c.chave} className="text-xs">
-              {c.rotulo}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+      {/* Seletor pesquisável das 19 variáveis automáticas (sem exibir códigos técnicos ao usuário) */}
+      <Button
+        type="button"
+        size="sm"
+        variant={mostrarSeletorVariaveis ? 'secondary' : 'outline'}
+        className="h-7 px-2 text-[11px] bg-background"
+        onClick={() => setMostrarSeletorVariaveis((v) => !v)}
+        data-testid="editor-btn-variaveis-automaticas"
+      >
+        <Sparkles className="h-3 w-3 mr-1 text-amber-600 shrink-0" />
+        Dados automáticos ({camposAutoLista.length})
+      </Button>
 
       {/* Fonte & Espaçamento & Cabeçalho/Rodapé/Assinaturas */}
       <Button
@@ -905,6 +930,146 @@ const EditorVisualDocumentoClinico: React.FC<EditorVisualDocumentoClinicoProps> 
       )}
 
       {renderToolbar(emTelaCheia)}
+
+      {/* Seletor pesquisável das 19 variáveis automáticas */}
+      {mostrarSeletorVariaveis && (
+        <div
+          className="rounded-xl border border-amber-500/35 bg-amber-50/30 dark:bg-amber-950/15 p-2.5 space-y-2"
+          data-testid="editor-seletor-variaveis-pesquisavel"
+        >
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1">
+              <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <Input
+                value={buscaVariavel}
+                onChange={(e) => setBuscaVariavel(e.target.value)}
+                placeholder="Pesquisar dado automático (nome, CPF, RG, idade, responsável, CRO, CNPJ, dentes...)"
+                className="h-8 pl-8 text-xs bg-background"
+              />
+            </div>
+            <Button type="button" size="sm" variant="ghost" className="h-8 text-xs" onClick={() => setMostrarSeletorVariaveis(false)}>
+              Fechar
+            </Button>
+          </div>
+          <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto">
+            {camposAutoLista
+              .filter((c) => !buscaVariavel.trim() || c.rotulo.toLowerCase().includes(buscaVariavel.trim().toLowerCase()))
+              .map((c) => (
+                <button
+                  key={c.chave}
+                  type="button"
+                  onClick={() => handleInserirCampoAuto(c.chave)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-border bg-background hover:border-primary hover:bg-primary/5 px-2 py-1 text-[11px] font-medium transition-colors"
+                  data-testid={`btn-inserir-var-${c.chave}`}
+                >
+                  <Plus className="h-3 w-3 text-amber-600" />
+                  <span>{c.rotulo}</span>
+                </button>
+              ))}
+          </div>
+        </div>
+      )}
+
+      {/* Painel de Posicionamento de Campos de Assinatura quando um PDF original compatível foi preservado */}
+      {configVisual.pdfOriginalNome && (
+        <div
+          className="rounded-xl border border-purple-500/35 bg-purple-50/30 dark:bg-purple-950/15 p-3 space-y-2 text-xs"
+          data-testid="editor-pdf-preservado-assinaturas"
+        >
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <p className="font-semibold text-purple-900 dark:text-purple-200 flex items-center gap-1.5">
+              <FileCheck2 className="h-4 w-4 text-purple-600" />
+              PDF original preservado: {configVisual.pdfOriginalNome} ({configVisual.pdfOriginalTotalPaginas || 1} pág.)
+            </p>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 text-[11px]"
+              onClick={() =>
+                onConfigVisualChange({
+                  ...configVisual,
+                  posicoesAssinaturaPdf: [
+                    ...(configVisual.posicoesAssinaturaPdf || []),
+                    {
+                      id: `sig-pdf-${Date.now().toString(36)}`,
+                      papel: 'Signatário adicional',
+                      pagina: configVisual.pdfOriginalTotalPaginas || 1,
+                      xPercent: 10,
+                      yPercent: 68,
+                      larguraPercent: 38,
+                    },
+                  ],
+                })
+              }
+            >
+              <Plus className="h-3 w-3 mr-1" />
+              Posicionar assinatura
+            </Button>
+          </div>
+          <div className="space-y-1.5">
+            {(configVisual.posicoesAssinaturaPdf || []).map((pos, idx) => (
+              <div key={pos.id} className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 items-center rounded-lg bg-background/80 border border-border/60 p-2">
+                <Input
+                  className="h-7 text-[11px] sm:col-span-2"
+                  value={pos.papel}
+                  onChange={(e) => {
+                    const next = [...(configVisual.posicoesAssinaturaPdf || [])];
+                    next[idx] = { ...pos, papel: e.target.value };
+                    onConfigVisualChange({ ...configVisual, posicoesAssinaturaPdf: next });
+                  }}
+                />
+                <div className="flex items-center gap-1">
+                  <span className="text-[10px] text-muted-foreground">Pág.</span>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={configVisual.pdfOriginalTotalPaginas || 1}
+                    className="h-7 text-[11px]"
+                    value={pos.pagina}
+                    onChange={(e) => {
+                      const next = [...(configVisual.posicoesAssinaturaPdf || [])];
+                      next[idx] = { ...pos, pagina: Math.max(1, Number(e.target.value) || 1) };
+                      onConfigVisualChange({ ...configVisual, posicoesAssinaturaPdf: next });
+                    }}
+                  />
+                </div>
+                <div className="flex items-center gap-1">
+                  <span className="text-[10px] text-muted-foreground">X%</span>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={80}
+                    className="h-7 text-[11px]"
+                    value={pos.xPercent}
+                    onChange={(e) => {
+                      const next = [...(configVisual.posicoesAssinaturaPdf || [])];
+                      next[idx] = { ...pos, xPercent: Math.min(80, Math.max(0, Number(e.target.value) || 0)) };
+                      onConfigVisualChange({ ...configVisual, posicoesAssinaturaPdf: next });
+                    }}
+                  />
+                </div>
+                <div className="flex items-center gap-1">
+                  <span className="text-[10px] text-muted-foreground">Y%</span>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={92}
+                    className="h-7 text-[11px]"
+                    value={pos.yPercent}
+                    onChange={(e) => {
+                      const next = [...(configVisual.posicoesAssinaturaPdf || [])];
+                      next[idx] = { ...pos, yPercent: Math.min(92, Math.max(0, Number(e.target.value) || 0)) };
+                      onConfigVisualChange({ ...configVisual, posicoesAssinaturaPdf: next });
+                    }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {renderPainelLayout()}
 
       {modoVisao === 'preview_a4' ? (

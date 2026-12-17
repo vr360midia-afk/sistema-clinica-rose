@@ -1,4 +1,5 @@
-import React, { useRef, useState } from 'react';
+import React, { lazy, Suspense, useRef, useState } from 'react';
+const CentralDocumentoClinicoModal = lazy(() => import('@/components/documentos-clinicos/CentralDocumentoClinicoModal'));
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -57,6 +58,7 @@ const PatientDocuments = ({ patient }: PatientDocumentsProps) => {
   const [showAllDocs, setShowAllDocs] = useState(false);
   const [visibleDocs, setVisibleDocs] = useState(20);
   const [docSearch, setDocSearch] = useState('');
+  const [novoDocClinicoOpen, setNovoDocClinicoOpen] = useState(false);
   const allPatientDocuments = documentos.filter((d) => d.pacienteId === patient?.id);
   const patientDocuments = docSearch.trim()
     ? allPatientDocuments.filter((d) => {
@@ -443,6 +445,16 @@ const PatientDocuments = ({ patient }: PatientDocumentsProps) => {
         </h3>
         <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
           {tipoSelect}
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setNovoDocClinicoOpen(true)}
+            className="w-full sm:w-auto border-amber-500/40 text-amber-800 dark:text-amber-300 hover:bg-amber-500/10"
+            data-testid="btn-novo-doc-patient-documents"
+          >
+            <FilePlus className="h-4 w-4 mr-2" />
+            + Novo Documento
+          </Button>
           <Button onClick={handleNewDocument} disabled={uploading} className="w-full sm:w-auto">
             {uploading ? (
               <Loader2 className="h-4 w-4 mr-2 animate-spin" />
@@ -591,6 +603,15 @@ const PatientDocuments = ({ patient }: PatientDocumentsProps) => {
             </div>
           )}
         </div>
+      )}
+      {novoDocClinicoOpen && patient?.id && (
+        <Suspense fallback={null}>
+          <CentralDocumentoClinicoModal
+            open={novoDocClinicoOpen}
+            onOpenChange={setNovoDocClinicoOpen}
+            paciente={patient}
+          />
+        </Suspense>
       )}
     </div>
   );

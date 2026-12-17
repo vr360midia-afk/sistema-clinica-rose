@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -62,14 +62,16 @@ import {
 import SignatureModal from '@/components/signature/SignatureModal';
 import DigitalSignature, { type SignatureData } from '@/components/signature/DigitalSignature';
 import DocumentoClinicoTextoFormatado from './DocumentoClinicoTextoFormatado';
-import EditorVisualDocumentoClinico from './EditorVisualDocumentoClinico';
 import PreenchimentoClinicoInteligentePanel, {
   type CampoAplicadoInteligente,
 } from './PreenchimentoClinicoInteligentePanel';
+// Carregamento sob demanda do Editor Visual Completo (Seção 10 — Desempenho)
+const EditorVisualDocumentoClinico = React.lazy(() => import('./EditorVisualDocumentoClinico'));
 import { extrairProcedimentosEfetivamenteRealizados } from '@/utils/orientacoesPosEngine';
 import { baixarCentralDocumentoClinicoPdf } from '@/utils/centralDocumentosClinicosPdf';
 import {
   LABELS_GRUPO_DOCUMENTO,
+  LABELS_MODO_ASSINATURA,
   LABELS_NIVEL_ASSINATURA,
   CATALOGO_INICIAL_MODELOS_CLINICOS,
   avaliarVisibilidadeEObrigatoriedadeCampo,
@@ -83,10 +85,12 @@ import {
   sincronizarCampoComTextoManual,
   validarDataDocumentoRetroativo,
   type CampoVariavelModelo,
+  type ConfigAssinaturaDocumento,
   type ConfigVisualDocumento,
   type DocumentoClinicoCentral,
   type GrupoDocumentoClinico,
   type ModeloClinicoBiblioteca,
+  type ModoAssinaturaDocumento,
   type ModoCriacaoDocumento,
   type OrigemDadoCampo,
 } from '@/utils/centralDocumentosClinicosEngine';
@@ -219,6 +223,8 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
   const {
     salvarRascunho,
     assinarProfissionalEEmitir,
+    emitirSemAssinaturaProfissional,
+    uploadAssetPrivadoCentral,
     assinarPacientePresencial,
     registrarRecusaSemAssinatura,
     revogarLinkPublico,
@@ -236,8 +242,15 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
   const [filtroOrigemModelo, setFiltroOrigemModelo] = useState<'todos' | 'biblioteca' | 'personalizado' | 'favoritos'>('todos');
   const [modelosSelecionadosIds, setModelosSelecionadosIds] = useState<string[]>([]);
   const [importandoArquivo, setImportandoArquivo] = useState(false);
+  const [avisosImportacao, setAvisosImportacao] = useState<string[]>([]);
   const [exigeAssinaturaLivre, setExigeAssinaturaLivre] = useState(true);
   const [grupoLivre, setGrupoLivre] = useState<GrupoDocumentoClinico>('documentacao_complementar');
+  const [modoAssinatura, setModoAssinatura] = useState<ModoAssinaturaDocumento>('paciente_e_profissional');
+  const [responsavelNome, setResponsavelNome] = useState('');
+  const [responsavelCpf, setResponsavelCpf] = useState('');
+  const [responsavelParentesco, setResponsavelParentesco] = useState('');
+  const [testemunhaNomeInput, setTestemunhaNomeInput] = useState('');
+  const [testemunhasLista, setTestemunhasLista] = useState<Array<{ id: string; nome: string; documento?: string; opcional?: boolean }>>([]);
 
   // Camadas internas (6 camadas + visual A4 + rastreamento de origem de preenchimento)
   const [tituloDoc, setTituloDoc] = useState('');
@@ -466,6 +479,15 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
       setModelosSelecionadosIds((documentoInicial.modelosUtilizados || []).map((m) => m.id));
       setExigeAssinaturaLivre(documentoInicial.exigeAssinaturaPaciente);
       setGrupoLivre(documentoInicial.grupo);
+      const cfgAssinDoc = documentoInicial.configVisual?.configAssinatura;
+      setModoAssinatura(
+        cfgAssinDoc?.modo || (documentoInicial.exigeAssinaturaPaciente ? 'paciente_e_profissional' : 'somente_profissional')
+      );
+      setResponsavelNome(cfgAssinDoc?.responsavelLegalNome || '');
+      setResponsavelCpf(cfgAssinDoc?.responsavelLegalCpf || '');
+      setResponsavelParentesco(cfgAssinDoc?.responsavelLegalParentesco || '');
+      setTestemunhasLista(cfgAssinDoc?.testemunhas || []);
+      setAvisosImportacao([]);
       setEditorCompletoExpandido((documentoInicial.modelosUtilizados || []).length === 0);
       setEtapa(
         documentoInicial.status === 'assinatura_paciente_pendente' ||
@@ -504,6 +526,12 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
       });
       setExigeAssinaturaLivre(true);
       setGrupoLivre(grupoInicial || 'documentacao_complementar');
+      setModoAssinatura('paciente_e_profissional');
+      setResponsavelNome('');
+      setResponsavelCpf('');
+      setResponsavelParentesco('');
+      setTestemunhasLista([]);
+      setAvisosImportacao([]);
       setRevisaoConfirmada(false);
       setFiltroGrupo(grupoInicial || 'todos');
       setFiltroOrigemModelo('todos');
@@ -629,22 +657,45 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
     setImportandoArquivo(true);
     try {
       const res = await importarArquivoParaDocumentoClinico(file);
+      let pdfStoragePath: string | undefined;
+      if (res.pdfOriginalPreservado) {
+        try {
+          const up = await uploadAssetPrivadoCentral(file, 'originais');
+          pdfStoragePath = up.storagePath;
+        } catch {
+          // fallback controlado sem bloquear edição em homologação
+        }
+      }
+
       setModoCriacao('importado');
       setModelosSelecionadosIds([]);
       setTituloDoc(res.tituloSugerido);
       setGrupoLivre('documentacao_complementar');
       setExigeAssinaturaLivre(true);
+      setModoAssinatura('paciente_e_profissional');
       setModeloOriginal(res.conteudoEstruturado);
       setPersonalizacaoManualAtiva(true);
       setTextoManualOverride(res.conteudoEstruturado);
       setBlocoDeclaracaoEditavel(
         'Declaro que li integralmente este documento, conferi seus termos e assino livremente em sinal de ciência.'
       );
+      setAvisosImportacao([...(res.avisosPerdaFormatacao || []), ...(res.avisos || [])]);
+      if (res.pdfOriginalPreservado) {
+        setConfigVisual((prev) => ({
+          ...prev,
+          pdfOriginalStoragePath: pdfStoragePath,
+          pdfOriginalNome: res.pdfOriginalPreservado!.nomeArquivo,
+          pdfOriginalTotalPaginas: res.pdfOriginalPreservado!.totalPaginas,
+          posicoesAssinaturaPdf: res.pdfOriginalPreservado!.posicoesAssinatura,
+        }));
+      }
       setEditorCompletoExpandido(true);
       setRevisaoConfirmada(false);
       setEtapa(2);
       toast.success(`Documento "${res.tituloSugerido}" importado com sucesso (${res.totalParagrafos} blocos).`);
-      if (res.avisos.length > 0) toast.info(res.avisos[0]);
+      if (res.avisosPerdaFormatacao.length > 0) {
+        toast.warning(`${res.avisosPerdaFormatacao.length} aviso(s) de formatação detectado(s) na conversão.`);
+      }
     } catch (err: any) {
       toast.error(err?.message || 'Não foi possível importar o documento.');
     } finally {
@@ -661,22 +712,58 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
     const dataProcBr = formatarDataBr(dataProcIso);
     const dataRetBr = dataRetIso ? formatarDataBr(dataRetIso) : '';
     const horaAtual = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    const nascBr = formatarNascimento(paciente.dataNascimento);
+    const idadeCalculada = (() => {
+      if (typeof paciente.idade === 'number' && paciente.idade > 0) return `${paciente.idade} anos`;
+      if (paciente.dataNascimento) {
+        const dt = new Date(paciente.dataNascimento);
+        if (!Number.isNaN(dt.getTime())) {
+          const anos = Math.floor((Date.now() - dt.getTime()) / (365.25 * 86400000));
+          if (anos >= 0 && anos <= 130) return `${anos} anos`;
+        }
+      }
+      return '';
+    })();
+    const dadosClinicaCompleto = [
+      clinicaSnapshot.nomeClinica,
+      clinicaSnapshot.cnpj ? `CNPJ ${clinicaSnapshot.cnpj}` : '',
+      clinicaSnapshot.telefone || '',
+      clinicaSnapshot.endereco || '',
+    ]
+      .filter(Boolean)
+      .join(' • ');
+
     return {
       ...vars,
       nome_paciente: paciente.nome || '',
       identificacao_paciente: paciente.cpf || paciente.rg || '',
+      cpf_paciente: paciente.cpf || '',
+      rg_paciente: paciente.rg || '',
+      data_nascimento_paciente: nascBr,
+      idade_paciente: idadeCalculada,
+      endereco_paciente: paciente.endereco || '',
+      telefone_paciente: paciente.telefone || '',
+      email_paciente: paciente.email || '',
+      nome_responsavel_legal: responsavelNome.trim(),
+      cpf_responsavel_legal: responsavelCpf.trim(),
       destinatario: paciente.nome || '',
       nome_profissional: profissionalNome.trim(),
       cro_profissional: profissionalCro.trim(),
       nome_clinica: clinicaSnapshot.nomeClinica,
+      dados_clinica: dadosClinicaCompleto,
+      cnpj_clinica: clinicaSnapshot.cnpj || '',
       telefone_clinica: clinicaSnapshot.telefone || '(82) 99740-0221',
       data_emissao: formatarDataBr(hojeIso),
+      data_atual: formatarDataBr(hojeIso),
       data_procedimento: dataProcBr,
+      data_atendimento: dataProcBr,
       data_conclusao: dataProcBr,
       data_entrega: dataProcBr,
       data_consulta: dataProcBr,
       data_hora_atendimento: dataProcBr ? `${dataProcBr} às ${horaAtual}` : `${formatarDataBr(hojeIso)} às ${horaAtual}`,
       data_retorno: dataRetBr,
+      numero_documento: documentoAtual?.codigoDocumento || 'Será gerado na emissão',
+      codigo_documento: documentoAtual?.codigoDocumento || 'Será gerado na emissão',
     };
   };
 
@@ -968,9 +1055,30 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
     documentoAtual?.codigoCatalogo ||
     modelosSelecionados[0]?.codigoCatalogo ||
     (modoCriacao === 'importado' ? 'MOD-IMPORT' : modoCriacao === 'do_zero' ? 'MOD-ZERO' : 'MOD-AVULSO');
+  const configAssinaturaAtual: ConfigAssinaturaDocumento = useMemo(
+    () => ({
+      modo: modoAssinatura,
+      exigeProfissional: modoAssinatura !== 'sem_assinatura' && modoAssinatura !== 'somente_paciente',
+      exigePaciente: modoAssinatura !== 'sem_assinatura' && modoAssinatura !== 'somente_profissional',
+      exigeResponsavelLegal: modoAssinatura === 'responsavel_legal',
+      responsavelLegalNome: responsavelNome.trim() || undefined,
+      responsavelLegalCpf: responsavelCpf.trim() || undefined,
+      responsavelLegalParentesco: responsavelParentesco.trim() || undefined,
+      testemunhas: testemunhasLista,
+    }),
+    [modoAssinatura, responsavelNome, responsavelCpf, responsavelParentesco, testemunhasLista]
+  );
+
+  const configVisualEfetiva: ConfigVisualDocumento = useMemo(
+    () => ({
+      ...configVisual,
+      configAssinatura: configAssinaturaAtual,
+    }),
+    [configVisual, configAssinaturaAtual]
+  );
+
   const exigeAssinaturaPac =
-    documentoAtual?.exigeAssinaturaPaciente ??
-    (modelosSelecionados.length > 0 ? modelosSelecionados.some((m) => m.exigeAssinaturaPaciente) : exigeAssinaturaLivre);
+    documentoAtual?.exigeAssinaturaPaciente ?? configAssinaturaAtual.exigePaciente;
   const permiteRecusa =
     documentoAtual?.permiteRecusaSemAssinatura ??
     modelosSelecionados.some((m) => m.permiteRecusaSemAssinatura);
@@ -1198,7 +1306,7 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
         orcamentoId: referenciasClinicas?.orcamentoId ?? documentoAtual?.orcamentoId ?? null,
         modalidadeCiencia: referenciasClinicas?.modalidadeCiencia ?? documentoAtual?.modalidadeCiencia ?? null,
         modoCriacao,
-        configVisual,
+        configVisual: configVisualEfetiva,
         origemPreenchimento: origensCampos,
       });
       setDocumentoAtual(salvo);
@@ -1255,6 +1363,69 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
           .eq('id', prontId);
       } catch {}
     }
+  };
+
+  const acionarEmissaoConformeAssinatura = async () => {
+    if (!validacaoRetroativo.permitido) {
+      toast.error(validacaoRetroativo.mensagem);
+      setEtapa(2);
+      return;
+    }
+    if (!resolucao.prontoParaEmissao) {
+      toast.error('Complete os campos obrigatórios pendentes antes de emitir.');
+      setEtapa(2);
+      return;
+    }
+    if (!revisaoConfirmada) {
+      toast.error('Confirme a revisão antes de emitir o documento.');
+      return;
+    }
+    if (modoAssinatura === 'responsavel_legal' && !responsavelNome.trim()) {
+      toast.error('Informe o nome do responsável legal na configuração de assinaturas.');
+      return;
+    }
+
+    if (modoAssinatura === 'sem_assinatura' || modoAssinatura === 'somente_paciente') {
+      setSalvando(true);
+      try {
+        let base = documentoAtual;
+        if (
+          !base ||
+          base.status === 'rascunho' ||
+          base.status === 'revisao_pendente' ||
+          base.status === 'assinatura_profissional_pendente'
+        ) {
+          base = await persistirRascunho(true);
+        }
+        if (!base) return;
+        const emitido = await emitirSemAssinaturaProfissional({
+          documento: {
+            ...base,
+            textoRenderizado: resolucao.textoRenderizado,
+            blocoDeclaracao: blocoDeclaracaoEditavel,
+            revisaoClinicaConfirmada: true,
+            configVisual: configVisualEfetiva,
+          },
+          modo: modoAssinatura,
+        });
+        setDocumentoAtual(emitido);
+        setEtapa(3);
+        await sincronizarReferenciasAssinatura(emitido);
+        onConcluido?.(emitido);
+        toast.success(
+          modoAssinatura === 'sem_assinatura'
+            ? `Documento ${emitido.codigoDocumento} emitido e arquivado sem necessidade de assinatura!`
+            : `Documento ${emitido.codigoDocumento} emitido — pronto para assinatura do paciente!`
+        );
+      } catch (err: any) {
+        toast.error(err?.message || 'Erro ao emitir documento.');
+      } finally {
+        setSalvando(false);
+      }
+      return;
+    }
+
+    setSignatureProfOpen(true);
   };
 
   const concluirAssinaturaProf = async (sigData: string, metodo: 'manual' | 'autorizada_automatica') => {
@@ -1425,16 +1596,27 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
 
   const camposAutoEditor = useMemo(
     () => [
-      { chave: 'nome_paciente', rotulo: 'Nome do paciente', valorAtual: paciente.nome },
-      { chave: 'identificacao_paciente', rotulo: 'CPF / Documento', valorAtual: paciente.cpf || paciente.rg || '' },
-      { chave: 'data_procedimento', rotulo: 'Data do procedimento', valorAtual: formatarDataBr(dataProcedimento) },
-      { chave: 'data_retorno', rotulo: 'Data de retorno', valorAtual: formatarDataBr(dataRetorno) },
-      { chave: 'nome_profissional', rotulo: 'Profissional responsável', valorAtual: profissionalNome },
-      { chave: 'cro_profissional', rotulo: 'CRO da profissional', valorAtual: profissionalCro },
-      { chave: 'nome_clinica', rotulo: 'Nome da clínica', valorAtual: clinicaSnapshot.nomeClinica },
-      { chave: 'telefone_clinica', rotulo: 'Telefone da clínica', valorAtual: clinicaSnapshot.telefone || '' },
+      { chave: 'nome_paciente', rotulo: 'Nome do paciente', valorAtual: valoresCombinados.nome_paciente },
+      { chave: 'cpf_paciente', rotulo: 'CPF do paciente', valorAtual: valoresCombinados.cpf_paciente },
+      { chave: 'rg_paciente', rotulo: 'RG do paciente', valorAtual: valoresCombinados.rg_paciente },
+      { chave: 'data_nascimento_paciente', rotulo: 'Data de nascimento', valorAtual: valoresCombinados.data_nascimento_paciente },
+      { chave: 'idade_paciente', rotulo: 'Idade do paciente', valorAtual: valoresCombinados.idade_paciente },
+      { chave: 'endereco_paciente', rotulo: 'Endereço do paciente', valorAtual: valoresCombinados.endereco_paciente },
+      { chave: 'telefone_paciente', rotulo: 'Telefone do paciente', valorAtual: valoresCombinados.telefone_paciente },
+      { chave: 'email_paciente', rotulo: 'E-mail do paciente', valorAtual: valoresCombinados.email_paciente },
+      { chave: 'nome_responsavel_legal', rotulo: 'Nome do responsável legal', valorAtual: valoresCombinados.nome_responsavel_legal },
+      { chave: 'cpf_responsavel_legal', rotulo: 'CPF do responsável legal', valorAtual: valoresCombinados.cpf_responsavel_legal },
+      { chave: 'nome_profissional', rotulo: 'Nome da profissional', valorAtual: valoresCombinados.nome_profissional },
+      { chave: 'cro_profissional', rotulo: 'CRO da profissional', valorAtual: valoresCombinados.cro_profissional },
+      { chave: 'dados_clinica', rotulo: 'Dados da clínica', valorAtual: valoresCombinados.dados_clinica },
+      { chave: 'cnpj_clinica', rotulo: 'CNPJ da clínica', valorAtual: valoresCombinados.cnpj_clinica },
+      { chave: 'procedimentos_realizados', rotulo: 'Procedimentos', valorAtual: valoresCombinados.procedimentos_realizados },
+      { chave: 'regiao_tratada', rotulo: 'Elementos dentários', valorAtual: valoresCombinados.regiao_tratada },
+      { chave: 'data_procedimento', rotulo: 'Data do atendimento', valorAtual: valoresCombinados.data_procedimento },
+      { chave: 'data_emissao', rotulo: 'Data atual', valorAtual: valoresCombinados.data_emissao },
+      { chave: 'numero_documento', rotulo: 'Número do documento', valorAtual: valoresCombinados.numero_documento },
     ],
-    [paciente, dataProcedimento, dataRetorno, profissionalNome, profissionalCro, clinicaSnapshot]
+    [valoresCombinados]
   );
 
   // Renderizador padronizado de campo com selo visual de origem e seletor de múltiplos registros
@@ -2473,28 +2655,53 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
                     </div>
                   )}
 
+                  {avisosImportacao.length > 0 && (
+                    <div
+                      className="rounded-xl border border-amber-500/40 bg-amber-50/60 dark:bg-amber-950/25 p-3 text-xs text-amber-950 dark:text-amber-200 space-y-1"
+                      data-testid="central-avisos-importacao"
+                    >
+                      <p className="font-semibold flex items-center gap-1.5">
+                        <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+                        Avisos da importação / conversão do arquivo:
+                      </p>
+                      {avisosImportacao.map((av, i) => (
+                        <p key={i}>• {av}</p>
+                      ))}
+                    </div>
+                  )}
+
                   {editorCompletoExpandido || modelosSelecionados.length === 0 ? (
-                    <EditorVisualDocumentoClinico
-                      titulo={tituloDoc}
-                      onTituloChange={modelosSelecionados.length === 0 ? setTituloDoc : undefined}
-                      texto={resolucao.textoAoVivoSemPlaceholdersBrutos}
-                      onTextoChange={handleEditarTextoManual}
-                      configVisual={configVisual}
-                      onConfigVisualChange={setConfigVisual}
-                      blocoDeclaracao={blocoDeclaracaoEditavel}
-                      onBlocoDeclaracaoChange={setBlocoDeclaracaoEditavel}
-                      clinicaSnapshot={clinicaSnapshot}
-                      pacienteNome={paciente.nome}
-                      pacienteCpf={paciente.cpf}
-                      profissionalNome={profissionalNome}
-                      profissionalCro={profissionalCro}
-                      dataProcedimentoBr={formatarDataBr(dataProcedimento)}
-                      exigeAssinaturaPaciente={exigeAssinaturaPac}
-                      personalizacaoManualAtiva={personalizacaoManualAtiva}
-                      onSolicitarRestauracao={() => setConfirmarRestauracao(true)}
-                      camposAutomaticosDisponiveis={camposAutoEditor}
-                      textareaTestId="central-texto-integral"
-                    />
+                    <Suspense
+                      fallback={
+                        <div className="flex items-center justify-center py-8 text-xs text-muted-foreground gap-2 rounded-xl border border-dashed">
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                          Carregando editor visual sob demanda...
+                        </div>
+                      }
+                    >
+                      <EditorVisualDocumentoClinico
+                        titulo={tituloDoc}
+                        onTituloChange={modelosSelecionados.length === 0 ? setTituloDoc : undefined}
+                        texto={resolucao.textoAoVivoSemPlaceholdersBrutos}
+                        onTextoChange={handleEditarTextoManual}
+                        configVisual={configVisualEfetiva}
+                        onConfigVisualChange={setConfigVisual}
+                        blocoDeclaracao={blocoDeclaracaoEditavel}
+                        onBlocoDeclaracaoChange={setBlocoDeclaracaoEditavel}
+                        clinicaSnapshot={clinicaSnapshot}
+                        pacienteNome={paciente.nome}
+                        pacienteCpf={paciente.cpf}
+                        profissionalNome={profissionalNome}
+                        profissionalCro={profissionalCro}
+                        dataProcedimentoBr={formatarDataBr(dataProcedimento)}
+                        exigeAssinaturaPaciente={exigeAssinaturaPac}
+                        personalizacaoManualAtiva={personalizacaoManualAtiva}
+                        onSolicitarRestauracao={() => setConfirmarRestauracao(true)}
+                        camposAutomaticosDisponiveis={camposAutoEditor}
+                        onUploadImagemPrivada={(file) => uploadAssetPrivadoCentral(file, 'imagens')}
+                        textareaTestId="central-texto-integral"
+                      />
+                    </Suspense>
                   ) : (
                     <div className="rounded-2xl border border-[#E5D7BC] bg-[#FAF6EE] text-[#2F261C] p-4 space-y-2.5">
                       <div className="flex items-center justify-between gap-2 border-b border-[#E5D7BC] pb-2">
@@ -2526,6 +2733,143 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
                 </div>
 
                 {/* ========================================================== */}
+                {/* CONFIGURAÇÃO DAS ASSINATURAS (SEÇÃO 6 — 7 MODOS)           */}
+                {/* ========================================================== */}
+                {!jaEmitido && (
+                  <div
+                    className="rounded-xl border border-border/80 bg-muted/20 p-3.5 space-y-3 text-xs"
+                    data-testid="central-configuracao-assinaturas"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-bold text-foreground uppercase tracking-wide flex items-center gap-1.5">
+                        <FileSignature className="h-3.5 w-3.5 text-amber-600" />
+                        Configuração das Assinaturas
+                      </p>
+                      <span className="text-[10px] text-muted-foreground">
+                        Assinatura eletrônica simples com trilha de auditoria (não ICP-Brasil)
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div className="space-y-1">
+                        <Label className="text-[11px]">Signatários principais</Label>
+                        <Select
+                          value={modoAssinatura}
+                          onValueChange={(v: ModoAssinaturaDocumento) => {
+                            setModoAssinatura(v);
+                            setExigeAssinaturaLivre(v !== 'sem_assinatura' && v !== 'somente_profissional');
+                            if (v === 'responsavel_legal') {
+                              setTipoAssinante('representante_legal');
+                            } else {
+                              setTipoAssinante('paciente');
+                            }
+                          }}
+                        >
+                          <SelectTrigger className="h-8 text-xs bg-background" data-testid="select-modo-assinatura">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {(Object.entries(LABELS_MODO_ASSINATURA) as Array<[ModoAssinaturaDocumento, string]>).map(
+                              ([k, lbl]) => (
+                                <SelectItem key={k} value={k} className="text-xs">
+                                  {lbl}
+                                </SelectItem>
+                              )
+                            )}
+                          </SelectContent>
+                        </Select>
+                      </div>
+
+                      <div className="space-y-1">
+                        <Label className="text-[11px]">Testemunha opcional (adicionar)</Label>
+                        <div className="flex gap-1.5">
+                          <Input
+                            className="h-8 text-xs bg-background"
+                            value={testemunhaNomeInput}
+                            onChange={(e) => setTestemunhaNomeInput(e.target.value)}
+                            placeholder="Nome da testemunha (opcional)"
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-8 text-xs shrink-0"
+                            onClick={() => {
+                              if (!testemunhaNomeInput.trim()) return;
+                              setTestemunhasLista((prev) => [
+                                ...prev,
+                                { id: `test_${Date.now().toString(36)}`, nome: testemunhaNomeInput.trim(), opcional: true },
+                              ]);
+                              setTestemunhaNomeInput('');
+                            }}
+                          >
+                            + Incluir
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {modoAssinatura === 'responsavel_legal' && (
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-lg border border-amber-500/30 bg-amber-50/40 dark:bg-amber-950/20 p-2.5">
+                        <div className="space-y-1">
+                          <Label className="text-[11px]">Nome do responsável legal *</Label>
+                          <Input
+                            className="h-8 text-xs bg-background"
+                            value={responsavelNome}
+                            onChange={(e) => {
+                              setResponsavelNome(e.target.value);
+                              setNomeAssinante(e.target.value);
+                            }}
+                            placeholder="Nome completo"
+                            data-testid="input-responsavel-legal-nome"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <Label className="text-[11px]">CPF do responsável</Label>
+                          <Input
+                            className="h-8 text-xs bg-background"
+                            value={responsavelCpf}
+                            onChange={(e) => setResponsavelCpf(e.target.value)}
+                            placeholder="000.000.000-00"
+                            data-testid="input-responsavel-legal-cpf"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <Label className="text-[11px]">Vínculo / parentesco *</Label>
+                          <Input
+                            className="h-8 text-xs bg-background"
+                            value={responsavelParentesco}
+                            onChange={(e) => {
+                              setResponsavelParentesco(e.target.value);
+                              setParentesco(e.target.value);
+                            }}
+                            placeholder="Mãe, Pai, Tutor..."
+                            data-testid="input-responsavel-legal-vinculo"
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {testemunhasLista.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {testemunhasLista.map((t) => (
+                          <Badge key={t.id} variant="secondary" className="text-[11px] gap-1.5">
+                            <span>Testemunha: {t.nome}</span>
+                            <button
+                              type="button"
+                              onClick={() => setTestemunhasLista((prev) => prev.filter((x) => x.id !== t.id))}
+                              className="text-muted-foreground hover:text-destructive"
+                            >
+                              ×
+                            </button>
+                          </Badge>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* ========================================================== */}
                 {/* MODO DE EMISSÃO RÁPIDA — CONFIRMAÇÃO E ASSINATURA DIRETA   */}
                 {/* ========================================================== */}
                 {modoRapido && !jaEmitido && (
@@ -2540,7 +2884,7 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
                         data-testid="central-checkbox-revisao-rapida"
                       />
                       <span className="text-xs leading-relaxed">
-                        <strong>Confirmação clínica obrigatória:</strong> Revise e confirme que o conteúdo acima (incluindo sugestões do modelo) está adequado para <strong>{paciente.nome}</strong> antes de emitir e assinar.
+                        <strong>Confirmação clínica obrigatória:</strong> Revise e confirme que o conteúdo acima (incluindo sugestões do modelo) está adequado para <strong>{paciente.nome}</strong> antes de emitir.
                       </span>
                     </label>
                     <div className="flex flex-col sm:flex-row gap-2">
@@ -2548,7 +2892,7 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
                         type="button"
                         className="flex-1 min-h-[44px] font-semibold"
                         disabled={salvando || !revisaoConfirmada || !resolucao.prontoParaEmissao || !validacaoRetroativo.permitido}
-                        onClick={() => setSignatureProfOpen(true)}
+                        onClick={acionarEmissaoConformeAssinatura}
                         data-testid="central-btn-emitir-rapido"
                       >
                         {salvando ? (
@@ -2556,7 +2900,13 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
                         ) : (
                           <FileSignature className="h-4 w-4 mr-2" />
                         )}
-                        {exigeAssinaturaPac ? 'Emitir e assinar agora' : 'Emitir, assinar e concluir'}
+                        {modoAssinatura === 'sem_assinatura'
+                          ? 'Emitir e arquivar (sem assinatura)'
+                          : modoAssinatura === 'somente_paciente'
+                            ? 'Emitir para assinatura do paciente'
+                            : exigeAssinaturaPac
+                              ? 'Emitir e assinar agora'
+                              : 'Emitir, assinar e concluir'}
                       </Button>
                     </div>
                   </div>
@@ -2833,7 +3183,7 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
                         type="button"
                         className="flex-1 min-h-[46px] text-sm font-semibold"
                         disabled={salvando || !revisaoConfirmada || !resolucao.prontoParaEmissao}
-                        onClick={() => setSignatureProfOpen(true)}
+                        onClick={acionarEmissaoConformeAssinatura}
                         data-testid="central-btn-emitir-e-assinar"
                       >
                         {salvando ? (
@@ -2841,7 +3191,13 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
                         ) : (
                           <FileSignature className="h-4 w-4 mr-2" />
                         )}
-                        {exigeAssinaturaPac ? 'Emitir e assinar' : 'Emitir, assinar e concluir'}
+                        {modoAssinatura === 'sem_assinatura'
+                          ? 'Emitir e concluir (sem assinatura)'
+                          : modoAssinatura === 'somente_paciente'
+                            ? 'Emitir para assinatura do paciente'
+                            : exigeAssinaturaPac
+                              ? 'Emitir e assinar'
+                              : 'Emitir, assinar e concluir'}
                       </Button>
                       <Button
                         type="button"

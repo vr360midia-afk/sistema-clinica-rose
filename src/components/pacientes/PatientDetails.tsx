@@ -486,7 +486,19 @@ const PatientDetails = ({ patient, onClose, onEdit, onSchedule, onAddProcediment
             <span className="truncate">Orçamento</span>
           </button>
 
-          {/* 4. Financeiro — ícone e texto proporcional (abre financeiro do paciente) */}
+          {/* 4. Novo Documento — atalho direto para a Central de Documentos Personalizáveis */}
+          <button
+            type="button"
+            data-testid="acao-rapida-novo-documento"
+            onClick={() => setCentralClinicaModalOpen(true)}
+            title="Emitir novo documento clínico, termo, declaração ou TCLE para este paciente"
+            className="flex-1 min-w-0 h-11 min-h-[44px] px-1.5 sm:px-3 rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/15 text-amber-800 dark:text-amber-300 flex items-center justify-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs font-semibold transition-colors"
+          >
+            <BookOpen className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
+            <span className="truncate">+ Novo Doc</span>
+          </button>
+
+          {/* 5. Financeiro — ícone e texto proporcional (abre financeiro do paciente) */}
           <button
             type="button"
             data-testid="acao-rapida-financeiro"

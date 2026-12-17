@@ -1,10 +1,23 @@
 /**
- * V5.2 — MOTOR LOCAL DE IMPORTAÇÃO DE DOCUMENTOS (.DOCX, .PDF, .TXT, .MD, .HTML)
+ * V5.2 — MOTOR LOCAL DE IMPORTAÇÃO SEGURA DE DOCUMENTOS (.DOCX, .PDF, .TXT, .MD, .HTML)
  *
- * 100% local no navegador (ZERO envio a APIs externas / ZERO IA externa).
- * Converte arquivos existentes da clínica em texto estruturado seguro e editável
- * no Editor Visual da Central de Documentos Clínicos, sem jamais expor HTML bruto.
+ * - 100% local no navegador (ZERO IA externa / ZERO envio a APIs de terceiros).
+ * - Validação estrita de upload (extensão, tamanho, magic bytes, bloqueio de executáveis/SVG/macros).
+ * - Sanitização anti-XSS rigorosa (remove <script>, <iframe>, on*=, javascript:, vbscript:, data:text/html).
+ * - DOCX / TXT: conversão para conteúdo editável com detecção explícita de eventuais perdas de formatação.
+ * - PDF: detecta assinatura digital prévia (/ByteRange, /SubFilter, /Type /Sig) e BLOQUEIA modificação
+ *   de PDFs previamente assinados; quando compatível, PRESERVA o arquivo PDF original (upload em Storage
+ *   privado, sem Base64 desnecessário no banco) e permite posicionamento de campos de assinatura.
  */
+
+export interface PosicaoAssinaturaPdf {
+  id: string;
+  papel: string;
+  pagina: number;
+  xPercent: number;
+  yPercent: number;
+  larguraPercent: number;
+}
 
 export interface ResultadoImportacaoDocumento {
   tituloSugerido: string;
@@ -12,6 +25,156 @@ export interface ResultadoImportacaoDocumento {
   formatoOrigem: 'docx' | 'pdf' | 'txt' | 'md' | 'html';
   totalParagrafos: number;
   avisos: string[];
+  avisosPerdaFormatacao: string[];
+  /** Para PDFs compatíveis (não assinados digitalmente), preserva o arquivo original + metadados */
+  pdfOriginalPreservado?: {
+    nomeArquivo: string;
+    tamanhoBytes: number;
+    totalPaginas: number;
+    assinadoDigitalmente: boolean;
+    posicoesAssinatura: PosicaoAssinaturaPdf[];
+  } | null;
+}
+
+export const TAMANHO_MAXIMO_UPLOAD_BYTES = 15 * 1024 * 1024; // 15 MB
+
+const EXTENSOES_PERMITIDAS = new Set(['docx', 'pdf', 'txt', 'md', 'html', 'htm']);
+const EXTENSOES_PROIBIDAS = new Set([
+  'exe', 'dll', 'bat', 'cmd', 'ps1', 'sh', 'js', 'mjs', 'cjs', 'vbs', 'svg', 'docm', 'xlsm', 'php', 'jar', 'msi',
+]);
+
+export function sanitizarConteudoContraXss(texto: string): string {
+  return String(texto || '')
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<style[\s\S]*?<\/style>/gi, '')
+    .replace(/<(?:iframe|object|embed|applet|svg|math|form|meta|link|base)[\s\S]*?(?:<\/(?:iframe|object|embed|applet|svg|math|form)>|\/?>)/gi, '')
+    .replace(/\bon[a-z]{2,20}\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/\b(?:javascript|vbscript)\s*:/gi, '')
+    .replace(/data\s*:\s*text\/html/gi, '')
+    .replace(/<[^>]+>/g, '');
+}
+
+/**
+ * Valida nome, extensão, tamanho e magic bytes do arquivo antes de processar.
+ */
+export function validarArquivoUploadDocumento(params: {
+  nomeArquivo: string;
+  tamanhoBytes: number;
+  bytesIniciais?: Uint8Array;
+}): { valido: boolean; extensao: string; erro?: string } {
+  const nome = String(params.nomeArquivo || '').trim();
+  const ext = (nome.split('.').pop() || '').toLowerCase();
+
+  if (!ext || EXTENSOES_PROIBIDAS.has(ext) || !EXTENSOES_PERMITIDAS.has(ext)) {
+    return {
+      valido: false,
+      extensao: ext,
+      erro: 'Formato de arquivo não permitido por segurança. Utilize apenas .docx, .pdf, .txt, .md ou .html.',
+    };
+  }
+
+  if (params.tamanhoBytes <= 0) {
+    return { valido: false, extensao: ext, erro: 'O arquivo selecionado está vazio.' };
+  }
+
+  if (params.tamanhoBytes > TAMANHO_MAXIMO_UPLOAD_BYTES) {
+    return {
+      valido: false,
+      extensao: ext,
+      erro: 'Arquivo excede o limite máximo de 15 MB.',
+    };
+  }
+
+  if (params.bytesIniciais && params.bytesIniciais.length >= 4) {
+    const b = params.bytesIniciais;
+    if (ext === 'pdf') {
+      const isPdfMagic = b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46; // %PDF
+      if (!isPdfMagic) {
+        return {
+          valido: false,
+          extensao: ext,
+          erro: 'Assinatura binária inválida: o arquivo não corresponde a um PDF legítimo (%PDF).',
+        };
+      }
+    }
+    if (ext === 'docx') {
+      const isZipMagic = b[0] === 0x50 && b[1] === 0x4b && (b[2] === 0x03 || b[2] === 0x05); // PK\x03\x04
+      if (!isZipMagic) {
+        return {
+          valido: false,
+          extensao: ext,
+          erro: 'Assinatura binária inválida: o arquivo não corresponde a um documento .docx válido.',
+        };
+      }
+    }
+  }
+
+  return { valido: true, extensao: ext };
+}
+
+/**
+ * Detecta se um PDF possui assinatura digital embutida (/ByteRange + /SubFilter /adbe.pkcs7 / ETSI.CAdES / /Type /Sig).
+ * Regra obrigatória: NUNCA modificar PDFs previamente assinados digitalmente.
+ */
+export function detectarAssinaturaDigitalEmPdf(buffer: ArrayBuffer | Uint8Array): {
+  assinadoDigitalmente: boolean;
+  motivo?: string;
+} {
+  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  let text = '';
+  const step = 32768;
+  for (let i = 0; i < bytes.length; i += step) {
+    text += String.fromCharCode(...bytes.subarray(i, Math.min(bytes.length, i + step)));
+  }
+
+  const temByteRange = /\/ByteRange\s*\[\s*\d+\s+\d+\s+\d+\s+\d+\s*\]/.test(text);
+  const temSubFilterSig =
+    /\/SubFilter\s*\/(?:adbe\.pkcs7\.(?:detached|sha1)|adbe\.x509\.rsa_sha1|ETSI\.CAdES\.detached|ETSI\.RFC3161)/i.test(
+      text
+    );
+  const temTypeSig = /\/Type\s*\/Sig\b/.test(text) && /\/Contents\s*<[0-9a-fA-F]{32,}>/.test(text);
+
+  if (temByteRange && (temSubFilterSig || temTypeSig)) {
+    return {
+      assinadoDigitalmente: true,
+      motivo:
+        'PDF previamente assinado digitalmente detectado (/ByteRange + assinatura criptográfica). Por integridade documental, PDFs assinados não podem ser modificados.',
+    };
+  }
+
+  if (temSubFilterSig) {
+    return {
+      assinadoDigitalmente: true,
+      motivo:
+        'PDF com certificado/assinatura digital embutida (PKCS#7 / CAdES). Não é permitido modificar arquivos previamente assinados.',
+    };
+  }
+
+  return { assinadoDigitalmente: false };
+}
+
+/**
+ * Analisa o XML de um DOCX para alertar transparentemente sobre eventuais perdas de formatação
+ * (ex.: desenhos flutuantes, caixas de texto, múltiplas colunas, notas de rodapé, macros/objetos).
+ */
+export function detectarPerdasFormatacaoDocx(xml: string): string[] {
+  const perdas: string[] = [];
+  if (/<w:drawing\b|<v:shape\b|<w:pict\b/.test(xml)) {
+    perdas.push('Imagens ou formas flutuantes do Word podem precisar ser reinseridas pelo botão de imagem do editor.');
+  }
+  if (/<w:cols\s+[^>]*w:num="(?:[2-9]|\d{2,})"/.test(xml)) {
+    perdas.push('Layout em múltiplas colunas foi convertido para fluxo vertical linear.');
+  }
+  if (/<w:footnoteReference\b|<w:endnoteReference\b/.test(xml)) {
+    perdas.push('Notas de rodapé/fim do documento original não são migradas automaticamente.');
+  }
+  if (/<w:object\b|<w:oleObject\b/.test(xml)) {
+    perdas.push('Objetos incorporados (OLE/gráficos externos) foram ignorados por segurança.');
+  }
+  if (/<w:txbxContent\b/.test(xml)) {
+    perdas.push('Caixas de texto flutuantes podem perder posicionamento absoluto.');
+  }
+  return perdas;
 }
 
 function extrairTituloDoNomeArquivo(nomeArquivo: string): string {
@@ -36,13 +199,15 @@ function decodificarEntidadesXml(texto: string): string {
 }
 
 /**
- * Converte HTML seguro (ex.: colado ou importado de .html) em nosso formato estruturado
- * sem nenhuma tag HTML exposta ao usuário comum.
+ * Converte HTML em texto estruturado seguro sem expor HTML nem permitir XSS.
  */
 export function converterHtmlParaTextoEstruturado(html: string): string {
   let s = String(html || '')
     .replace(/<script[\s\S]*?<\/script>/gi, '')
     .replace(/<style[\s\S]*?<\/style>/gi, '')
+    .replace(/<(?:iframe|object|embed|svg|math)[\s\S]*?(?:<\/(?:iframe|object|embed|svg|math)>|\/?>)/gi, '')
+    .replace(/\bon[a-z]{2,20}\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/\b(?:javascript|vbscript)\s*:/gi, '')
     .replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, (_, t) => `\n[${t.replace(/<[^>]+>/g, '').trim()}]\n`)
     .replace(/<h2[^>]*>([\s\S]*?)<\/h2>/gi, (_, t) => `\n[SUB:${t.replace(/<[^>]+>/g, '').trim()}]\n`)
     .replace(/<h[3-6][^>]*>([\s\S]*?)<\/h[3-6]>/gi, (_, t) => `\n**${t.replace(/<[^>]+>/g, '').trim()}**\n`)
@@ -55,7 +220,7 @@ export function converterHtmlParaTextoEstruturado(html: string): string {
     .replace(/<\/(?:td|th)>/gi, ' | ')
     .replace(/<[^>]+>/g, '');
 
-  s = decodificarEntidadesXml(s)
+  s = sanitizarConteudoContraXss(decodificarEntidadesXml(s))
     .replace(/\r\n/g, '\n')
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
@@ -71,7 +236,6 @@ export function converterHtmlParaTextoEstruturado(html: string): string {
 export function extrairTextoEstruturadoDeDocumentXml(xml: string): string {
   const blocos: string[] = [];
 
-  // Processa tabelas e parágrafos em ordem de aparição
   const tokenRegex = /<w:tbl\b[\s\S]*?<\/w:tbl>|<w:p\b[\s\S]*?<\/w:p>/g;
   let m: RegExpExecArray | null;
   while ((m = tokenRegex.exec(xml)) !== null) {
@@ -99,7 +263,6 @@ export function extrairTextoEstruturadoDeDocumentXml(xml: string): string {
       continue;
     }
 
-    // Parágrafo Word
     const isHeading = /<w:pStyle\s+[^>]*w:val="(?:Heading|T[ií]tulo|Title)[^"]*"/i.test(chunk);
     const isList = /<w:numPr\b/.test(chunk);
     const isBoldParagraph =
@@ -123,7 +286,7 @@ export function extrairTextoEstruturadoDeDocumentXml(xml: string): string {
     }
   }
 
-  return blocos.join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
+  return sanitizarConteudoContraXss(blocos.join('\n\n').replace(/\n{3,}/g, '\n\n').trim());
 }
 
 async function inflarDeflateRaw(compressed: Uint8Array): Promise<Uint8Array> {
@@ -154,14 +317,10 @@ async function inflarDeflateRaw(compressed: Uint8Array): Promise<Uint8Array> {
   throw new Error('Navegador sem suporte a descompressão nativa para arquivos .docx.');
 }
 
-/**
- * Leitor ZIP minimalista e seguro para extrair exclusivamente `word/document.xml` de arquivos .DOCX.
- */
 export async function extrairDocumentXmlDeDocxBuffer(buffer: ArrayBuffer): Promise<string> {
   const bytes = new Uint8Array(buffer);
   const view = new DataView(buffer);
 
-  // Localiza End of Central Directory (assinatura 0x06054b50)
   let eocdOffset = -1;
   for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65558); i--) {
     if (view.getUint32(i, true) === 0x06054b50) {
@@ -208,7 +367,10 @@ export async function extrairDocumentXmlDeDocxBuffer(buffer: ArrayBuffer): Promi
   throw new Error('Não foi possível encontrar o conteúdo principal dentro do arquivo .docx.');
 }
 
-async function extrairTextoDePdfBuffer(buffer: ArrayBuffer): Promise<string> {
+async function extrairTextoEPaginasDePdfBuffer(buffer: ArrayBuffer): Promise<{
+  texto: string;
+  totalPaginas: number;
+}> {
   const pdfjs = await import('pdfjs-dist');
   const loadingTask = pdfjs.getDocument({ data: new Uint8Array(buffer), useSystemFonts: true });
   const pdfDoc = await loadingTask.promise;
@@ -236,52 +398,115 @@ async function extrairTextoDePdfBuffer(buffer: ArrayBuffer): Promise<string> {
     if (linhasPag.length > 0) paginas.push(linhasPag.join('\n'));
   }
 
-  return paginas.join('\n\n---QUEBRA-DE-PAGINA---\n\n').trim();
+  return {
+    texto: sanitizarConteudoContraXss(paginas.join('\n\n---QUEBRA-DE-PAGINA---\n\n').trim()),
+    totalPaginas: pdfDoc.numPages,
+  };
 }
 
 /**
- * Importa localmente um arquivo (.docx, .pdf, .txt, .md, .html) e devolve
- * título sugerido + conteúdo estruturado seguro para o editor visual.
+ * Importa localmente um arquivo (.docx, .pdf, .txt, .md, .html) com validação de segurança,
+ * detecção de assinatura digital em PDF, detecção de perdas de formatação em DOCX e sanitização anti-XSS.
  */
 export async function importarArquivoParaDocumentoClinico(
   file: File
 ): Promise<ResultadoImportacaoDocumento> {
   const nome = file.name || 'documento.txt';
-  const ext = (nome.split('.').pop() || '').toLowerCase();
+  const buf = await file.arrayBuffer();
+  const bytesIniciais = new Uint8Array(buf.slice(0, 16));
+
+  const validacao = validarArquivoUploadDocumento({
+    nomeArquivo: nome,
+    tamanhoBytes: file.size,
+    bytesIniciais,
+  });
+  if (!validacao.valido) {
+    throw new Error(validacao.erro || 'Arquivo inválido.');
+  }
+
+  const ext = validacao.extensao;
   const avisos: string[] = [];
+  const avisosPerdaFormatacao: string[] = [];
   let conteudo = '';
   let formatoOrigem: ResultadoImportacaoDocumento['formatoOrigem'] = 'txt';
+  let pdfOriginalPreservado: ResultadoImportacaoDocumento['pdfOriginalPreservado'] = null;
 
   if (ext === 'txt' || ext === 'md') {
     formatoOrigem = ext === 'md' ? 'md' : 'txt';
-    conteudo = (await file.text())
-      .replace(/\r\n/g, '\n')
-      .replace(/^#\s+(.+)$/gm, '[$1]')
-      .replace(/^##\s+(.+)$/gm, '[SUB:$1]')
-      .replace(/\n{3,}/g, '\n\n')
-      .trim();
+    const textoBruto = new TextDecoder('utf-8').decode(buf);
+    conteudo = sanitizarConteudoContraXss(
+      textoBruto
+        .replace(/\r\n/g, '\n')
+        .replace(/^#\s+(.+)$/gm, '[$1]')
+        .replace(/^##\s+(.+)$/gm, '[SUB:$1]')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim()
+    );
   } else if (ext === 'html' || ext === 'htm') {
     formatoOrigem = 'html';
-    conteudo = converterHtmlParaTextoEstruturado(await file.text());
-    avisos.push('Códigos HTML foram convertidos automaticamente para formatação visual segura.');
+    const htmlBruto = new TextDecoder('utf-8').decode(buf);
+    conteudo = converterHtmlParaTextoEstruturado(htmlBruto);
+    avisos.push('Códigos HTML foram convertidos para formatação visual segura (sanitização anti-XSS).');
   } else if (ext === 'docx') {
     formatoOrigem = 'docx';
-    const buf = await file.arrayBuffer();
     const xml = await extrairDocumentXmlDeDocxBuffer(buf);
+    avisosPerdaFormatacao.push(...detectarPerdasFormatacaoDocx(xml));
     conteudo = extrairTextoEstruturadoDeDocumentXml(xml);
   } else if (ext === 'pdf') {
     formatoOrigem = 'pdf';
-    const buf = await file.arrayBuffer();
-    conteudo = await extrairTextoDePdfBuffer(buf);
-    if (!conteudo) {
-      avisos.push('O PDF parece ser composto apenas por imagens digitalizadas (sem camada de texto selecionável).');
+    // Regra obrigatória: verificar se o PDF já possui assinatura digital e impedir modificação!
+    const detSig = detectarAssinaturaDigitalEmPdf(buf);
+    if (detSig.assinadoDigitalmente) {
+      throw new Error(
+        detSig.motivo ||
+          'Este PDF já está assinado digitalmente e não pode ser modificado para preservar sua integridade.'
+      );
     }
-  } else {
-    throw new Error('Formato não suportado. Utilize arquivos .docx, .pdf, .txt, .md ou .html.');
+
+    let totalPaginas = 1;
+    try {
+      const extr = await extrairTextoEPaginasDePdfBuffer(buf);
+      conteudo = extr.texto;
+      totalPaginas = extr.totalPaginas;
+    } catch {
+      totalPaginas = 1;
+    }
+
+    if (!conteudo) {
+      conteudo = `[DOCUMENTO PDF ORIGINAL PRESERVADO]\nArquivo original: ${nome}\nEste documento preserva o arquivo PDF original enviado pela clínica, com campos de assinatura posicionados para validação do paciente.`;
+      avisos.push('PDF sem camada de texto selecionável: o arquivo PDF original foi preservado integralmente.');
+    } else {
+      avisos.push('Arquivo PDF original preservado com posicionamento configurável dos campos de assinatura.');
+    }
+
+    pdfOriginalPreservado = {
+      nomeArquivo: nome,
+      tamanhoBytes: file.size,
+      totalPaginas,
+      assinadoDigitalmente: false,
+      posicoesAssinatura: [
+        {
+          id: 'sig-pdf-prof',
+          papel: 'Profissional Responsável',
+          pagina: totalPaginas,
+          xPercent: 8,
+          yPercent: 80,
+          larguraPercent: 40,
+        },
+        {
+          id: 'sig-pdf-pac',
+          papel: 'Paciente / Responsável Legal',
+          pagina: totalPaginas,
+          xPercent: 52,
+          yPercent: 80,
+          larguraPercent: 40,
+        },
+      ],
+    };
   }
 
   if (!conteudo.trim()) {
-    throw new Error('Não foi possível extrair texto legível do arquivo selecionado.');
+    throw new Error('Não foi possível extrair conteúdo legível do arquivo selecionado.');
   }
 
   const linhasNaoVazias = conteudo.split('\n').map((l) => l.trim()).filter(Boolean);
@@ -291,7 +516,7 @@ export async function importarArquivoParaDocumentoClinico(
     .trim();
 
   const tituloSugerido =
-    primeiraLinhaLimpa.length >= 4 && primeiraLinhaLimpa.length <= 90
+    primeiraLinhaLimpa.length >= 4 && primeiraLinhaLimpa.length <= 90 && formatoOrigem !== 'pdf'
       ? primeiraLinhaLimpa
       : extrairTituloDoNomeArquivo(nome);
 
@@ -301,5 +526,7 @@ export async function importarArquivoParaDocumentoClinico(
     formatoOrigem,
     totalParagrafos: linhasNaoVazias.length,
     avisos,
+    avisosPerdaFormatacao,
+    pdfOriginalPreservado,
   };
 }

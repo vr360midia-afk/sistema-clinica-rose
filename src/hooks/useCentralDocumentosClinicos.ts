@@ -815,6 +815,90 @@ export function useCentralDocumentosClinicos(pacienteId?: string, enabled = true
     [clinicaId, arquivarPdfDefinitivo, invalidar]
   );
 
+  /**
+   * Emite documentos configurados como "sem_assinatura" (conclui imediatamente) ou
+   * "somente_paciente" (gera link público / assinatura presencial sem exigir assinatura prévia da profissional).
+   */
+  const emitirSemAssinaturaProfissional = useCallback(
+    async (params: {
+      documento: DocumentoClinicoCentral;
+      modo: 'sem_assinatura' | 'somente_paciente';
+    }) => {
+      if (!clinicaId) throw new Error('Clínica não identificada');
+      if (!params.documento.revisaoClinicaConfirmada) {
+        throw new Error('Confirme a revisão antes de emitir o documento.');
+      }
+      const nowIso = new Date().toISOString();
+      const proximoStatus: StatusDocumentoCentral =
+        params.modo === 'sem_assinatura' ? 'concluido' : 'assinatura_paciente_pendente';
+
+      const hash = await calcularSha256Hex(
+        JSON.stringify({
+          codigo: params.documento.codigoDocumento,
+          versao: params.documento.versao,
+          grupo: params.documento.grupo,
+          modoAssinatura: params.modo,
+          textoRenderizado: params.documento.textoRenderizado,
+          blocoDeclaracao: params.documento.blocoDeclaracao,
+          emitidoEm: nowIso,
+        })
+      );
+
+      const { data, error } = await (supabase as any)
+        .from('documentos_clinicos_central')
+        .update({
+          status: proximoStatus,
+          hash_integridade: hash,
+          historico_eventos: [
+            ...(params.documento.historicoEventos || []),
+            {
+              tipo: params.modo === 'sem_assinatura' ? 'emitido_sem_assinatura' : 'emitido_somente_paciente',
+              dataHora: nowIso,
+              proximoStatus,
+            },
+          ],
+        })
+        .eq('id', params.documento.id)
+        .eq('user_id', clinicaId)
+        .select('*')
+        .single();
+      if (error) throw error;
+      const mapped = mapDocumento(data);
+      if (proximoStatus === 'concluido') {
+        try {
+          return await arquivarPdfDefinitivo(mapped);
+        } catch {
+          await invalidar();
+          return mapped;
+        }
+      }
+      await invalidar();
+      return mapped;
+    },
+    [clinicaId, arquivarPdfDefinitivo, invalidar]
+  );
+
+  /**
+   * Faz upload seguro de anexos (imagens ou PDF original preservado) para o bucket privado
+   * `documentos-pacientes`, evitando armazenamento de Base64 pesado no banco de dados.
+   */
+  const uploadAssetPrivadoCentral = useCallback(
+    async (file: File, subpasta: 'imagens' | 'originais' = 'imagens'): Promise<{ storagePath: string; signedUrl: string | null }> => {
+      if (!clinicaId) throw new Error('Clínica não identificada');
+      const ext = (file.name.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const storagePath = `central-clinica/${subpasta}/${clinicaId}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
+      const { error: upErr } = await supabase.storage
+        .from('documentos-pacientes')
+        .upload(storagePath, file, { contentType: file.type || 'application/octet-stream', upsert: false });
+      if (upErr) throw upErr;
+      const { data: signed } = await supabase.storage
+        .from('documentos-pacientes')
+        .createSignedUrl(storagePath, 3600);
+      return { storagePath, signedUrl: signed?.signedUrl || null };
+    },
+    [clinicaId]
+  );
+
   const assinarPacientePresencial = useCallback(
     async (params: {
       documento: DocumentoClinicoCentral;
@@ -1030,6 +1114,8 @@ export function useCentralDocumentosClinicos(pacienteId?: string, enabled = true
     refetch,
     salvarRascunho,
     assinarProfissionalEEmitir,
+    emitirSemAssinaturaProfissional,
+    uploadAssetPrivadoCentral,
     assinarPacientePresencial,
     registrarRecusaSemAssinatura,
     arquivarPdfDefinitivo,

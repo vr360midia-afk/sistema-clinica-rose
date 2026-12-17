@@ -45,6 +45,34 @@ export type TipoCampoModelo = 'texto' | 'textarea' | 'data' | 'selecao' | 'check
 export type ModoCriacaoDocumento = 'do_zero' | 'modelo_existente' | 'avulso' | 'importado';
 export type ModoEmissaoDocumento = 'guiado' | 'rapido' | 'texto_livre';
 
+export type ModoAssinaturaDocumento =
+  | 'sem_assinatura'
+  | 'somente_paciente'
+  | 'somente_profissional'
+  | 'paciente_e_profissional'
+  | 'responsavel_legal';
+
+export interface ConfigAssinaturaDocumento {
+  modo: ModoAssinaturaDocumento;
+  exigeProfissional: boolean;
+  exigePaciente: boolean;
+  exigeResponsavelLegal: boolean;
+  responsavelLegalNome?: string;
+  responsavelLegalCpf?: string;
+  responsavelLegalParentesco?: string;
+  testemunhas?: Array<{ id: string; nome: string; documento?: string; opcional?: boolean }>;
+  multiplosSignatarios?: Array<{ id: string; papel: string; nome?: string; documento?: string; obrigatorio?: boolean }>;
+}
+
+export interface PosicaoAssinaturaPdfConfig {
+  id: string;
+  papel: string;
+  pagina: number;
+  xPercent: number;
+  yPercent: number;
+  larguraPercent: number;
+}
+
 export type OrigemDadoCampo =
   | 'cadastro_paciente'
   | 'anamnese'
@@ -74,6 +102,9 @@ export interface AssinaturaExtraConfig {
 
 export interface ImagemDocumentoConfig {
   id: string;
+  /** Caminho privado no Storage (preferencial — evita Base64 pesado no banco) */
+  storagePath?: string;
+  /** Preview local temporário ou dataUrl leve */
   dataUrl: string;
   legenda?: string;
   larguraPercent?: number;
@@ -90,7 +121,52 @@ export interface ConfigVisualDocumento {
   alinhamentoPadrao?: 'left' | 'center' | 'right' | 'justify';
   imagens?: ImagemDocumentoConfig[];
   assinaturasExtras?: AssinaturaExtraConfig[];
+  configAssinatura?: ConfigAssinaturaDocumento;
+  pdfOriginalStoragePath?: string;
+  pdfOriginalNome?: string;
+  pdfOriginalTotalPaginas?: number;
+  posicoesAssinaturaPdf?: PosicaoAssinaturaPdfConfig[];
 }
+
+export interface VariavelAutomaticaCatalogo {
+  chave: string;
+  rotulo: string;
+  categoria: 'paciente' | 'responsavel' | 'profissional' | 'clinica' | 'atendimento';
+}
+
+/**
+ * Catálogo completo das 19 variáveis automáticas pesquisáveis (Seção 5)
+ * Nunca inventa dados: quando ausente no cadastro/prontuário, deixa vazio ou solicita confirmação.
+ */
+export const VARIAVEIS_AUTOMATICAS_CATALOGO: VariavelAutomaticaCatalogo[] = [
+  { chave: 'nome_paciente', rotulo: 'Nome do paciente', categoria: 'paciente' },
+  { chave: 'cpf_paciente', rotulo: 'CPF do paciente', categoria: 'paciente' },
+  { chave: 'rg_paciente', rotulo: 'RG do paciente', categoria: 'paciente' },
+  { chave: 'data_nascimento_paciente', rotulo: 'Data de nascimento', categoria: 'paciente' },
+  { chave: 'idade_paciente', rotulo: 'Idade do paciente', categoria: 'paciente' },
+  { chave: 'endereco_paciente', rotulo: 'Endereço do paciente', categoria: 'paciente' },
+  { chave: 'telefone_paciente', rotulo: 'Telefone do paciente', categoria: 'paciente' },
+  { chave: 'email_paciente', rotulo: 'E-mail do paciente', categoria: 'paciente' },
+  { chave: 'nome_responsavel_legal', rotulo: 'Nome do responsável legal', categoria: 'responsavel' },
+  { chave: 'cpf_responsavel_legal', rotulo: 'CPF do responsável legal', categoria: 'responsavel' },
+  { chave: 'nome_profissional', rotulo: 'Nome da profissional', categoria: 'profissional' },
+  { chave: 'cro_profissional', rotulo: 'CRO da profissional', categoria: 'profissional' },
+  { chave: 'dados_clinica', rotulo: 'Dados da clínica', categoria: 'clinica' },
+  { chave: 'cnpj_clinica', rotulo: 'CNPJ da clínica', categoria: 'clinica' },
+  { chave: 'procedimentos_realizados', rotulo: 'Procedimentos', categoria: 'atendimento' },
+  { chave: 'regiao_tratada', rotulo: 'Elementos dentários', categoria: 'atendimento' },
+  { chave: 'data_procedimento', rotulo: 'Data do atendimento', categoria: 'atendimento' },
+  { chave: 'data_emissao', rotulo: 'Data atual', categoria: 'atendimento' },
+  { chave: 'numero_documento', rotulo: 'Número do documento', categoria: 'atendimento' },
+];
+
+export const LABELS_MODO_ASSINATURA: Record<ModoAssinaturaDocumento, string> = {
+  paciente_e_profissional: 'Paciente e profissional',
+  somente_paciente: 'Somente paciente',
+  somente_profissional: 'Somente profissional',
+  responsavel_legal: 'Responsável legal (e profissional)',
+  sem_assinatura: 'Sem assinatura (informativo / declaração)',
+};
 
 export interface CampoVariavelModelo {
   chave: string;
@@ -1816,19 +1892,34 @@ export function avaliarVisibilidadeEObrigatoriedadeCampo(
  */
 export const CHAVES_CAMPOS_AUTOMATICOS_OU_UNICOS = new Set<string>([
   'data_procedimento',
+  'data_atendimento',
   'data_retorno',
   'data_emissao',
+  'data_atual',
   'data_conclusao',
   'data_entrega',
   'data_consulta',
   'data_hora_atendimento',
   'nome_paciente',
   'identificacao_paciente',
+  'cpf_paciente',
+  'rg_paciente',
+  'data_nascimento_paciente',
+  'idade_paciente',
+  'endereco_paciente',
+  'telefone_paciente',
+  'email_paciente',
+  'nome_responsavel_legal',
+  'cpf_responsavel_legal',
   'destinatario',
   'nome_profissional',
   'cro_profissional',
   'nome_clinica',
+  'dados_clinica',
+  'cnpj_clinica',
   'telefone_clinica',
+  'numero_documento',
+  'codigo_documento',
 ]);
 
 /**
@@ -2013,13 +2104,25 @@ export function expandirAliasesValoresDocumento(
     out[k] = String(v ?? '').trim();
   }
 
-  const dataProc = out.data_procedimento || '';
+  const dataProc = out.data_procedimento || out.data_atendimento || '';
   if (dataProc) {
+    if (!out.data_procedimento) out.data_procedimento = dataProc;
+    if (!out.data_atendimento) out.data_atendimento = dataProc;
     if (!out.data_conclusao) out.data_conclusao = dataProc;
     if (!out.data_entrega) out.data_entrega = dataProc;
     if (!out.data_consulta) out.data_consulta = dataProc;
     if (!out.data_hora_atendimento) out.data_hora_atendimento = dataProc;
   }
+
+  if (out.data_emissao && !out.data_atual) out.data_atual = out.data_emissao;
+  if (out.data_atual && !out.data_emissao) out.data_emissao = out.data_atual;
+  if (out.numero_documento && !out.codigo_documento) out.codigo_documento = out.numero_documento;
+  if (out.codigo_documento && !out.numero_documento) out.numero_documento = out.codigo_documento;
+  if (out.cpf_paciente && !out.identificacao_paciente) out.identificacao_paciente = out.cpf_paciente;
+  if (out.identificacao_paciente && !out.cpf_paciente) out.cpf_paciente = out.identificacao_paciente;
+  if (out.nome_clinica && !out.dados_clinica) out.dados_clinica = out.nome_clinica;
+  if (out.procedimentos_realizados && !out.procedimentos) out.procedimentos = out.procedimentos_realizados;
+  if (out.procedimentos && !out.procedimentos_realizados) out.procedimentos_realizados = out.procedimentos;
 
   // Reaproveitamento bidirecional entre regiao_tratada e elementos_dentarios (MOD-27 e derivados)
   if (out.regiao_tratada && !out.elementos_dentarios) {
@@ -2194,7 +2297,14 @@ export function validarDataDocumentoRetroativo(params: {
 export function sanitizarTextoFinalDocumento(texto: string): string {
   if (!texto) return '';
   let limpo = removerSugestoesInternasDoTexto(texto)
-    // Remove eventuais tags HTML técnicas (ex.: <script>, <div>, <p>, <br>) mantendo quebras limpas
+    // Proteção estrita contra XSS e conteúdo malicioso (Seção 10)
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<style[\s\S]*?<\/style>/gi, '')
+    .replace(/<(?:iframe|object|embed|applet|svg|math|form|meta|link|base)[\s\S]*?(?:<\/(?:iframe|object|embed|applet|svg|math|form)>|\/?>)/gi, '')
+    .replace(/\bon[a-z]{2,20}\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/\b(?:javascript|vbscript)\s*:/gi, '')
+    .replace(/data\s*:\s*text\/html/gi, '')
+    // Remove eventuais tags HTML técnicas mantendo quebras limpas
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/(?:p|div|li|tr|h[1-6])>/gi, '\n')
     .replace(/<[^>]+>/g, '');

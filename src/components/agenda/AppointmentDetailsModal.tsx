@@ -1,5 +1,7 @@
-import React from 'react';
+import React, { lazy, Suspense, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useDentalSystem } from '@/context/DentalSystemContext';
+const CentralDocumentoClinicoModal = lazy(() => import('@/components/documentos-clinicos/CentralDocumentoClinicoModal'));
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -73,9 +75,12 @@ const AppointmentDetailsModal = ({
   onAbrirFicha,
 }: AppointmentDetailsModalProps) => {
   const navigate = useNavigate();
+  const { pacientes } = useDentalSystem();
+  const [novoDocOpen, setNovoDocOpen] = useState(false);
   if (!appointment) return null;
 
   const pacienteIdEfetivo = appointment.pacienteId || appointment.paciente_id || '';
+  const pacienteObjeto = pacientes.find((p) => p.id === pacienteIdEfetivo) || null;
   const handleAbrirFicha = () => {
     if (!pacienteIdEfetivo) return;
     onClose();
@@ -210,6 +215,7 @@ const AppointmentDetailsModal = ({
   const duracaoFormatada = formatarDuracaoAmigavel(duracaoMinutos);
 
   return (
+    <>
     <Dialog open={isOpen} onOpenChange={onClose}>
       <DialogContent className="max-w-2xl w-[calc(100vw-1.5rem)] sm:w-full max-h-[92vh] overflow-y-auto overflow-x-hidden p-4 sm:p-5">
         <DialogHeader className="pb-1 border-b border-border/60">
@@ -328,6 +334,20 @@ const AppointmentDetailsModal = ({
                 >
                   <CalendarClock className="h-3.5 w-3.5" />
                   <span>Remarcar</span>
+                </Button>
+              )}
+
+              {pacienteObjeto && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setNovoDocOpen(true)}
+                  className="h-7.5 text-xs font-semibold gap-1.5 text-amber-700 dark:text-amber-300 border-amber-500/40 hover:bg-amber-50 dark:hover:bg-amber-950/30"
+                  data-testid="btn-novo-doc-agendamento"
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                  <span>+ Novo Documento</span>
                 </Button>
               )}
 
@@ -502,6 +522,29 @@ const AppointmentDetailsModal = ({
         </div>
       </DialogContent>
     </Dialog>
+
+    {novoDocOpen && pacienteObjeto && (
+      <Suspense fallback={null}>
+        <CentralDocumentoClinicoModal
+          open={novoDocOpen}
+          onOpenChange={setNovoDocOpen}
+          paciente={pacienteObjeto}
+          dataProcedimentoInicial={
+            appointment.date
+              ? new Date(appointment.date).toISOString().slice(0, 10)
+              : appointment.data
+                ? new Date(appointment.data).toISOString().slice(0, 10)
+                : undefined
+          }
+          valoresPrePreenchidos={
+            appointment.procedure
+              ? { procedimento_proposto: appointment.procedure, procedimentos_realizados: appointment.procedure }
+              : undefined
+          }
+        />
+      </Suspense>
+    )}
+    </>
   );
 };
 

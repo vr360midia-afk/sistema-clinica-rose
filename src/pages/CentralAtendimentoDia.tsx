@@ -638,12 +638,21 @@ const ModoAtendimentoWorkspace: React.FC<{
             <Button
               type="button"
               variant="outline"
-              onClick={() => setDocModalState({ open: true, modeloCodigo: 'MOD-04' })}
+              onClick={() =>
+                setDocModalState({
+                  open: true,
+                  modeloCodigo: undefined,
+                  dataIso: item.consulta?.data ? new Date(item.consulta.data).toISOString().slice(0, 10) : undefined,
+                  valores: item.consulta?.procedimento
+                    ? { procedimento_proposto: item.consulta.procedimento, procedimentos_realizados: item.consulta.procedimento }
+                    : undefined,
+                })
+              }
               data-testid="btn-atendimento-emitir-orientacoes"
-              className="h-12 text-xs font-semibold justify-start gap-2"
+              className="h-12 text-xs font-semibold justify-start gap-2 border-amber-500/40"
             >
               <FileSignature className="h-4 w-4 shrink-0 text-amber-600" />
-              <span className="truncate">Orientações / Docs / MOD-28</span>
+              <span className="truncate">+ Novo Documento / TCLE / MOD-28</span>
             </Button>
 
             <Button

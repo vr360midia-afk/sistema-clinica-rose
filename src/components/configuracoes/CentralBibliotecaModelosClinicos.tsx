@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { Suspense, useMemo, useRef, useState } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -20,8 +20,10 @@ import {
   FileLock2,
   FileUp,
   GitBranch,
+  History,
   Loader2,
   Plus,
+  Power,
   RotateCcw,
   Scale,
   Search,
@@ -30,6 +32,7 @@ import {
   Sparkles,
   Star,
   Trash2,
+  Type,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useBibliotecaModelosClinicos } from '@/hooks/useCentralDocumentosClinicos';
@@ -48,7 +51,9 @@ import {
   type TipoCampoModelo,
 } from '@/utils/centralDocumentosClinicosEngine';
 import { importarArquivoParaDocumentoClinico } from '@/utils/documentoImportacaoEngine';
-import EditorVisualDocumentoClinico from '@/components/documentos-clinicos/EditorVisualDocumentoClinico';
+const EditorVisualDocumentoClinico = React.lazy(
+  () => import('@/components/documentos-clinicos/EditorVisualDocumentoClinico')
+);
 
 const GRUPOS = Object.entries(LABELS_GRUPO_DOCUMENTO) as Array<[GrupoDocumentoClinico, string]>;
 
@@ -204,6 +209,8 @@ const CentralBibliotecaModelosClinicos: React.FC = () => {
   const [form, setForm] = useState<FormState>(formVazio);
   const [salvando, setSalvando] = useState(false);
   const [restaurandoId, setRestaurandoId] = useState<string | null>(null);
+  const [historicoModelo, setHistoricoModelo] = useState<ModeloClinicoBiblioteca | null>(null);
+  const [renomearModal, setRenomearModal] = useState<{ modelo: ModeloClinicoBiblioteca; novoTitulo: string } | null>(null);
 
   const fileImportModeloRef = useRef<HTMLInputElement | null>(null);
 
@@ -804,11 +811,33 @@ const CentralBibliotecaModelosClinicos: React.FC = () => {
                         type="button"
                         size="sm"
                         variant="ghost"
+                        className="h-7 text-xs"
+                        onClick={() => setRenomearModal({ modelo: m, novoTitulo: m.titulo })}
+                        data-testid={`btn-renomear-${m.codigoCatalogo}`}
+                      >
+                        <Type className="h-3 w-3 mr-1" />
+                        Renomear
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 text-xs"
+                        onClick={() => setHistoricoModelo(m)}
+                        data-testid={`btn-historico-${m.codigoCatalogo}`}
+                      >
+                        <History className="h-3 w-3 mr-1" />
+                        Versões
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
                         className="h-7 text-xs text-muted-foreground"
                         onClick={() => alternarArquivar(m.id, !m.arquivado)}
                       >
-                        <Archive className="h-3 w-3 mr-1" />
-                        {m.arquivado ? 'Reativar' : 'Arquivar'}
+                        {m.arquivado ? <Power className="h-3 w-3 mr-1 text-emerald-600" /> : <Archive className="h-3 w-3 mr-1" />}
+                        {m.arquivado ? 'Ativar / Reativar' : 'Desativar / Arquivar'}
                       </Button>
                     </div>
                   </div>
@@ -983,19 +1012,28 @@ const CentralBibliotecaModelosClinicos: React.FC = () => {
                 </div>
               </div>
 
-              <EditorVisualDocumentoClinico
-                titulo={form.titulo}
-                texto={form.corpoTemplate}
-                onTextoChange={(novo) => setForm((f) => ({ ...f, corpoTemplate: novo }))}
-                configVisual={form.configVisual}
-                onConfigVisualChange={(cfg) => setForm((f) => ({ ...f, configVisual: cfg }))}
-                blocoDeclaracao={form.blocoDeclaracao}
-                onBlocoDeclaracaoChange={(v) => setForm((f) => ({ ...f, blocoDeclaracao: v }))}
-                exigeAssinaturaPaciente={form.exigeAssinaturaPaciente}
-                modoTemplate={true}
-                camposAutomaticosDisponiveis={camposParaEditorVisual}
-                textareaTestId="biblioteca-editor-corpo-modelo"
-              />
+              <Suspense
+                fallback={
+                  <div className="flex items-center justify-center py-8 text-xs text-muted-foreground gap-2 rounded-xl border border-dashed">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Carregando editor visual sob demanda...
+                  </div>
+                }
+              >
+                <EditorVisualDocumentoClinico
+                  titulo={form.titulo}
+                  texto={form.corpoTemplate}
+                  onTextoChange={(novo) => setForm((f) => ({ ...f, corpoTemplate: novo }))}
+                  configVisual={form.configVisual}
+                  onConfigVisualChange={(cfg) => setForm((f) => ({ ...f, configVisual: cfg }))}
+                  blocoDeclaracao={form.blocoDeclaracao}
+                  onBlocoDeclaracaoChange={(v) => setForm((f) => ({ ...f, blocoDeclaracao: v }))}
+                  exigeAssinaturaPaciente={form.exigeAssinaturaPaciente}
+                  modoTemplate={true}
+                  camposAutomaticosDisponiveis={camposParaEditorVisual}
+                  textareaTestId="biblioteca-editor-corpo-modelo"
+                />
+              </Suspense>
 
               <div className="flex flex-wrap gap-4 pt-1">
                 <label className="flex items-center gap-2 text-xs cursor-pointer">
@@ -1285,6 +1323,110 @@ const CentralBibliotecaModelosClinicos: React.FC = () => {
               Salvar modelo
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal Renomear Modelo */}
+      <Dialog open={Boolean(renomearModal)} onOpenChange={(v) => !v && setRenomearModal(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Renomear modelo</DialogTitle>
+            <DialogDescription>
+              Alterar o nome do modelo não afeta documentos anteriormente emitidos ou assinados.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 py-2">
+            <Label className="text-xs">Novo título *</Label>
+            <Input
+              value={renomearModal?.novoTitulo || ''}
+              onChange={(e) =>
+                setRenomearModal((prev) => (prev ? { ...prev, novoTitulo: e.target.value } : null))
+              }
+            />
+          </div>
+          <DialogFooter className="gap-2">
+            <Button type="button" variant="outline" onClick={() => setRenomearModal(null)}>
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              onClick={async () => {
+                if (!renomearModal || !renomearModal.novoTitulo.trim()) return;
+                const m = renomearModal.modelo;
+                await salvarModelo({
+                  id: m.id,
+                  codigoCatalogo: m.codigoCatalogo,
+                  grupo: m.grupo,
+                  categoria: m.categoria,
+                  categoriaPersonalizada: m.categoriaPersonalizada,
+                  origemModelo: m.origemModelo,
+                  codigoModeloBase: m.codigoModeloBase,
+                  modoEmissaoPadrao: m.modoEmissaoPadrao,
+                  configVisual: m.configVisual,
+                  titulo: renomearModal.novoTitulo.trim(),
+                  subtitulo: m.subtitulo,
+                  palavrasChave: m.palavrasChave,
+                  corpoTemplate: m.corpoTemplate,
+                  blocoDeclaracao: m.blocoDeclaracao,
+                  camposVariaveis: m.camposVariaveis,
+                  sugestoesRevisao: m.sugestoesRevisao,
+                  exigeAssinaturaPaciente: m.exigeAssinaturaPaciente,
+                  permiteRecusaSemAssinatura: m.permiteRecusaSemAssinatura,
+                  bloqueiaRetroativo: m.bloqueiaRetroativo,
+                  referenciasNormativas: m.referenciasNormativas,
+                  isModeloInicial: m.isModeloInicial,
+                });
+                toast.success('Modelo renomeado com sucesso.');
+                setRenomearModal(null);
+              }}
+            >
+              Salvar nome
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal Histórico de Versões do Modelo */}
+      <Dialog open={Boolean(historicoModelo)} onOpenChange={(v) => !v && setHistoricoModelo(null)}>
+        <DialogContent className="max-w-lg max-h-[80vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <History className="h-4 w-4 text-amber-600" />
+              Histórico de Versões — {historicoModelo?.codigoCatalogo}
+            </DialogTitle>
+            <DialogDescription>
+              Versões anteriores permanecem arquivadas com rastreabilidade. Documentos já emitidos preservam o snapshot da versão utilizada.
+            </DialogDescription>
+          </DialogHeader>
+          {historicoModelo && (
+            <div className="space-y-2 py-2 text-xs">
+              {modelos
+                .filter(
+                  (x) =>
+                    x.codigoCatalogo === historicoModelo.codigoCatalogo ||
+                    x.id === historicoModelo.modeloAnteriorId ||
+                    x.modeloAnteriorId === historicoModelo.id
+                )
+                .sort((a, b) => (b.versao || 1) - (a.versao || 1))
+                .map((ver) => (
+                  <div key={ver.id} className="rounded-xl border border-border p-3 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold">
+                        v{ver.versao} — {ver.titulo}
+                      </span>
+                      <Badge variant={ver.arquivado ? 'secondary' : 'default'} className="text-[10px]">
+                        {ver.arquivado ? 'Arquivada' : 'Ativa'}
+                      </Badge>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">
+                      Clínica: {ver.statusRevisaoClinica === 'aprovado_clinico' ? 'Aprovada' : 'Pendente'} • Jurídica:{' '}
+                      {ver.statusRevisaoJuridica === 'aprovado_juridico' ? 'Aprovada' : 'Pendente'}
+                      {ver.atualizadoEm ? ` • Atualizado em ${new Date(ver.atualizadoEm).toLocaleString('pt-BR')}` : ''}
+                    </p>
+                  </div>
+                ))}
+            </div>
+          )}
         </DialogContent>
       </Dialog>
     </div>

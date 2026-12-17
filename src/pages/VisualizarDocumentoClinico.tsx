@@ -120,6 +120,12 @@ const VisualizarDocumentoClinico: React.FC = () => {
           setErroIdentidade('Os 4 últimos dígitos informados não conferem com o cadastro.');
         }
         setDoc(data.documento);
+        const cfgAssin = data.documento?.configVisual?.configAssinatura;
+        if (cfgAssin?.exigeResponsavelLegal || cfgAssin?.modo === 'responsavel_legal') {
+          setTipoAssinante('representante_legal');
+          if (cfgAssin.responsavelLegalNome) setRepresentanteNome(cfgAssin.responsavelLegalNome);
+          if (cfgAssin.responsavelLegalParentesco) setParentesco(cfgAssin.responsavelLegalParentesco);
+        }
       } catch {
         setErroAcesso('Não foi possível conectar ao servidor neste momento.');
         setDoc(null);
