@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { lazy, Suspense, useState } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import Layout from '@/components/layout/Layout';
@@ -8,14 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import PatientForm from '@/components/pacientes/PatientForm';
-import PatientDetails from '@/components/pacientes/PatientDetails';
-import PatientArchiveModal from '@/components/pacientes/PatientArchiveModal';
-import PatientDeleteModal from '@/components/pacientes/PatientDeleteModal';
 import ManutencaoLentesCard from '@/components/pacientes/ManutencaoLentesCard';
-import ConsultaModal from '@/components/agenda/ConsultaModal';
-import ProntuarioModal from '@/components/prontuarios/ProntuarioModal';
-import ProcedimentoForm from '@/components/procedimentos/ProcedimentoForm';
 import LoadingSpinner from '@/components/common/LoadingSpinner';
 import EmptyState from '@/components/common/EmptyState';
 import { useDentalSystem } from '@/context/DentalSystemContext';
@@ -25,15 +18,32 @@ import { useProcedimentos } from '@/hooks/useProcedimentos';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Users, Search, Plus, UserCheck, Calendar, Archive, MoreVertical, MoreHorizontal, ChevronDown, Filter, X, Edit2, Trash2, RotateCcw, Stethoscope, Sparkles, ClipboardList, Link2, UploadCloud, MessageSquare } from 'lucide-react';
 import { Procedimento } from '@/types/procedimentos';
-import { ScannerProntuarioModal } from '@/components/pacientes/ScannerProntuarioModal';
-import { ModalLeitorPdfFichas } from '@/components/pacientes/ModalLeitorPdfFichas';
-import { ModalComandosWhatsapp } from '@/components/pacientes/ModalComandosWhatsapp';
 import { useConfiguracoes } from '@/hooks/useConfiguracoes';
-import { ModalEnviarAnamnese } from '@/components/anamnese/ModalEnviarAnamnese';
 import { PacienteCombobox } from '@/components/pacientes/PacienteCombobox';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 import { useOrigensLead } from '@/hooks/useOrigensLead';
+
+// V5.1 Frente B — Code splitting sob demanda dos modais e ficha pesada de Pacientes
+const PatientForm = lazy(() => import('@/components/pacientes/PatientForm'));
+const PatientDetails = lazy(() => import('@/components/pacientes/PatientDetails'));
+const PatientArchiveModal = lazy(() => import('@/components/pacientes/PatientArchiveModal'));
+const PatientDeleteModal = lazy(() => import('@/components/pacientes/PatientDeleteModal'));
+const ConsultaModal = lazy(() => import('@/components/agenda/ConsultaModal'));
+const ProntuarioModal = lazy(() => import('@/components/prontuarios/ProntuarioModal'));
+const ProcedimentoForm = lazy(() => import('@/components/procedimentos/ProcedimentoForm'));
+const ScannerProntuarioModal = lazy(() =>
+  import('@/components/pacientes/ScannerProntuarioModal').then((m) => ({ default: m.ScannerProntuarioModal }))
+);
+const ModalLeitorPdfFichas = lazy(() =>
+  import('@/components/pacientes/ModalLeitorPdfFichas').then((m) => ({ default: m.ModalLeitorPdfFichas }))
+);
+const ModalComandosWhatsapp = lazy(() =>
+  import('@/components/pacientes/ModalComandosWhatsapp').then((m) => ({ default: m.ModalComandosWhatsapp }))
+);
+const ModalEnviarAnamnese = lazy(() =>
+  import('@/components/anamnese/ModalEnviarAnamnese').then((m) => ({ default: m.ModalEnviarAnamnese }))
+);
 
 
 const Pacientes = () => {
@@ -364,10 +374,12 @@ const Pacientes = () => {
   if (showForm) {
     return (
       <Layout>
-        <PatientForm
-          patient={editingPatient}
-          onClose={handleCloseForm}
-        />
+        <Suspense fallback={<div className="flex items-center justify-center h-64"><LoadingSpinner size="lg" text="Carregando formulário..." /></div>}>
+          <PatientForm
+            patient={editingPatient}
+            onClose={handleCloseForm}
+          />
+        </Suspense>
       </Layout>
     );
   }
@@ -376,25 +388,31 @@ const Pacientes = () => {
     const currentPatient = (pacientes || []).find((p: any) => p.id === (selectedPatient as any).id) || selectedPatient;
     return (
       <Layout>
-        <PatientDetails
-          patient={currentPatient}
-          onClose={handleClosePatientDetails}
-          onEdit={() => handleEditPatient(currentPatient)}
-          onSchedule={() => setSchedulingPatient(currentPatient)}
-          onAddProcedimento={() => setProcedimentoPatient(currentPatient)}
-        />
-        <ConsultaModal
-          isOpen={Boolean(schedulingPatient)}
-          onClose={() => setSchedulingPatient(null)}
-          initialPatientId={schedulingPatient?.id}
-          onSaved={handleConsultaSaved}
-        />
-        <ProntuarioModal
-          isOpen={Boolean(procedimentoPatient)}
-          onClose={() => setProcedimentoPatient(null)}
-          preSelectedPatient={procedimentoPatient?.id}
-          onSave={() => setProcedimentoPatient(null)}
-        />
+        <Suspense fallback={<div className="flex items-center justify-center h-64"><LoadingSpinner size="lg" text="Abrindo ficha do paciente..." /></div>}>
+          <PatientDetails
+            patient={currentPatient}
+            onClose={handleClosePatientDetails}
+            onEdit={() => handleEditPatient(currentPatient)}
+            onSchedule={() => setSchedulingPatient(currentPatient)}
+            onAddProcedimento={() => setProcedimentoPatient(currentPatient)}
+          />
+          {Boolean(schedulingPatient) && (
+            <ConsultaModal
+              isOpen={Boolean(schedulingPatient)}
+              onClose={() => setSchedulingPatient(null)}
+              initialPatientId={schedulingPatient?.id}
+              onSaved={handleConsultaSaved}
+            />
+          )}
+          {Boolean(procedimentoPatient) && (
+            <ProntuarioModal
+              isOpen={Boolean(procedimentoPatient)}
+              onClose={() => setProcedimentoPatient(null)}
+              preSelectedPatient={procedimentoPatient?.id}
+              onSave={() => setProcedimentoPatient(null)}
+            />
+          )}
+        </Suspense>
       </Layout>
     );
   }
@@ -1013,44 +1031,52 @@ const Pacientes = () => {
           </TabsContent>
         </Tabs>
 
-        {/* Modals */}
-        <PatientArchiveModal
-          isOpen={archiveModal.isOpen}
-          onClose={() => setArchiveModal({ isOpen: false, patient: null })}
-          onConfirm={confirmArchive}
-          patientName={archiveModal.patient?.nome || ''}
-        />
+        {/* Modals sob demanda (code-splitting V5.1) */}
+        <Suspense fallback={null}>
+          {archiveModal.isOpen && (
+            <PatientArchiveModal
+              isOpen={archiveModal.isOpen}
+              onClose={() => setArchiveModal({ isOpen: false, patient: null })}
+              onConfirm={confirmArchive}
+              patientName={archiveModal.patient?.nome || ''}
+            />
+          )}
 
-        <PatientDeleteModal
-          isOpen={deleteModal.isOpen}
-          onClose={() => setDeleteModal({ isOpen: false, patient: null })}
-          onConfirm={confirmDelete}
-          patientName={deleteModal.patient?.nome || ''}
-          isArchived={deleteModal.patient?.status === 'Arquivado'}
-        />
+          {deleteModal.isOpen && (
+            <PatientDeleteModal
+              isOpen={deleteModal.isOpen}
+              onClose={() => setDeleteModal({ isOpen: false, patient: null })}
+              onConfirm={confirmDelete}
+              patientName={deleteModal.patient?.nome || ''}
+              isArchived={deleteModal.patient?.status === 'Arquivado'}
+            />
+          )}
 
-        {showProcedimentoForm && (
-          <ProcedimentoForm
-            procedimento={selectedProcedimento}
-            onSave={handleSaveProcedimento}
-            onCancel={handleCancelProcedimento}
-          />
-        )}
+          {showProcedimentoForm && (
+            <ProcedimentoForm
+              procedimento={selectedProcedimento}
+              onSave={handleSaveProcedimento}
+              onCancel={handleCancelProcedimento}
+            />
+          )}
 
-        <ConsultaModal
-          isOpen={Boolean(schedulingPatient)}
-          onClose={() => setSchedulingPatient(null)}
-          initialPatientId={schedulingPatient?.id}
-          onSaved={handleConsultaSaved}
-        />
+          {Boolean(schedulingPatient) && (
+            <ConsultaModal
+              isOpen={Boolean(schedulingPatient)}
+              onClose={() => setSchedulingPatient(null)}
+              initialPatientId={schedulingPatient?.id}
+              onSaved={handleConsultaSaved}
+            />
+          )}
 
-        {pacienteAnamneseModal && (
-          <ModalEnviarAnamnese
-            isOpen={Boolean(pacienteAnamneseModal)}
-            patient={pacienteAnamneseModal}
-            onClose={() => setPacienteAnamneseModal(null)}
-          />
-        )}
+          {pacienteAnamneseModal && (
+            <ModalEnviarAnamnese
+              isOpen={Boolean(pacienteAnamneseModal)}
+              patient={pacienteAnamneseModal}
+              onClose={() => setPacienteAnamneseModal(null)}
+            />
+          )}
+        </Suspense>
 
         <Dialog open={isEscolherPacienteAnamneseOpen} onOpenChange={setIsEscolherPacienteAnamneseOpen}>
           <DialogContent className="max-w-md p-6">
@@ -1080,23 +1106,31 @@ const Pacientes = () => {
           </DialogContent>
         </Dialog>
       </div>
-      <ScannerProntuarioModal
-        isOpen={isScannerOpen}
-        onClose={() => setIsScannerOpen(false)}
-        geminiApiKey={configuracoes?.geminiApiKey || ''}
-        geminiModel={configuracoes?.geminiModel || ''}
-        openaiApiKey={configuracoes?.openaiApiKey || ''}
-        onExtraido={handleScannerResult}
-      />
-      <ModalLeitorPdfFichas
-        isOpen={isLeitorPdfOpen}
-        onClose={() => setIsLeitorPdfOpen(false)}
-      />
-      <ModalComandosWhatsapp
-        isOpen={isComandosWhatsappOpen}
-        onClose={() => setIsComandosWhatsappOpen(false)}
-        onPacienteCriado={(id) => handleSelectPatient({ id })}
-      />
+      <Suspense fallback={null}>
+        {isScannerOpen && (
+          <ScannerProntuarioModal
+            isOpen={isScannerOpen}
+            onClose={() => setIsScannerOpen(false)}
+            geminiApiKey={configuracoes?.geminiApiKey || ''}
+            geminiModel={configuracoes?.geminiModel || ''}
+            openaiApiKey={configuracoes?.openaiApiKey || ''}
+            onExtraido={handleScannerResult}
+          />
+        )}
+        {isLeitorPdfOpen && (
+          <ModalLeitorPdfFichas
+            isOpen={isLeitorPdfOpen}
+            onClose={() => setIsLeitorPdfOpen(false)}
+          />
+        )}
+        {isComandosWhatsappOpen && (
+          <ModalComandosWhatsapp
+            isOpen={isComandosWhatsappOpen}
+            onClose={() => setIsComandosWhatsappOpen(false)}
+            onPacienteCriado={(id) => handleSelectPatient({ id })}
+          />
+        )}
+      </Suspense>
     </Layout>
   );
 };

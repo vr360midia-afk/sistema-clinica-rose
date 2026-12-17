@@ -58,6 +58,8 @@ const Tarefas = lazy(() => import('@/pages/Tarefas'));
 const Anamnese = lazy(() => import('@/pages/Anamnese'));
 const Admin = lazy(() => import('@/pages/Admin'));
 const Lixeira = lazy(() => import('@/pages/Lixeira'));
+const PrototipoRoseAI = lazy(() => import('@/pages/PrototipoRoseAI'));
+const CentralSaudeSistema = lazy(() => import('@/pages/CentralSaudeSistema'));
 
 const RouteFallback = () => (
   <div className="min-h-screen flex items-center justify-center bg-background text-muted-foreground">
@@ -232,6 +234,9 @@ function App() {
                   {/* ==================== ROTAS PÚBLICAS (SEM DentalSystemProvider) ==================== */}
                   <Route path="/auth" element={<Auth />} />
                   <Route path="/agendar" element={<AgendamentoPublico />} />
+                  {/* V5.1 Experimental (100% dados fictícios, sem acesso ao banco real) */}
+                  <Route path="/prototipo-rose-ai" element={<PrototipoRoseAI />} />
+                  <Route path="/central-saude-sistema" element={<CentralSaudeSistema />} />
 
                   {/* Anamnese Pública */}
                   <Route path="/anamnese/:slug" element={<AssinarAnamnese />} />

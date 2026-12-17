@@ -92,7 +92,7 @@ export const ModalEnviarAnamnese = ({
             if (matchLocal) {
               targetAnamnese = matchLocal;
             }
-          } catch (_) {}
+          } catch (_) { }
         }
 
         // 4. Se e somente se o paciente NÃO tem absolutamente nenhuma anamnese, cria a ficha inicial
@@ -160,7 +160,7 @@ export const ModalEnviarAnamnese = ({
         setLoading(false);
 
         // Sincroniza em background sem travar a interface
-        generateSignatureLink(targetAnamnese.id, 'preencher').catch(() => {});
+        generateSignatureLink(targetAnamnese.id, 'preencher').catch(() => { });
       } catch (err: any) {
         console.error('Erro ao preparar links da anamnese:', err);
         toast.error('Erro ao gerar links: ' + (err?.message || 'Tente novamente'));
@@ -177,9 +177,9 @@ export const ModalEnviarAnamnese = ({
 
   const isAssinada = Boolean(
     anamneseAtiva?.assinaturaPaciente ||
-      anamneseAtiva?.statusAssinatura === 'completo' ||
-      anamneseAtiva?.statusAssinatura === 'paciente_assinado' ||
-      (anamneseAtiva as any)?.status_assinatura === 'paciente_assinado'
+    anamneseAtiva?.statusAssinatura === 'completo' ||
+    anamneseAtiva?.statusAssinatura === 'paciente_assinado' ||
+    (anamneseAtiva as any)?.status_assinatura === 'paciente_assinado'
   );
 
   const handleCopiar = async (tipo: 'preencher' | 'assinar') => {
@@ -221,17 +221,17 @@ export const ModalEnviarAnamnese = ({
     const customWpp = getCacheMensagensWhatsapp();
     const mensagem = extrairTextoModelo(customWpp.anamnese_envio)
       ? renderizarMensagemWhatsappCentral(
-          'anamnese_envio',
-          {
-            nome_paciente: patient.nome,
-            link: linkPreencher,
-          },
-          customWpp
-        )
+        'anamnese_envio',
+        {
+          nome_paciente: patient.nome,
+          link: linkPreencher,
+        },
+        customWpp
+      )
       : `Olá, *${patient.nome}*!\n\n` +
-        `Para agilizar o seu atendimento na clínica Dra. Rosângela Santos e garantir a sua máxima segurança clínica, por favor acesse o link exclusivo abaixo para preencher suas informações de saúde e realizar a sua *Assinatura Digital*:\n\n` +
-        `👉 ${linkPreencher}\n\n` +
-        `O preenchimento é rápido e pode ser feito diretamente pelo celular. Fica registrado com segurança em seu prontuário odontológico. Qualquer dúvida, estamos à disposição!`;
+      `Para agilizar o seu atendimento na clínica Dra. Rosângela Santos e garantir a sua máxima segurança clínica, por favor acesse o link exclusivo abaixo para preencher suas informações de saúde e realizar a sua *Assinatura Digital*:\n\n` +
+      `👉 ${linkPreencher}\n\n` +
+      `O preenchimento é rápido e pode ser feito diretamente pelo celular. Fica registrado com segurança em seu prontuário odontológico. Qualquer dúvida, estamos à disposição!`;
 
     if (!patient.telefone || !openWhatsApp(patient.telefone, mensagem)) {
       navigator.clipboard.writeText(linkPreencher);

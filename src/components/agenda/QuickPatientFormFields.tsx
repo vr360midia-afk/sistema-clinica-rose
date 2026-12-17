@@ -7,11 +7,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
 import { Textarea } from '@/components/ui/textarea';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { ChevronDown, ChevronUp, UserPlus } from 'lucide-react';
+import { ChevronDown, ChevronUp, Loader2, MapPin, UserPlus } from 'lucide-react';
 import { QuickPatientFormData } from '@/hooks/useQuickPatientForm';
 import PatientPhotoCapture from '../pacientes/PatientPhotoCapture';
 import SelectOrigemLead from '../pacientes/SelectOrigemLead';
 import { formatarDataNascimento, parseDataNascimento, calcularIdade } from '@/utils/idade';
+import { consultarViaCep, formatarCepVisual } from '@/utils/viaCepService';
+import { toast } from 'sonner';
 
 interface QuickPatientFormFieldsProps {
   form: UseFormReturn<QuickPatientFormData>;
@@ -19,6 +21,23 @@ interface QuickPatientFormFieldsProps {
 
 const QuickPatientFormFields = ({ form }: QuickPatientFormFieldsProps) => {
   const [mostrarComplementares, setMostrarComplementares] = useState(false);
+  const [cepBusca, setCepBusca] = useState('');
+  const [buscandoCep, setBuscandoCep] = useState(false);
+
+  const handleBuscarCep = async () => {
+    setBuscandoCep(true);
+    try {
+      const res = await consultarViaCep(cepBusca);
+      if (res.ok && res.endereco) {
+        form.setValue('endereco', res.endereco.enderecoFormatado, { shouldDirty: true });
+        toast.success('Endereço preenchido via ViaCEP (complemente o número se necessário).');
+      } else {
+        toast.info(res.motivo || 'Preencha o endereço manualmente.');
+      }
+    } finally {
+      setBuscandoCep(false);
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -249,23 +268,46 @@ const QuickPatientFormFields = ({ form }: QuickPatientFormFieldsProps) => {
               />
             </div>
 
-            <FormField
-              control={form.control}
-              name="endereco"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel className="font-medium">Endereço</FormLabel>
-                  <FormControl>
-                    <Input 
-                      placeholder="Endereço completo" 
-                      className="h-11"
-                      {...field} 
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
+            <div className="space-y-2">
+              <div className="flex flex-col sm:flex-row gap-2 sm:items-end">
+                <div className="w-full sm:w-44">
+                  <FormLabel className="font-medium text-xs">CEP (ViaCEP opcional)</FormLabel>
+                  <Input
+                    value={cepBusca}
+                    onChange={(e) => setCepBusca(formatarCepVisual(e.target.value))}
+                    placeholder="57036-250"
+                    className="h-10 mt-1"
+                  />
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={handleBuscarCep}
+                  disabled={buscandoCep}
+                  className="h-10 gap-1.5 text-xs"
+                >
+                  {buscandoCep ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <MapPin className="h-3.5 w-3.5" />}
+                  Buscar CEP
+                </Button>
+              </div>
+              <FormField
+                control={form.control}
+                name="endereco"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="font-medium">Endereço</FormLabel>
+                    <FormControl>
+                      <Input 
+                        placeholder="Endereço completo (ou preencha via CEP acima)" 
+                        className="h-11"
+                        {...field} 
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <FormField

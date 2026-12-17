@@ -183,7 +183,7 @@ const PatientDocumentosClinicos = ({ patient }: Props) => {
     // Baixa o PDF do documento no computador para facilitar o anexo
     try {
       await gerarDocumentoClinicoPdf(doc, configuracoes);
-    } catch (_) {}
+    } catch (_) { }
 
     let msg = '';
     if (doc.tipo === 'contrato') {
@@ -196,10 +196,9 @@ const PatientDocumentosClinicos = ({ patient }: Props) => {
         `Após assinar, você também poderá baixar a sua via oficial em PDF diretamente pela página.\n` +
         `Qualquer dúvida, nossa equipe está à sua inteira disposição!`;
     } else {
-      msg = `Olá ${patient.nome}! Seu documento "${doc.titulo}" foi emitido${
-        doc.assinadoEm ? ' e assinado digitalmente' : ''
-      } por ${configuracoes.nomeClinica || 'nossa clínica'}.\n\n` +
-      `👉 Para acessar seu documento online: ${linkAssinatura}`;
+      msg = `Olá ${patient.nome}! Seu documento "${doc.titulo}" foi emitido${doc.assinadoEm ? ' e assinado digitalmente' : ''
+        } por ${configuracoes.nomeClinica || 'nossa clínica'}.\n\n` +
+        `👉 Para acessar seu documento online: ${linkAssinatura}`;
     }
 
     openWhatsApp(patient.telefone, msg);
@@ -215,14 +214,13 @@ const PatientDocumentosClinicos = ({ patient }: Props) => {
       '',
       doc.tipo === 'prescricao'
         ? doc.itens
-            .map(
-              (i) =>
-                `${i.nome}${i.quantidade ? ` — ${i.quantidade}` : ''}${i.posologia ? ` — ${i.posologia}` : ''}`
-            )
-            .join('\n')
-        : `${doc.diasAfastamento ? `${doc.diasAfastamento} dia(s) de afastamento` : ''}${
-            doc.cid ? ` — CID ${doc.cid}` : ''
-          }`,
+          .map(
+            (i) =>
+              `${i.nome}${i.quantidade ? ` — ${i.quantidade}` : ''}${i.posologia ? ` — ${i.posologia}` : ''}`
+          )
+          .join('\n')
+        : `${doc.diasAfastamento ? `${doc.diasAfastamento} dia(s) de afastamento` : ''}${doc.cid ? ` — CID ${doc.cid}` : ''
+        }`,
       doc.conteudo ? `\n${doc.conteudo}` : '',
     ];
     return linhas.filter(Boolean).join('\n');
@@ -307,12 +305,12 @@ const PatientDocumentosClinicos = ({ patient }: Props) => {
                     {doc.tipo === 'atestado'
                       ? 'Atestado'
                       : doc.tipo === 'contrato'
-                      ? 'Contrato'
-                      : (doc.tipo as string) === 'orientacao_pos_procedimento'
-                      ? 'Orientações Pós-Proc.'
-                      : (doc.tipo as string) === 'documento_clinico_central'
-                      ? 'Central Clínica V4.4'
-                      : 'Prescrição'}
+                        ? 'Contrato'
+                        : (doc.tipo as string) === 'orientacao_pos_procedimento'
+                          ? 'Orientações Pós-Proc.'
+                          : (doc.tipo as string) === 'documento_clinico_central'
+                            ? 'Central Clínica V4.4'
+                            : 'Prescrição'}
                   </Badge>
                   {doc.tipo === 'contrato' && (doc.versao || 1) > 1 && (
                     <Badge variant="outline">Versão {doc.versao} (vigente)</Badge>
@@ -374,17 +372,17 @@ const PatientDocumentosClinicos = ({ patient }: Props) => {
               )}
               {((doc.tipo as string) === 'orientacao_pos_procedimento' ||
                 (doc.tipo as string) === 'documento_clinico_central') && (
-                <div className="text-sm text-muted-foreground bg-amber-50/60 dark:bg-amber-950/20 p-2.5 rounded border border-amber-500/30">
-                  <p className="font-medium text-foreground">
-                    {(doc.tipo as string) === 'documento_clinico_central'
-                      ? 'Documento Formalizado na Central Clínica (V4.4.0)'
-                      : 'Termo de Ciência e Recebimento das Orientações Pós-Procedimento'}
-                  </p>
-                  <p className="text-xs">
-                    Documento arquivado imutavelmente com guarda mínima de 20 anos (Lei 13.787/2018).
-                  </p>
-                </div>
-              )}
+                  <div className="text-sm text-muted-foreground bg-amber-50/60 dark:bg-amber-950/20 p-2.5 rounded border border-amber-500/30">
+                    <p className="font-medium text-foreground">
+                      {(doc.tipo as string) === 'documento_clinico_central'
+                        ? 'Documento Formalizado na Central Clínica (V4.4.0)'
+                        : 'Termo de Ciência e Recebimento das Orientações Pós-Procedimento'}
+                    </p>
+                    <p className="text-xs">
+                      Documento arquivado imutavelmente com guarda mínima de 20 anos (Lei 13.787/2018).
+                    </p>
+                  </div>
+                )}
               <div className="flex flex-wrap gap-2">
                 {((doc.tipo as string) === 'orientacao_pos_procedimento' ||
                   (doc.tipo as string) === 'documento_clinico_central') ? (
@@ -411,31 +409,31 @@ const PatientDocumentosClinicos = ({ patient }: Props) => {
                   </Button>
                 ) : (
                   <>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={async () => {
-                    const isContratoFormalizado = Boolean(
-                      doc.tipo === 'contrato' &&
-                      (doc.assinadoEm || (doc.itens as any)?.assinaturaPaciente || doc.status === 'formalizado' || doc.status === 'assinado')
-                    );
-                    const t = toast.loading(isContratoFormalizado ? 'Localizando PDF oficial assinado...' : 'Gerando PDF...');
-                    const ok = await gerarDocumentoClinicoPdf(doc, clinica);
-                    toast.dismiss(t);
-                    if (ok) toast.success(isContratoFormalizado ? 'PDF oficial assinado baixado com sucesso!' : 'PDF baixado');
-                    else toast.error('Não foi possível obter o PDF do documento');
-                  }}
-                >
-                  <Printer className="h-4 w-4 mr-2" /> PDF
-                </Button>
-                <Button size="sm" variant="outline" onClick={() => setAssinandoDoc(doc)}>
-                  <PenTool className="h-4 w-4 mr-2" /> {doc.assinadoEm ? 'Reassinar' : 'Assinar'}
-                </Button>
-                {doc.tipo !== 'contrato' && (
-                  <Button size="sm" variant="outline" onClick={() => abrirCfo(doc)}>
-                    <ShieldCheck className="h-4 w-4 mr-2" /> Emitir no CFO
-                  </Button>
-                )}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={async () => {
+                        const isContratoFormalizado = Boolean(
+                          doc.tipo === 'contrato' &&
+                          (doc.assinadoEm || (doc.itens as any)?.assinaturaPaciente || doc.status === 'formalizado' || doc.status === 'assinado')
+                        );
+                        const t = toast.loading(isContratoFormalizado ? 'Localizando PDF oficial assinado...' : 'Gerando PDF...');
+                        const ok = await gerarDocumentoClinicoPdf(doc, clinica);
+                        toast.dismiss(t);
+                        if (ok) toast.success(isContratoFormalizado ? 'PDF oficial assinado baixado com sucesso!' : 'PDF baixado');
+                        else toast.error('Não foi possível obter o PDF do documento');
+                      }}
+                    >
+                      <Printer className="h-4 w-4 mr-2" /> PDF
+                    </Button>
+                    <Button size="sm" variant="outline" onClick={() => setAssinandoDoc(doc)}>
+                      <PenTool className="h-4 w-4 mr-2" /> {doc.assinadoEm ? 'Reassinar' : 'Assinar'}
+                    </Button>
+                    {doc.tipo !== 'contrato' && (
+                      <Button size="sm" variant="outline" onClick={() => abrirCfo(doc)}>
+                        <ShieldCheck className="h-4 w-4 mr-2" /> Emitir no CFO
+                      </Button>
+                    )}
                   </>
                 )}
                 {doc.cfoLinkValidacao && (
@@ -447,10 +445,10 @@ const PatientDocumentosClinicos = ({ patient }: Props) => {
                 )}
                 {(doc.tipo as string) !== 'orientacao_pos_procedimento' &&
                   (doc.tipo as string) !== 'documento_clinico_central' && (
-                  <Button size="sm" variant="outline" onClick={() => handleWhatsApp(doc)}>
-                    <MessageCircle className="h-4 w-4 mr-2" /> WhatsApp
-                  </Button>
-                )}
+                    <Button size="sm" variant="outline" onClick={() => handleWhatsApp(doc)}>
+                      <MessageCircle className="h-4 w-4 mr-2" /> WhatsApp
+                    </Button>
+                  )}
                 {doc.tipo === 'contrato' && (
                   <Button
                     size="sm"
@@ -501,10 +499,10 @@ const PatientDocumentosClinicos = ({ patient }: Props) => {
                 )}
                 {(doc.tipo as string) !== 'orientacao_pos_procedimento' &&
                   (doc.tipo as string) !== 'documento_clinico_central' && (
-                  <Button size="sm" variant="ghost" onClick={() => deleteDocumento(doc.id)}>
-                    <Trash2 className="h-4 w-4 text-destructive" />
-                  </Button>
-                )}
+                    <Button size="sm" variant="ghost" onClick={() => deleteDocumento(doc.id)}>
+                      <Trash2 className="h-4 w-4 text-destructive" />
+                    </Button>
+                  )}
               </div>
             </CardContent>
           </Card>

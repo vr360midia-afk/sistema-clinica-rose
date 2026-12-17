@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import {
@@ -42,24 +42,31 @@ import {
   type SemanticTone,
   type MobileSheetAction,
 } from '@/components/mobile/MobileDesignSystem';
-import PatientPersonalInfo from './PatientPersonalInfo';
-import PatientMedicalRecords from './PatientMedicalRecords';
-import PatientAnamnesis from './PatientAnamnesis';
-import PatientDocuments from './PatientDocuments';
-import PatientFinancial from './PatientFinancial';
-import PatientOrcamentos from './PatientOrcamentos';
-import PatientDocumentosClinicos from './PatientDocumentosClinicos';
-import PatientEtapasTratamento from '../tratamentos/PatientEtapasTratamento';
-import ModalAgendarRetorno from './ModalAgendarRetorno';
-import ContratoModal from '@/components/contratos/ContratoModal';
-import { ModalGerarAtestado } from './ModalGerarAtestado';
-import { ModalGerarReceita } from './ModalGerarReceita';
-import { ModalEnviarAnamnese } from '@/components/anamnese/ModalEnviarAnamnese';
-import AnamneseModal from '@/components/anamnese/AnamneseModal';
-import OrientacaoPosModal from '@/components/orientacoes/OrientacaoPosModal';
-import PatientCentralDocumentosClinicos from '@/components/documentos-clinicos/PatientCentralDocumentosClinicos';
-import CentralDocumentoClinicoModal from '@/components/documentos-clinicos/CentralDocumentoClinicoModal';
-import PatientTimeline from './PatientTimeline';
+// V5.1 Frente B — Code splitting das abas e modais pesados da Ficha do Paciente
+const PatientPersonalInfo = lazy(() => import('./PatientPersonalInfo'));
+const PatientMedicalRecords = lazy(() => import('./PatientMedicalRecords'));
+const PatientAnamnesis = lazy(() => import('./PatientAnamnesis'));
+const PatientDocuments = lazy(() => import('./PatientDocuments'));
+const PatientFinancial = lazy(() => import('./PatientFinancial'));
+const PatientOrcamentos = lazy(() => import('./PatientOrcamentos'));
+const PatientDocumentosClinicos = lazy(() => import('./PatientDocumentosClinicos'));
+const PatientEtapasTratamento = lazy(() => import('../tratamentos/PatientEtapasTratamento'));
+const ModalAgendarRetorno = lazy(() => import('./ModalAgendarRetorno'));
+const ContratoModal = lazy(() => import('@/components/contratos/ContratoModal'));
+const ModalGerarAtestado = lazy(() =>
+  import('./ModalGerarAtestado').then((m) => ({ default: m.ModalGerarAtestado }))
+);
+const ModalGerarReceita = lazy(() =>
+  import('./ModalGerarReceita').then((m) => ({ default: m.ModalGerarReceita }))
+);
+const ModalEnviarAnamnese = lazy(() =>
+  import('@/components/anamnese/ModalEnviarAnamnese').then((m) => ({ default: m.ModalEnviarAnamnese }))
+);
+const AnamneseModal = lazy(() => import('@/components/anamnese/AnamneseModal'));
+const OrientacaoPosModal = lazy(() => import('@/components/orientacoes/OrientacaoPosModal'));
+const PatientCentralDocumentosClinicos = lazy(() => import('@/components/documentos-clinicos/PatientCentralDocumentosClinicos'));
+const CentralDocumentoClinicoModal = lazy(() => import('@/components/documentos-clinicos/CentralDocumentoClinicoModal'));
+const PatientTimeline = lazy(() => import('./PatientTimeline'));
 import { useDentalSystem } from '@/context/DentalSystemContext';
 import { useTratamentos } from '@/hooks/useTratamentos';
 import { useOrcamentos } from '@/hooks/useOrcamentos';
@@ -662,7 +669,8 @@ const PatientDetails = ({ patient, onClose, onEdit, onSchedule, onAddProcediment
             </div>
           </div>
 
-          {/* CONTEÚDO DO MÓDULO ATIVO */}
+          {/* CONTEÚDO DO MÓDULO ATIVO (carregado sob demanda — code splitting V5.1) */}
+          <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Carregando módulo...</div>}>
           {activeTab === 'personal' && (
             <PatientPersonalInfo patient={patient} onSchedule={onSchedule} />
           )}
@@ -756,6 +764,7 @@ const PatientDetails = ({ patient, onClose, onEdit, onSchedule, onAddProcediment
               )}
             </div>
           )}
+          </Suspense>
         </div>
       )}
 
@@ -800,7 +809,8 @@ const PatientDetails = ({ patient, onClose, onEdit, onSchedule, onAddProcediment
         ]}
       />
 
-      {/* Modais sob demanda (zero custo quando fechados) */}
+      {/* Modais sob demanda (zero custo quando fechados — code splitting V5.1) */}
+      <Suspense fallback={null}>
       {isRetornoModalOpen && (
         <ModalAgendarRetorno
           isOpen={isRetornoModalOpen}
@@ -858,6 +868,7 @@ const PatientDetails = ({ patient, onClose, onEdit, onSchedule, onAddProcediment
           paciente={patient}
         />
       )}
+      </Suspense>
     </div>
   );
 };

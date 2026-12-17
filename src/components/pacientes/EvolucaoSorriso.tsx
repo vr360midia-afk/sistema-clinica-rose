@@ -153,6 +153,8 @@ export const EvolucaoSorriso = ({ patient }: { patient: any }) => {
                     <img
                       src={signedUrls[foto.id] || ''}
                       alt={foto.nome}
+                      loading="lazy"
+                      decoding="async"
                       className="w-full h-32 object-cover transition-transform group-hover:scale-105"
                     />
                     <div className="absolute inset-x-0 bottom-0 bg-black/50 p-2 text-white text-xs backdrop-blur-sm truncate">
@@ -176,7 +178,7 @@ export const EvolucaoSorriso = ({ patient }: { patient: any }) => {
                         resolvedSrc && compareImages.includes(resolvedSrc) ? 'border-indigo-600 scale-105' : 'border-transparent'
                       }`}
                     >
-                      <img src={resolvedSrc} className="w-20 h-20 object-cover" />
+                      <img src={resolvedSrc} alt={foto.nome} loading="lazy" decoding="async" className="w-20 h-20 object-cover" />
                     </div>
                   );
                   })}

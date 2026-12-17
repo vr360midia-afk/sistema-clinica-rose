@@ -294,9 +294,9 @@ const PatientOrcamentos = ({ patient }: Props) => {
     }>(chaveRascunhoOrcamento, {
       servidorAtual: orcAtual
         ? {
-            updatedAt: (orcAtual as any).atualizadoEm || (orcAtual as any).updated_at || null,
-            version: (orcAtual as any).versao ?? null,
-          }
+          updatedAt: (orcAtual as any).atualizadoEm || (orcAtual as any).updated_at || null,
+          version: (orcAtual as any).versao ?? null,
+        }
         : null,
     });
     if (leitura.encontrado && leitura.envelope) {
@@ -2486,15 +2486,15 @@ const PatientOrcamentos = ({ patient }: Props) => {
     const textoEnvioOrcWpp =
       extrairTextoModelo(customWppOrc.orcamento_envio) && linkOrcamento
         ? renderizarMensagemWhatsappCentral(
-            'orcamento_envio',
-            {
-              nome_paciente: patient?.nome || 'Paciente',
-              nome_clinica: configuracoes?.nomeClinica || 'Clínica Odontológica',
-              titulo: o.titulo,
-              link: linkOrcamento,
-            },
-            customWppOrc
-          )
+          'orcamento_envio',
+          {
+            nome_paciente: patient?.nome || 'Paciente',
+            nome_clinica: configuracoes?.nomeClinica || 'Clínica Odontológica',
+            titulo: o.titulo,
+            link: linkOrcamento,
+          },
+          customWppOrc
+        )
         : linhas.filter(Boolean).join('\n');
 
     openWhatsApp(tel, textoEnvioOrcWpp);
@@ -2609,15 +2609,15 @@ const PatientOrcamentos = ({ patient }: Props) => {
     const textoEnvioContratoWpp =
       extrairTextoModelo(customWppContrato.contrato_assinatura) && link
         ? renderizarMensagemWhatsappCentral(
-            'contrato_assinatura',
-            {
-              nome_paciente: patient?.nome || 'Paciente',
-              nome_clinica: configuracoes?.nomeClinica || 'Clínica Odontológica',
-              profissional: configuracoes?.dentistaResponsavel || 'Dra. Rosângela',
-              link,
-            },
-            customWppContrato
-          )
+          'contrato_assinatura',
+          {
+            nome_paciente: patient?.nome || 'Paciente',
+            nome_clinica: configuracoes?.nomeClinica || 'Clínica Odontológica',
+            profissional: configuracoes?.dentistaResponsavel || 'Dra. Rosângela',
+            link,
+          },
+          customWppContrato
+        )
         : linhas.filter(Boolean).join('\n');
 
     openWhatsApp(tel, textoEnvioContratoWpp);
@@ -3304,11 +3304,10 @@ const PatientOrcamentos = ({ patient }: Props) => {
 
             {rascunhoOrcamentoPendente && (
               <div
-                className={`rounded-xl border p-2.5 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
-                  rascunhoOrcamentoPendente.conflitoServidor
+                className={`rounded-xl border p-2.5 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${rascunhoOrcamentoPendente.conflitoServidor
                     ? 'border-rose-500/50 bg-rose-50/70 dark:bg-rose-950/30 text-rose-950 dark:text-rose-200'
                     : 'border-amber-500/50 bg-amber-50/70 dark:bg-amber-950/30 text-amber-950 dark:text-amber-200'
-                }`}
+                  }`}
                 data-testid="banner-rascunho-seguro-orcamento"
               >
                 <div className="min-w-0">
@@ -3392,24 +3391,22 @@ const PatientOrcamentos = ({ patient }: Props) => {
                     data-testid={`etapa-orcamento-${st.n}`}
                     aria-current={ativo ? 'step' : undefined}
                     onClick={() => setEtapaCriacaoMobile(st.n)}
-                    className={`h-9 sm:h-10 min-h-0 rounded-xl px-2 sm:px-3 text-[11px] sm:text-xs font-semibold border transition-all flex items-center justify-center gap-1.5 min-w-0 ${
-                      ativo
+                    className={`h-9 sm:h-10 min-h-0 rounded-xl px-2 sm:px-3 text-[11px] sm:text-xs font-semibold border transition-all flex items-center justify-center gap-1.5 min-w-0 ${ativo
                         ? 'bg-primary text-primary-foreground border-primary shadow-sm'
                         : concluida
                           ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/35 hover:bg-emerald-500/15'
                           : 'bg-muted/35 text-muted-foreground border-border/70 hover:bg-muted/60 hover:text-foreground'
-                    }`}
+                      }`}
                   >
                     {concluida && <Check className="h-3.5 w-3.5 shrink-0 hidden sm:inline" />}
                     <span className="sm:hidden truncate">{st.labelCurto}</span>
                     <span className="hidden sm:inline truncate">{st.labelCompleto}</span>
                     {st.meta !== null && (
                       <span
-                        className={`hidden md:inline-flex items-center justify-center rounded-full px-1.5 py-0.2 text-[10px] font-bold shrink-0 ${
-                          ativo
+                        className={`hidden md:inline-flex items-center justify-center rounded-full px-1.5 py-0.2 text-[10px] font-bold shrink-0 ${ativo
                             ? 'bg-primary-foreground/20 text-primary-foreground'
                             : 'bg-background/80 text-foreground border border-border/60'
-                        }`}
+                          }`}
                       >
                         {st.meta}
                       </span>
@@ -3442,11 +3439,10 @@ const PatientOrcamentos = ({ patient }: Props) => {
                           setModoCriacaoModal('manual');
                           setPendenteSubstituirInteligente(null);
                         }}
-                        className={`flex items-center justify-center gap-1.5 rounded-lg py-2 px-2.5 text-xs font-semibold transition-all min-h-[38px] ${
-                          modoCriacaoModal === 'manual'
+                        className={`flex items-center justify-center gap-1.5 rounded-lg py-2 px-2.5 text-xs font-semibold transition-all min-h-[38px] ${modoCriacaoModal === 'manual'
                             ? 'bg-background text-foreground shadow-sm border border-border/70'
                             : 'text-muted-foreground hover:text-foreground'
-                        }`}
+                          }`}
                       >
                         <Pencil className="h-3.5 w-3.5 shrink-0" />
                         <span className="truncate">Criar manualmente</span>
@@ -3455,11 +3451,10 @@ const PatientOrcamentos = ({ patient }: Props) => {
                         type="button"
                         data-testid="modo-criacao-inteligente"
                         onClick={() => setModoCriacaoModal('inteligente')}
-                        className={`flex items-center justify-center gap-1.5 rounded-lg py-2 px-2.5 text-xs font-semibold transition-all min-h-[38px] ${
-                          modoCriacaoModal === 'inteligente'
+                        className={`flex items-center justify-center gap-1.5 rounded-lg py-2 px-2.5 text-xs font-semibold transition-all min-h-[38px] ${modoCriacaoModal === 'inteligente'
                             ? 'bg-primary text-primary-foreground shadow-sm'
                             : 'text-muted-foreground hover:text-foreground'
-                        }`}
+                          }`}
                       >
                         <Sparkles className="h-3.5 w-3.5 shrink-0" />
                         <span className="truncate">Preenchimento inteligente</span>
@@ -3735,17 +3730,15 @@ const PatientOrcamentos = ({ patient }: Props) => {
                                       setOpenBuscaProcedimento(false);
                                       toast.success(`Procedimento "${p.nome}" adicionado!`);
                                     }}
-                                    className={`w-full text-left px-3.5 py-2.5 transition-colors flex items-center justify-between gap-3 group focus:outline-none ${
-                                      isSelected
+                                    className={`w-full text-left px-3.5 py-2.5 transition-colors flex items-center justify-between gap-3 group focus:outline-none ${isSelected
                                         ? 'bg-accent/90 text-accent-foreground'
                                         : 'hover:bg-accent/60'
-                                    }`}
+                                      }`}
                                   >
                                     <div className="flex-1 min-w-0">
                                       <div
-                                        className={`text-xs sm:text-sm font-medium truncate ${
-                                          isSelected ? 'text-primary' : 'text-foreground'
-                                        }`}
+                                        className={`text-xs sm:text-sm font-medium truncate ${isSelected ? 'text-primary' : 'text-foreground'
+                                          }`}
                                       >
                                         {p.nome}
                                       </div>
@@ -4035,11 +4028,10 @@ const PatientOrcamentos = ({ patient }: Props) => {
                       const tudoValido = validacaoResumo.valido;
                       return (
                         <div
-                          className={`rounded-xl border p-3.5 sm:p-4 space-y-3 ${
-                            tudoValido
+                          className={`rounded-xl border p-3.5 sm:p-4 space-y-3 ${tudoValido
                               ? 'border-emerald-500/35 bg-emerald-500/5'
                               : 'border-rose-500/50 bg-rose-500/5'
-                          }`}
+                            }`}
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="text-xs sm:text-sm font-bold flex items-center gap-1.5 text-foreground">

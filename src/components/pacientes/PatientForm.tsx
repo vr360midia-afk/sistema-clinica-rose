@@ -5,12 +5,13 @@ import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { ArrowLeft, Save, Loader2 } from 'lucide-react';
+import { ArrowLeft, Save, Loader2, MapPin } from 'lucide-react';
 import { toast } from 'sonner';
 import { useDentalSystem } from '@/context/DentalSystemContext';
 import PatientPhotoCapture from './PatientPhotoCapture';
 import SelectOrigemLead from './SelectOrigemLead';
 import { calcularIdade, formatarDataNascimento, parseDataNascimento } from '@/utils/idade';
+import { consultarViaCep, formatarCepVisual } from '@/utils/viaCepService';
 
 interface PatientFormProps {
   onClose: () => void;
@@ -20,6 +21,23 @@ interface PatientFormProps {
 const PatientForm = ({ onClose, patient }: PatientFormProps) => {
   const { addPaciente, updatePaciente } = useDentalSystem();
   const [loading, setLoading] = useState(false);
+  const [cepBusca, setCepBusca] = useState('');
+  const [buscandoCep, setBuscandoCep] = useState(false);
+
+  const handleBuscarCep = async () => {
+    setBuscandoCep(true);
+    try {
+      const res = await consultarViaCep(cepBusca);
+      if (res.ok && res.endereco) {
+        setFormData((prev) => ({ ...prev, endereco: res.endereco!.enderecoFormatado }));
+        toast.success('Endereço preenchido via ViaCEP (complemente o número se desejar).');
+      } else {
+        toast.info(res.motivo || 'Preencha o endereço manualmente.');
+      }
+    } finally {
+      setBuscandoCep(false);
+    }
+  };
   
   const [formData, setFormData] = useState({
     nome: patient?.nome || '',
@@ -258,15 +276,40 @@ const PatientForm = ({ onClose, patient }: PatientFormProps) => {
                 </div>
               </div>
 
-              <div>
-                <Label htmlFor="endereco" className="font-medium">Endereço</Label>
-                <Input
-                  id="endereco"
-                  value={formData.endereco}
-                  onChange={(e) => handleInputChange('endereco', e.target.value)}
-                  placeholder="Endereço completo"
-                  className="h-10 mt-1"
-                />
+              <div className="space-y-2">
+                <div className="flex flex-col sm:flex-row gap-2 sm:items-end">
+                  <div className="w-full sm:w-44">
+                    <Label htmlFor="cepViaCep" className="font-medium text-xs">CEP (ViaCEP opcional)</Label>
+                    <Input
+                      id="cepViaCep"
+                      value={cepBusca}
+                      onChange={(e) => setCepBusca(formatarCepVisual(e.target.value))}
+                      placeholder="57036-250"
+                      className="h-10 mt-1"
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={handleBuscarCep}
+                    disabled={buscandoCep}
+                    data-testid="btn-buscar-viacep-patient-form"
+                    className="h-10 gap-1.5 text-xs"
+                  >
+                    {buscandoCep ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <MapPin className="h-3.5 w-3.5" />}
+                    Buscar CEP
+                  </Button>
+                </div>
+                <div>
+                  <Label htmlFor="endereco" className="font-medium">Endereço</Label>
+                  <Input
+                    id="endereco"
+                    value={formData.endereco}
+                    onChange={(e) => handleInputChange('endereco', e.target.value)}
+                    placeholder="Endereço completo (ou preencha pelo CEP acima)"
+                    className="h-10 mt-1"
+                  />
+                </div>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
