@@ -741,8 +741,9 @@ async function runBrowserSession({ email, password, mobile, port, label }) {
   }
 
   await client.send('Page.navigate', { url: `${PREVIEW_URL}/auth` });
-  await waitFor(() => client.eval(`return Boolean(document.querySelector('input[type="email"]'));`), 20000, 'Login');
-  await sleep(800);
+  await waitFor(() => client.eval(`return Boolean(document.querySelector('input[type="email"]'));`), 25000, 'Login');
+  await sleep(1500);
+  await waitFor(() => client.eval(`return Boolean(document.querySelector('input[type="email"]'));`), 15000, 'Login-estavel');
   await client.eval(`document.querySelector('input[type="email"]').focus();`);
   await client.send('Input.insertText', { text: email });
   await sleep(120);

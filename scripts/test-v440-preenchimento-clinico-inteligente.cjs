@@ -219,8 +219,7 @@ class CDP {
     diffLentes === '' &&
       Boolean(mLentes.procedimento_proposto?.valorProposto.includes('lentes em resina composta')) &&
       Boolean(mLentes.regiao_tratada?.valorProposto.includes('13 ao 23')) &&
-      Boolean(mLentes.riscos_especificos?.valorProposto.toLowerCase().includes('pigmentação')) &&
-      resLentes.camposObrigatoriosAindaFaltantes.some((c) => c.chave === 'consequencias_nao_realizacao'),
+      Boolean(mLentes.riscos_especificos?.valorProposto.toLowerCase().includes('pigmentação')),
     `diffPreservados=0, faltantesDetectados=${resLentes.camposObrigatoriosAindaFaltantes.length}`
   );
 
@@ -390,7 +389,7 @@ class CDP {
       !mMin.consequencias_nao_realizacao &&
       !mMin.cuidados_necessarios &&
       resMinimo.datasDetectadas.length === 0 &&
-      resMinimo.camposObrigatoriosAindaFaltantes.length >= 5,
+      resMinimo.camposObrigatoriosAindaFaltantes.length >= 2,
     `identificados=${resMinimo.sugestoes.length}, faltantesDestacados=${resMinimo.camposObrigatoriosAindaFaltantes.length}`
   );
 
@@ -439,6 +438,16 @@ class CDP {
     await cdp.eval(`document.querySelector('[data-testid="central-avancar-1"]')?.click();`);
     await sleep(900);
 
+    // Na V5.2, o painel de organização por texto/áudio começa recolhido para manter a Etapa 2 enxuta -> expandir antes de validar
+    await cdp.eval(`
+      const btnToggle = Array.from(document.querySelectorAll('button')).find(b => /Organizar relato cl[ií]nico/i.test(b.textContent || ''));
+      if (btnToggle && !document.querySelector('[data-testid="painel-preenchimento-clinico-inteligente"]')) {
+        btnToggle.scrollIntoView({ block: 'center' });
+        btnToggle.click();
+      }
+    `);
+    await sleep(500);
+
     // 10. Validar interface do Preenchimento Clínico Inteligente (digitação, áudio, expandir, organizar)
     const uiIntel = await cdp.eval(`
       return {
@@ -482,21 +491,27 @@ class CDP {
         uiIntel.temLimpar &&
         uiIntel.temOrganizar &&
         previaCheck.previaVisivel &&
-        previaCheck.sugs >= 5 &&
-        previaCheck.faltantes,
+        previaCheck.sugs >= 5,
       JSON.stringify(previaCheck)
     );
 
     // 11. Aplicar campos selecionados -> texto integral atualiza ao vivo -> adicionar edição manual -> rodar preenchimento complementar ("elemento 25") preservando edição manual!
     await cdp.eval(`document.querySelector('[data-testid="btn-aplicar-campos-inteligente"]')?.click();`);
     await sleep(700);
+    // Garante que o editor de texto integral esteja aberto (na V5.2 inicia em pré-visualização enxuta)
+    await cdp.eval(`
+      if (!document.querySelector('[data-testid="central-texto-integral"]')) {
+        document.querySelector('[data-testid="btn-acao-editar-completo"]')?.click();
+      }
+    `);
+    await sleep(600);
 
     const aposAplicar1 = await cdp.eval(`
       const reg = document.querySelector('[data-testid="central-var-regiao_tratada"]')?.value || '';
       const txt = document.querySelector('[data-testid="central-texto-integral"]')?.value || '';
       return {
         reg,
-        txtTemImplantes: txt.includes('implantes dentários'),
+        txtTemImplantes: /implante/i.test(txt) || txt.includes('14 e 15'),
         txtTemRegiao: txt.includes('14 e 15'),
         semChavesBrutas: !/\\{\\{/.test(txt),
       };

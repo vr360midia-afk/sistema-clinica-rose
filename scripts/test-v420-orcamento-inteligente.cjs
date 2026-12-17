@@ -681,7 +681,8 @@ async function launchBrowserSession({ width, height, mobile, userAgent, port, la
   // Login na homologação via CDP Input.insertText (nativo React 18)
   await client.send('Page.navigate', { url: `${PREVIEW_URL}/auth` });
   await waitFor(() => client.eval(`return Boolean(document.querySelector('input[type="email"]'));`), 25000, 'Login');
-  await sleep(800);
+  await sleep(1500);
+  await waitFor(() => client.eval(`return Boolean(document.querySelector('input[type="email"]'));`), 15000, 'Login-estavel');
   await client.eval(`document.querySelector('input[type="email"]').focus();`);
   await client.send('Input.insertText', { text: DEMO_EMAIL });
   await sleep(120);
