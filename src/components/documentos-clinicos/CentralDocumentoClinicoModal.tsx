@@ -18,22 +18,22 @@ import {
   ArrowLeft,
   ArrowRight,
   Ban,
-  Bold,
+  BookMarked,
   BookOpen,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Copy,
+  Database,
   Download,
+  Eraser,
   ExternalLink,
+  FilePlus2,
   FileSignature,
-  List,
+  FileText,
+  FileUp,
   Loader2,
-  Maximize2,
   MessageCircle,
-  Mic,
-  MicOff,
-  Minimize2,
   PenTool,
   RefreshCw,
   RotateCcw,
@@ -43,6 +43,8 @@ import {
   Sparkles,
   Star,
   UserCheck,
+  Wand2,
+  Zap,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '@/context/AuthContext';
@@ -51,6 +53,7 @@ import { useConfiguracoes } from '@/hooks/useConfiguracoes';
 import { useConfiguracoesContrato } from '@/hooks/useConfiguracoesContrato';
 import { useDentistas } from '@/hooks/useDentistas';
 import { useTratamentos } from '@/hooks/useTratamentos';
+import { useOrcamentos } from '@/hooks/useOrcamentos';
 import { useConfigOrientacoes } from '@/hooks/useOrientacoesPos';
 import {
   useBibliotecaModelosClinicos,
@@ -59,6 +62,7 @@ import {
 import SignatureModal from '@/components/signature/SignatureModal';
 import DigitalSignature, { type SignatureData } from '@/components/signature/DigitalSignature';
 import DocumentoClinicoTextoFormatado from './DocumentoClinicoTextoFormatado';
+import EditorVisualDocumentoClinico from './EditorVisualDocumentoClinico';
 import PreenchimentoClinicoInteligentePanel, {
   type CampoAplicadoInteligente,
 } from './PreenchimentoClinicoInteligentePanel';
@@ -68,6 +72,7 @@ import {
   LABELS_GRUPO_DOCUMENTO,
   LABELS_NIVEL_ASSINATURA,
   CATALOGO_INICIAL_MODELOS_CLINICOS,
+  avaliarVisibilidadeEObrigatoriedadeCampo,
   combinarModelosBiblioteca,
   construirUrlPublicaDocumentoCentral,
   extrairDadosClinicosDeProntuario,
@@ -77,10 +82,21 @@ import {
   resolverVariaveisDocumento,
   sincronizarCampoComTextoManual,
   validarDataDocumentoRetroativo,
+  type CampoVariavelModelo,
+  type ConfigVisualDocumento,
   type DocumentoClinicoCentral,
   type GrupoDocumentoClinico,
   type ModeloClinicoBiblioteca,
+  type ModoCriacaoDocumento,
+  type OrigemDadoCampo,
 } from '@/utils/centralDocumentosClinicosEngine';
+import {
+  MAPA_ORIGEM_VISUAL,
+  STARTERS_DOCUMENTOS_PERSONALIZAVEIS,
+  hidratarContextoDocumentoClinico,
+  type OpcaoContextualCampo,
+} from '@/utils/centralDocumentosPersonalizacaoEngine';
+import { importarArquivoParaDocumentoClinico } from '@/utils/documentoImportacaoEngine';
 import { dataParaIsoMaceio, hojeIsoMaceio } from '@/utils/dateMaceio';
 import {
   lerRascunhoSeguro,
@@ -108,6 +124,8 @@ interface CentralDocumentoClinicoModalProps {
   paciente: Paciente;
   documentoInicial?: DocumentoClinicoCentral | null;
   grupoInicial?: GrupoDocumentoClinico;
+  modoCriacaoInicial?: ModoCriacaoDocumento;
+  modoRapidoInicial?: boolean;
   procedimentosPreSelecionados?: Array<{ id: string; nome: string; dataRealizacao?: string; origem?: string }>;
   prontuarioVinculado?: Prontuario | null;
   dataProcedimentoInicial?: string;
@@ -130,8 +148,8 @@ interface ConflitoManualPendente {
 }
 
 const ETAPAS = [
-  { id: 1, label: 'Modelo' },
-  { id: 2, label: 'Preencher' },
+  { id: 1, label: 'Modo / Modelo' },
+  { id: 2, label: 'Preencher e Editar' },
   { id: 3, label: 'Emitir e Assinar' },
 ] as const;
 
@@ -178,6 +196,8 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
   paciente,
   documentoInicial,
   grupoInicial,
+  modoCriacaoInicial = 'modelo_existente',
+  modoRapidoInicial = true,
   procedimentosPreSelecionados,
   prontuarioVinculado,
   dataProcedimentoInicial,
@@ -186,14 +206,16 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
   referenciasClinicas,
   onConcluido,
 }) => {
-  const { prontuarios, consultas } = useDentalSystem();
+  const { prontuarios, consultas, anamneses } = useDentalSystem();
   const { configuracoes } = useConfiguracoes();
   const { configContrato } = useConfiguracoesContrato() as any;
   const { dentistas } = useDentistas();
   const { procedimentos: tratamentos } = useTratamentos(open ? paciente.id : undefined);
+  const { orcamentos } = useOrcamentos(open ? paciente.id : undefined);
   const { config: configOrientacoes } = useConfigOrientacoes(open);
 
-  const { modelos, importarBibliotecaCompleta } = useBibliotecaModelosClinicos(open);
+  const { modelos, importarBibliotecaCompleta, salvarModelo, alternarFavorito } =
+    useBibliotecaModelosClinicos(open);
   const {
     salvarRascunho,
     assinarProfissionalEEmitir,
@@ -205,13 +227,19 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
 
   const [etapa, setEtapa] = useState<1 | 2 | 3>(1);
   const [documentoAtual, setDocumentoAtual] = useState<DocumentoClinicoCentral | null>(null);
+  const [modoCriacao, setModoCriacao] = useState<ModoCriacaoDocumento>(modoCriacaoInicial);
+  const [modoRapido, setModoRapido] = useState<boolean>(modoRapidoInicial);
 
-  // Etapa 1 — Seleção de modelos
+  // Etapa 1 — Seleção de modelos / importação / criação do zero
   const [buscaModelo, setBuscaModelo] = useState('');
   const [filtroGrupo, setFiltroGrupo] = useState<string>(grupoInicial || 'todos');
+  const [filtroOrigemModelo, setFiltroOrigemModelo] = useState<'todos' | 'biblioteca' | 'personalizado' | 'favoritos'>('todos');
   const [modelosSelecionadosIds, setModelosSelecionadosIds] = useState<string[]>([]);
+  const [importandoArquivo, setImportandoArquivo] = useState(false);
+  const [exigeAssinaturaLivre, setExigeAssinaturaLivre] = useState(true);
+  const [grupoLivre, setGrupoLivre] = useState<GrupoDocumentoClinico>('documentacao_complementar');
 
-  // Camadas internas (6 camadas: modeloOriginal, variáveis, valores, personalizações, texto revisado, snapshot)
+  // Camadas internas (6 camadas + visual A4 + rastreamento de origem de preenchimento)
   const [tituloDoc, setTituloDoc] = useState('');
   const [modeloOriginal, setModeloOriginal] = useState('');
   const [personalizacaoManualAtiva, setPersonalizacaoManualAtiva] = useState(false);
@@ -219,6 +247,15 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
   const [conflitoManual, setConflitoManual] = useState<ConflitoManualPendente | null>(null);
   const [blocoDeclaracaoEditavel, setBlocoDeclaracaoEditavel] = useState('');
   const [valoresVariaveis, setValoresVariaveis] = useState<Record<string, string>>({});
+  const [origensCampos, setOrigensCampos] = useState<Record<string, OrigemDadoCampo>>({});
+  const [camposEditadosManualmente, setCamposEditadosManualmente] = useState<Set<string>>(() => new Set());
+  const [opcoesMultiplas, setOpcoesMultiplas] = useState<Record<string, OpcaoContextualCampo[]>>({});
+  const [configVisual, setConfigVisual] = useState<ConfigVisualDocumento>({
+    usarIdentidadeClinica: true,
+    tamanhoFonte: 'normal',
+    espacamentoLinhas: 'normal',
+    alinhamentoPadrao: 'left',
+  });
 
   // Dados cadastrais + data única
   const [profissionalNome, setProfissionalNome] = useState('');
@@ -236,23 +273,27 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
       valoresVariaveis: Record<string, string>;
       textoManualOverride: string | null;
       personalizacaoManualAtiva: boolean;
+      configVisual?: ConfigVisualDocumento;
     }>;
     conflitoServidor: boolean;
     motivoConflito?: string;
   } | null>(null);
-  const [conflitosModelos, setConflitosModelos] = useState<Array<{ id: string; descricao: string; modelos: string[] }>>([]);
+  const [conflitosModelos, setConflitosModelos] = useState<
+    Array<{ id: string; descricao: string; modelos: string[] }>
+  >([]);
 
-  // UX simplificada & mobile-first
+  // UX simplificada & mobile-first (Etapa 2 em 4 blocos A/B/C/D)
   const [cadastroExpandido, setCadastroExpandido] = useState(false);
-  const [opcionaisExpandidos, setOpcionaisExpandidos] = useState(false);
-  const [editorTelaCheia, setEditorTelaCheia] = useState(false);
+  const [prePreenchidosExpandidos, setPrePreenchidosExpandidos] = useState(true);
+  const [complementaresExpandidos, setComplementaresExpandidos] = useState(false);
+  const [assistenteVozExpandido, setAssistenteVozExpandido] = useState(false);
+  const [editorCompletoExpandido, setEditorCompletoExpandido] = useState(false);
   const [confirmarRestauracao, setConfirmarRestauracao] = useState(false);
+  const [salvandoNovoModelo, setSalvandoNovoModelo] = useState(false);
 
-  const textareaNormalRef = useRef<HTMLTextAreaElement | null>(null);
-  const textareaFullRef = useRef<HTMLTextAreaElement | null>(null);
   const camposManuaisRef = useRef<HTMLDivElement | null>(null);
-
-  // Sem ditado paralelo duplicado: todo preenchimento assistido passa pelo PreenchimentoClinicoInteligentePanel auditado.
+  const editorSecaoRef = useRef<HTMLDivElement | null>(null);
+  const fileImportRef = useRef<HTMLInputElement | null>(null);
 
   // Etapa 3 — Revisão + Emitir e Assinar + Pós-emissão
   const [revisaoConfirmada, setRevisaoConfirmada] = useState(false);
@@ -264,13 +305,12 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
   const [parentesco, setParentesco] = useState('');
   const [cienciaPresencial, setCienciaPresencial] = useState(false);
 
-  // Recusa formal sem simular assinatura (Categoria C — modelos 19–23)
+  // Recusa formal sem simular assinatura
   const [mostrarRecusa, setMostrarRecusa] = useState(false);
   const [motivoRecusa, setMotivoRecusa] = useState('');
   const [contextoRecusa, setContextoRecusa] = useState('');
   const [baixandoPdf, setBaixandoPdf] = useState(false);
 
-  // Prontuário mais recente do paciente (quando nenhum específico foi passado)
   const prontuarioMaisRecente = useMemo(() => {
     if (prontuarioVinculado) return prontuarioVinculado;
     const lista = prontuarios.filter((p) => p.pacienteId === paciente.id);
@@ -302,11 +342,12 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
       const comb = combinarModelosBiblioteca(modelosSelecionados);
       return normalizarCamposClinicosModelo(
         comb.camposVariaveisCombinados,
-        modelosSelecionados.map((m) => m.corpoTemplate)
+        modelosSelecionados.map((m) => m.corpoTemplate),
+        valoresVariaveis
       );
     }
-    return normalizarCamposClinicosModelo([], [modeloOriginal]);
-  }, [modelosSelecionados, modeloOriginal]);
+    return normalizarCamposClinicosModelo([], [modeloOriginal], valoresVariaveis);
+  }, [modelosSelecionados, modeloOriginal, valoresVariaveis]);
 
   const clinicaSnapshot = useMemo(
     () => ({
@@ -336,6 +377,38 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
     [paciente]
   );
 
+  const executarHidratacaoInteligente = (params: {
+    campos: CampoVariavelModelo[];
+    grupo: GrupoDocumentoClinico;
+    baseValores?: Record<string, string>;
+    baseOrigens?: Record<string, OrigemDadoCampo>;
+    editadosManuais?: Set<string>;
+    incluirSugestoesModelo?: boolean;
+    apenasImportarProntuario?: boolean;
+  }) => {
+    const res = hidratarContextoDocumentoClinico({
+      paciente,
+      prontuarios,
+      prontuarioVinculado: prontuarioMaisRecente,
+      anamneses,
+      tratamentos,
+      orcamentos,
+      consultas,
+      procedimentosPreSelecionados: procedimentosRealizados,
+      valoresAtuais: params.baseValores ?? valoresVariaveis,
+      origensAtuais: params.baseOrigens ?? origensCampos,
+      camposEditadosManualmente: params.editadosManuais ?? camposEditadosManualmente,
+      grupoDocumento: params.grupo,
+      camposModelo: params.campos,
+      incluirSugestoesModelo: params.incluirSugestoesModelo ?? true,
+      apenasImportarProntuario: params.apenasImportarProntuario ?? false,
+    });
+    setValoresVariaveis(res.valoresHidratados);
+    setOrigensCampos(res.origensPorCampo);
+    setOpcoesMultiplas(res.opcoesMultiplasPorCampo);
+    return res;
+  };
+
   // Inicialização ao abrir o modal
   useEffect(() => {
     if (!open) return;
@@ -355,11 +428,6 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
       dadosProntuario.dataProcedimentoIso ||
       hojeIso;
 
-    const procsTexto =
-      procedimentosRealizados.length > 0
-        ? procedimentosRealizados.map((p) => p.nome).join(', ')
-        : dadosProntuario.valoresIniciais.procedimentos_realizados || '';
-
     if (documentoInicial) {
       const meta = parseMetaEdicao(documentoInicial.variaveisPreenchidas);
       const varsLimpas: Record<string, string> = {};
@@ -368,6 +436,7 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
       }
 
       setDocumentoAtual(documentoInicial);
+      setModoCriacao(documentoInicial.modoCriacao || 'modelo_existente');
       setTituloDoc(documentoInicial.titulo);
       setModeloOriginal(meta?.modeloOriginal || documentoInicial.textoRenderizado);
       setPersonalizacaoManualAtiva(Boolean(meta?.personalizacaoManualAtiva));
@@ -378,12 +447,26 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
       );
       setBlocoDeclaracaoEditavel(documentoInicial.blocoDeclaracao || '');
       setValoresVariaveis(varsLimpas);
+      setOrigensCampos(documentoInicial.origemPreenchimento || {});
+      setCamposEditadosManualmente(new Set());
+      setOpcoesMultiplas({});
+      setConfigVisual(
+        documentoInicial.configVisual || {
+          usarIdentidadeClinica: true,
+          tamanhoFonte: 'normal',
+          espacamentoLinhas: 'normal',
+          alinhamentoPadrao: 'left',
+        }
+      );
       setProfissionalNome(documentoInicial.profissionalNome || dentistaPadrao);
       setProfissionalCro(documentoInicial.profissionalCro || croPadrao);
       setDataProcedimento((documentoInicial.dataProcedimento || dataInicialAuto).slice(0, 10));
       setDataRetorno(documentoInicial.dataRetorno ? documentoInicial.dataRetorno.slice(0, 10) : '');
       setRevisaoConfirmada(Boolean(documentoInicial.revisaoClinicaConfirmada));
       setModelosSelecionadosIds((documentoInicial.modelosUtilizados || []).map((m) => m.id));
+      setExigeAssinaturaLivre(documentoInicial.exigeAssinaturaPaciente);
+      setGrupoLivre(documentoInicial.grupo);
+      setEditorCompletoExpandido((documentoInicial.modelosUtilizados || []).length === 0);
       setEtapa(
         documentoInicial.status === 'assinatura_paciente_pendente' ||
           documentoInicial.status === 'concluido' ||
@@ -393,6 +476,8 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
       );
     } else {
       setDocumentoAtual(null);
+      setModoCriacao(modoCriacaoInicial);
+      setModoRapido(modoRapidoInicial);
       setModelosSelecionadosIds([]);
       setTituloDoc('');
       setModeloOriginal('');
@@ -403,21 +488,46 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
       setProfissionalCro(croPadrao);
       setDataProcedimento(dataInicialAuto);
       setDataRetorno('');
-      setValoresVariaveis({
-        ...dadosProntuario.valoresIniciais,
-        procedimentos_realizados: procsTexto,
-        ...(valoresPrePreenchidos || {}),
+      setValoresVariaveis({ ...(valoresPrePreenchidos || {}) });
+      const origInit: Record<string, OrigemDadoCampo> = {};
+      for (const k of Object.keys(valoresPrePreenchidos || {})) {
+        origInit[k] = 'atendimento_atual';
+      }
+      setOrigensCampos(origInit);
+      setCamposEditadosManualmente(new Set());
+      setOpcoesMultiplas({});
+      setConfigVisual({
+        usarIdentidadeClinica: true,
+        tamanhoFonte: 'normal',
+        espacamentoLinhas: 'normal',
+        alinhamentoPadrao: 'left',
       });
+      setExigeAssinaturaLivre(true);
+      setGrupoLivre(grupoInicial || 'documentacao_complementar');
       setRevisaoConfirmada(false);
       setFiltroGrupo(grupoInicial || 'todos');
-      setEtapa(1);
+      setFiltroOrigemModelo('todos');
+
+      if (modoCriacaoInicial === 'avulso') {
+        setTituloDoc('Documento Avulso Personalizado');
+        setModeloOriginal(STARTERS_DOCUMENTOS_PERSONALIZAVEIS[0].corpoInicial);
+        setBlocoDeclaracaoEditavel(STARTERS_DOCUMENTOS_PERSONALIZAVEIS[0].blocoDeclaracao);
+        setPersonalizacaoManualAtiva(true);
+        setTextoManualOverride(STARTERS_DOCUMENTOS_PERSONALIZAVEIS[0].corpoInicial);
+        setEditorCompletoExpandido(true);
+        setEtapa(2);
+      } else {
+        setEditorCompletoExpandido(false);
+        setEtapa(1);
+      }
     }
 
     setConflitosModelos([]);
     setConflitoManual(null);
     setCadastroExpandido(!dentistaPadrao.trim());
-    setOpcionaisExpandidos(false);
-    setEditorTelaCheia(false);
+    setPrePreenchidosExpandidos(true);
+    setComplementaresExpandidos(false);
+    setAssistenteVozExpandido(false);
     setConfirmarRestauracao(false);
     setMostrarRecusa(false);
     setMotivoRecusa('');
@@ -426,9 +536,9 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
     setTipoAssinante('paciente');
     setParentesco('');
     setCienciaPresencial(false);
-  }, [open, documentoInicial?.id]);
+  }, [open, documentoInicial?.id, modoCriacaoInicial]);
 
-  // V4.5.0: Auto-seleção contextual de modelo (ex: MOD-28 ao emitir ciência pós-atendimento ou etapa)
+  // Auto-seleção contextual de modelo (ex: MOD-28 ou clique direto na biblioteca)
   const autoSelectAplicadoRef = useRef<string | null>(null);
   useEffect(() => {
     if (!open) {
@@ -444,8 +554,12 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
     if (!alvo) return;
 
     autoSelectAplicadoRef.current = modeloPreSelecionadoCodigo;
-    const comb = combinarModelosBiblioteca([alvo]);
-    setModelosSelecionadosIds([alvo.id]);
+    aplicarSelecaoDeModelos([alvo], true);
+  }, [open, documentoInicial, modeloPreSelecionadoCodigo, modelosAtivos]);
+
+  const aplicarSelecaoDeModelos = (escolhidos: ModeloClinicoBiblioteca[], irParaEtapa2 = false) => {
+    const comb = combinarModelosBiblioteca(escolhidos);
+    setModelosSelecionadosIds(escolhidos.map((x) => x.id));
     setTituloDoc(comb.tituloCombinado);
     setModeloOriginal(comb.corpoCombinado);
     setPersonalizacaoManualAtiva(false);
@@ -453,13 +567,91 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
     setConflitoManual(null);
     setBlocoDeclaracaoEditavel(comb.declaracaoCombinada);
     setConflitosModelos(comb.conflitosDetectados);
-    if (valoresPrePreenchidos) {
-      setValoresVariaveis((prev) => ({ ...prev, ...valoresPrePreenchidos }));
-    }
-    setEtapa(2);
-  }, [open, documentoInicial, modeloPreSelecionadoCodigo, modelosAtivos, valoresPrePreenchidos]);
+    setRevisaoConfirmada(false);
 
-  // Valores combinados (fonte única para resolução em tempo real)
+    if (escolhidos.length === 1 && escolhidos[0].configVisual) {
+      setConfigVisual((prev) => ({ ...prev, ...escolhidos[0].configVisual }));
+    }
+
+    if (escolhidos.length > 0) {
+      const grupoAlvo = escolhidos[0].grupo;
+      const baseVars: Record<string, string> = { ...(valoresPrePreenchidos || {}) };
+      const baseOrig: Record<string, OrigemDadoCampo> = {};
+      for (const k of Object.keys(baseVars)) baseOrig[k] = 'atendimento_atual';
+
+      executarHidratacaoInteligente({
+        campos: comb.camposVariaveisCombinados,
+        grupo: grupoAlvo,
+        baseValores: baseVars,
+        baseOrigens: baseOrig,
+        editadosManuais: new Set(),
+        incluirSugestoesModelo: true,
+      });
+      setCamposEditadosManualmente(new Set());
+      setEditorCompletoExpandido(comb.camposVariaveisCombinados.length === 0);
+    }
+
+    if (comb.conflitosDetectados.length > 0) {
+      toast.warning(
+        `${comb.conflitosDetectados.length} conflito(s) clínico(s) detectado(s) entre os modelos selecionados.`
+      );
+    }
+    if (irParaEtapa2 && escolhidos.length > 0) {
+      setEtapa(2);
+    }
+  };
+
+  const iniciarDocumentoDoZero = (starterId: string) => {
+    const st = STARTERS_DOCUMENTOS_PERSONALIZAVEIS.find((s) => s.id === starterId) || STARTERS_DOCUMENTOS_PERSONALIZAVEIS[0];
+    setModoCriacao('do_zero');
+    setModelosSelecionadosIds([]);
+    setTituloDoc(st.titulo === 'Documento em Branco' ? 'Novo Documento Clínico' : st.titulo);
+    setGrupoLivre(st.grupo);
+    setExigeAssinaturaLivre(st.exigeAssinaturaPaciente);
+    setModeloOriginal(st.corpoInicial);
+    setBlocoDeclaracaoEditavel(st.blocoDeclaracao);
+    const resolvido = resolverVariaveisDocumento({
+      template: st.corpoInicial,
+      camposVariaveis: [],
+      valores: construirValoresCombinados(valoresVariaveis, dataProcedimento, dataRetorno),
+    }).textoAoVivoSemPlaceholdersBrutos;
+    setPersonalizacaoManualAtiva(true);
+    setTextoManualOverride(resolvido);
+    setEditorCompletoExpandido(true);
+    setRevisaoConfirmada(false);
+    setEtapa(2);
+  };
+
+  const handleImportarArquivo = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setImportandoArquivo(true);
+    try {
+      const res = await importarArquivoParaDocumentoClinico(file);
+      setModoCriacao('importado');
+      setModelosSelecionadosIds([]);
+      setTituloDoc(res.tituloSugerido);
+      setGrupoLivre('documentacao_complementar');
+      setExigeAssinaturaLivre(true);
+      setModeloOriginal(res.conteudoEstruturado);
+      setPersonalizacaoManualAtiva(true);
+      setTextoManualOverride(res.conteudoEstruturado);
+      setBlocoDeclaracaoEditavel(
+        'Declaro que li integralmente este documento, conferi seus termos e assino livremente em sinal de ciência.'
+      );
+      setEditorCompletoExpandido(true);
+      setRevisaoConfirmada(false);
+      setEtapa(2);
+      toast.success(`Documento "${res.tituloSugerido}" importado com sucesso (${res.totalParagrafos} blocos).`);
+      if (res.avisos.length > 0) toast.info(res.avisos[0]);
+    } catch (err: any) {
+      toast.error(err?.message || 'Não foi possível importar o documento.');
+    } finally {
+      setImportandoArquivo(false);
+    }
+  };
+
   const construirValoresCombinados = (
     vars: Record<string, string>,
     dataProcIso: string,
@@ -493,7 +685,6 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
     [valoresVariaveis, dataProcedimento, dataRetorno, paciente, profissionalNome, profissionalCro, clinicaSnapshot]
   );
 
-  // Resolução em tempo real (ZERO {{...}} brutos no editor!)
   const resolucao = useMemo(
     () =>
       resolverVariaveisDocumento({
@@ -506,30 +697,31 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
   );
 
   const alternarSelecaoModelo = (m: ModeloClinicoBiblioteca) => {
-    setModelosSelecionadosIds((prev) => {
-      const proximos = prev.includes(m.id) ? prev.filter((id) => id !== m.id) : [...prev, m.id];
-      const escolhidos = modelosAtivos.filter((x) => proximos.includes(x.id));
-      const comb = combinarModelosBiblioteca(escolhidos);
-      setTituloDoc(comb.tituloCombinado);
-      setModeloOriginal(comb.corpoCombinado);
-      setPersonalizacaoManualAtiva(false);
-      setTextoManualOverride(null);
-      setConflitoManual(null);
-      setBlocoDeclaracaoEditavel(comb.declaracaoCombinada);
-      setConflitosModelos(comb.conflitosDetectados);
-      setRevisaoConfirmada(false);
-      if (comb.conflitosDetectados.length > 0) {
-        toast.warning(`${comb.conflitosDetectados.length} conflito(s) clínico(s) detectado(s) entre os modelos selecionados.`);
-      }
-      return proximos;
-    });
+    const jaSel = modelosSelecionadosIds.includes(m.id);
+    const proximosIds = jaSel
+      ? modelosSelecionadosIds.filter((id) => id !== m.id)
+      : [...modelosSelecionadosIds, m.id];
+    const escolhidos = modelosAtivos.filter((x) => proximosIds.includes(x.id));
+    aplicarSelecaoDeModelos(escolhidos, false);
   };
 
-  // Atualiza um campo clínico preservando personalizações manuais e detectando conflitos reais
-  const atualizarCampoClinico = (chave: string, label: string, novoValor: string) => {
+  const atualizarCampoClinico = (
+    chave: string,
+    label: string,
+    novoValor: string,
+    origemForcada: OrigemDadoCampo = 'manual'
+  ) => {
     const valorAnterior = valoresVariaveis[chave] || '';
     const proximosVars = { ...valoresVariaveis, [chave]: novoValor };
     setValoresVariaveis(proximosVars);
+    setOrigensCampos((prev) => ({ ...prev, [chave]: origemForcada }));
+    if (origemForcada === 'manual') {
+      setCamposEditadosManualmente((prev) => {
+        const next = new Set(prev);
+        next.add(chave);
+        return next;
+      });
+    }
     setRevisaoConfirmada(false);
 
     if (personalizacaoManualAtiva && textoManualOverride !== null) {
@@ -556,7 +748,6 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
     }
   };
 
-  // Atualiza a ÚNICA data do procedimento sincronizando com o texto ao vivo e com edições manuais
   const atualizarDataProcedimentoUnica = (novaDataIso: string) => {
     const anteriorBr = formatarDataBr(dataProcedimento);
     const novaBr = formatarDataBr(novaDataIso);
@@ -587,12 +778,12 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
     }
   };
 
-  // Aplica atomicamente os campos confirmados pelo Preenchimento Clínico Inteligente
-  // Preservando edições manuais, data única e revisão clínica obrigatória!
   const aplicarCamposDoAssistente = (campos: CampoAplicadoInteligente[]) => {
     if (!campos || campos.length === 0) return;
 
     const proximosVars = { ...valoresVariaveis };
+    const proximasOrigens = { ...origensCampos };
+    const novosManuais = new Set(camposEditadosManualmente);
     let novaDataProc = dataProcedimento;
     let novaDataRet = dataRetorno;
     const alteracoesParaSync: Array<{ label: string; anterior: string; novo: string }> = [];
@@ -611,16 +802,19 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
       } else {
         const ant = String(proximosVars[item.chave] || '');
         proximosVars[item.chave] = item.valor;
+        proximasOrigens[item.chave] = 'manual';
+        novosManuais.add(item.chave);
         alteracoesParaSync.push({ label: item.label, anterior: ant, novo: item.valor });
       }
     }
 
     setValoresVariaveis(proximosVars);
+    setOrigensCampos(proximasOrigens);
+    setCamposEditadosManualmente(novosManuais);
     if (novaDataProc !== dataProcedimento) setDataProcedimento(novaDataProc);
     if (novaDataRet !== dataRetorno) setDataRetorno(novaDataRet);
     setRevisaoConfirmada(false);
 
-    // Se a profissional já havia editado o texto manualmente, aplica sincronização cirúrgica protegida
     if (personalizacaoManualAtiva && textoManualOverride !== null) {
       const novoAuto = resolverVariaveisDocumento({
         template: modeloOriginal,
@@ -630,7 +824,6 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
 
       let textoSync = textoManualOverride;
       let primeiroConflito: ConflitoManualPendente | null = null;
-
       for (const alt of alteracoesParaSync) {
         const sync = sincronizarCampoComTextoManual({
           textoManualAtual: textoSync,
@@ -645,9 +838,111 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
           textoSync = sync.textoAtualizado;
         }
       }
-
       setTextoManualOverride(textoSync);
       setConflitoManual(primeiroConflito);
+    }
+  };
+
+  // Ações rápidas da Etapa 2 (Item 5 do Complemento)
+  const handlePreencherSugestoesModelo = () => {
+    const res = executarHidratacaoInteligente({
+      campos: camposClinicos,
+      grupo: grupoPrincipal,
+      incluirSugestoesModelo: true,
+      apenasImportarProntuario: false,
+    });
+    toast.success(
+      res.camposAtualizados.length > 0
+        ? `${res.camposAtualizados.length} campo(s) preenchido(s) com sugestões do modelo (suas edições manuais foram preservadas).`
+        : 'Todos os campos sugeridos já estão preenchidos.'
+    );
+  };
+
+  const handleImportarProntuario = () => {
+    const res = executarHidratacaoInteligente({
+      campos: camposClinicos,
+      grupo: grupoPrincipal,
+      incluirSugestoesModelo: false,
+      apenasImportarProntuario: true,
+    });
+    toast.success(
+      res.camposAtualizados.length > 0
+        ? `${res.camposAtualizados.length} informação(ões) aproveitada(s) do prontuário/planejamento.`
+        : 'Nenhuma informação nova encontrada no prontuário/planejamento além do já preenchido.'
+    );
+  };
+
+  const handleRestaurarSugestoes = () => {
+    const novosVars = { ...valoresVariaveis };
+    const novasOrigens = { ...origensCampos };
+    let restaurados = 0;
+    for (const c of camposClinicos) {
+      if (c.textoPadrao?.trim()) {
+        novosVars[c.chave] = c.textoPadrao.trim();
+        novasOrigens[c.chave] = 'sugestao_modelo';
+        restaurados += 1;
+      }
+    }
+    setValoresVariaveis(novosVars);
+    setOrigensCampos(novasOrigens);
+    setCamposEditadosManualmente(new Set());
+    setPersonalizacaoManualAtiva(false);
+    setTextoManualOverride(null);
+    setRevisaoConfirmada(false);
+    toast.success(`${restaurados} sugestão(ões) original(is) do modelo restaurada(s).`);
+  };
+
+  const handleLimparOpcionais = () => {
+    const novosVars = { ...valoresVariaveis };
+    const novasOrigens = { ...origensCampos };
+    let limpos = 0;
+    for (const c of camposOpcionais) {
+      if (novosVars[c.chave]) {
+        novosVars[c.chave] = '';
+        delete novasOrigens[c.chave];
+        limpos += 1;
+      }
+    }
+    setValoresVariaveis(novosVars);
+    setOrigensCampos(novasOrigens);
+    setRevisaoConfirmada(false);
+    toast.info(limpos > 0 ? `${limpos} campo(s) opcional(is) limpo(s).` : 'Nenhum campo opcional preenchido para limpar.');
+  };
+
+  const handleSalvarComoNovoModelo = async () => {
+    if (!tituloDoc.trim() || !resolucao.textoAoVivoSemPlaceholdersBrutos.trim()) {
+      toast.error('Informe título e conteúdo antes de salvar como modelo.');
+      return;
+    }
+    setSalvandoNovoModelo(true);
+    try {
+      const criado = await salvarModelo({
+        codigoCatalogo: `MOD-PERS-${Date.now().toString().slice(-4)}`,
+        grupo: grupoPrincipal,
+        categoria: 'personalizado',
+        categoriaPersonalizada: 'Meus Modelos',
+        origemModelo: modoCriacao === 'importado' ? 'importado' : 'personalizado',
+        codigoModeloBase: modelosSelecionados[0]?.codigoCatalogo || null,
+        modoEmissaoPadrao: camposClinicos.length === 0 ? 'texto_livre' : 'rapido',
+        configVisual,
+        titulo: `${tituloDoc.trim()} (Personalizado)`,
+        subtitulo: configVisual.subtitulo || 'Modelo personalizado criado pela profissional',
+        corpoTemplate: personalizacaoManualAtiva && textoManualOverride ? textoManualOverride : modeloOriginal,
+        blocoDeclaracao: blocoDeclaracaoEditavel,
+        camposVariaveis: camposClinicos.map((c) => ({
+          ...c,
+          textoPadrao: valoresVariaveis[c.chave]?.trim() || c.textoPadrao,
+        })),
+        exigeAssinaturaPaciente: exigeAssinaturaPac,
+        permiteRecusaSemAssinatura: permiteRecusa,
+        bloqueiaRetroativo,
+        isModeloInicial: false,
+      });
+      toast.success(`Modelo "${criado.titulo}" salvo em Meus Modelos (pendente de revisão).`);
+    } catch (err: any) {
+      toast.error(err?.message || 'Erro ao salvar como novo modelo.');
+    } finally {
+      setSalvandoNovoModelo(false);
     }
   };
 
@@ -656,41 +951,6 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
     setPersonalizacaoManualAtiva(true);
     setTextoManualOverride(novoTexto);
     setConflitoManual(null);
-  };
-
-  // Formatação rápida (Negrito e Lista) no editor
-  const aplicarFormatacao = (tipo: 'negrito' | 'lista') => {
-    const el = editorTelaCheia ? textareaFullRef.current : textareaNormalRef.current;
-    const textoBase = resolucao.textoAoVivoSemPlaceholdersBrutos;
-    const start = el?.selectionStart ?? textoBase.length;
-    const end = el?.selectionEnd ?? textoBase.length;
-    const selecionado = textoBase.slice(start, end);
-
-    let inserido = '';
-    if (tipo === 'negrito') {
-      inserido = selecionado ? `**${selecionado}**` : '**texto em destaque**';
-    } else {
-      if (selecionado) {
-        inserido = selecionado
-          .split('\n')
-          .map((l) => (l.trim() ? `• ${l.replace(/^[•\-]\s*/, '')}` : l))
-          .join('\n');
-      } else {
-        const prefixo = start > 0 && textoBase[start - 1] !== '\n' ? '\n' : '';
-        inserido = `${prefixo}• `;
-      }
-    }
-
-    const atualizado = textoBase.slice(0, start) + inserido + textoBase.slice(end);
-    handleEditarTextoManual(atualizado);
-
-    requestAnimationFrame(() => {
-      if (el) {
-        el.focus();
-        const pos = start + inserido.length;
-        el.setSelectionRange(pos, pos);
-      }
-    });
   };
 
   const restaurarModeloOriginalConfirmado = () => {
@@ -703,16 +963,19 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
   };
 
   const grupoPrincipal: GrupoDocumentoClinico =
-    documentoAtual?.grupo || modelosSelecionados[0]?.grupo || 'orientacao_pos_procedimento';
+    documentoAtual?.grupo || modelosSelecionados[0]?.grupo || grupoLivre;
   const codigoCatalogoPrincipal =
-    documentoAtual?.codigoCatalogo || modelosSelecionados[0]?.codigoCatalogo || 'MOD-CUSTOM';
+    documentoAtual?.codigoCatalogo ||
+    modelosSelecionados[0]?.codigoCatalogo ||
+    (modoCriacao === 'importado' ? 'MOD-IMPORT' : modoCriacao === 'do_zero' ? 'MOD-ZERO' : 'MOD-AVULSO');
   const exigeAssinaturaPac =
     documentoAtual?.exigeAssinaturaPaciente ??
-    (modelosSelecionados.length > 0 ? modelosSelecionados.some((m) => m.exigeAssinaturaPaciente) : true);
+    (modelosSelecionados.length > 0 ? modelosSelecionados.some((m) => m.exigeAssinaturaPaciente) : exigeAssinaturaLivre);
   const permiteRecusa =
     documentoAtual?.permiteRecusaSemAssinatura ??
     modelosSelecionados.some((m) => m.permiteRecusaSemAssinatura);
   const bloqueiaRetroativo = modelosSelecionados.some((m) => m.bloqueiaRetroativo);
+
   const validacaoRetroativo = useMemo(
     () =>
       validarDataDocumentoRetroativo({
@@ -724,7 +987,48 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
     [dataProcedimento, bloqueiaRetroativo, registroTardioConfirmado, justificativaRegistroTardio]
   );
 
-  // Chave isolada (sessionStorage) para rascunho automático seguro deste documento (Item 12)
+  // Separação inteligente dos campos na Etapa 2 em A (Essenciais), B (Previamente preenchidos) e C (Complementares)
+  const { camposEssenciaisA, camposPrePreenchidosB, camposComplementaresC, qtdObrigatoriosPendentes } = useMemo(() => {
+    const essenciais: CampoVariavelModelo[] = [];
+    const prePreenchidos: CampoVariavelModelo[] = [];
+    const complementares: CampoVariavelModelo[] = [];
+    let pendObrig = 0;
+
+    for (const c of camposClinicos) {
+      const estado = avaliarVisibilidadeEObrigatoriedadeCampo(c, valoresVariaveis);
+      if (!estado.visivel) continue;
+      const val = String(valoresVariaveis[c.chave] || '').trim();
+      const temValor = val.length > 0;
+      const origem = origensCampos[c.chave];
+
+      if (estado.obrigatorioEfetivo && !temValor) {
+        pendObrig += 1;
+        essenciais.push(c);
+      } else if (estado.obrigatorioEfetivo && temValor) {
+        // Campo obrigatório já preenchido aparece no bloco B (ou A se editado) para conferência rápida!
+        if (origem && origem !== 'manual') {
+          prePreenchidos.push(c);
+        } else {
+          essenciais.push(c);
+        }
+      } else if (temValor) {
+        prePreenchidos.push(c);
+      } else if (c.grupoVisual === 'essencial') {
+        essenciais.push(c);
+      } else {
+        complementares.push(c);
+      }
+    }
+
+    return {
+      camposEssenciaisA: essenciais,
+      camposPrePreenchidosB: prePreenchidos,
+      camposComplementaresC: complementares,
+      qtdObrigatoriosPendentes: pendObrig,
+    };
+  }, [camposClinicos, valoresVariaveis, origensCampos]);
+
+  // Chave isolada (sessionStorage) para rascunho automático seguro
   const chaveRascunhoDoc = useMemo(() => {
     if (!clinicaId || !user?.id || !paciente?.id) return null;
     return {
@@ -735,7 +1039,6 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
     };
   }, [clinicaId, user?.id, paciente?.id, documentoInicial?.id]);
 
-  // Verifica se há rascunho recuperável na abertura do modal (sem sobrescrever automaticamente!)
   useEffect(() => {
     if (!open || !chaveRascunhoDoc) {
       setRascunhoPendenteRecuperacao(null);
@@ -748,6 +1051,7 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
       valoresVariaveis: Record<string, string>;
       textoManualOverride: string | null;
       personalizacaoManualAtiva: boolean;
+      configVisual?: ConfigVisualDocumento;
     }>(chaveRascunhoDoc, {
       servidorAtual: documentoInicial
         ? {
@@ -767,10 +1071,12 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
     }
   }, [open, chaveRascunhoDoc, documentoInicial]);
 
-  // Auto-salva rascunho volátil em sessionStorage com debounce (somente em rascunho/edição, limpo no logout)
   useEffect(() => {
     if (!open || !chaveRascunhoDoc || etapa < 2) return;
-    if (documentoAtual && !['rascunho', 'revisao_pendente', 'assinatura_profissional_pendente'].includes(documentoAtual.status)) {
+    if (
+      documentoAtual &&
+      !['rascunho', 'revisao_pendente', 'assinatura_profissional_pendente'].includes(documentoAtual.status)
+    ) {
       return;
     }
     if (!tituloDoc.trim() && Object.keys(valoresVariaveis).length === 0) return;
@@ -785,6 +1091,7 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
           valoresVariaveis,
           textoManualOverride,
           personalizacaoManualAtiva,
+          configVisual,
         },
         {
           baseServerUpdatedAt: (documentoInicial as any)?.atualizadoEm || null,
@@ -806,6 +1113,7 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
     valoresVariaveis,
     textoManualOverride,
     personalizacaoManualAtiva,
+    configVisual,
   ]);
 
   const montarVariaveisParaPersistencia = (): Record<string, string> => {
@@ -889,6 +1197,9 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
         etapaId: referenciasClinicas?.etapaId ?? documentoAtual?.etapaId ?? null,
         orcamentoId: referenciasClinicas?.orcamentoId ?? documentoAtual?.orcamentoId ?? null,
         modalidadeCiencia: referenciasClinicas?.modalidadeCiencia ?? documentoAtual?.modalidadeCiencia ?? null,
+        modoCriacao,
+        configVisual,
+        origemPreenchimento: origensCampos,
       });
       setDocumentoAtual(salvo);
       if (chaveRascunhoDoc) removerRascunhoSeguro(chaveRascunhoDoc);
@@ -905,12 +1216,14 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
 
   const sincronizarReferenciasAssinatura = async (doc: DocumentoClinicoCentral) => {
     const todasSessoesIds = Array.from(
-      new Set([
-        ...(doc.sessoesIds || []),
-        ...(referenciasClinicas?.sessoesIds || []),
-        ...(doc.sessaoId ? [doc.sessaoId] : []),
-        ...(referenciasClinicas?.sessaoId ? [referenciasClinicas.sessaoId] : []),
-      ].filter(Boolean))
+      new Set(
+        [
+          ...(doc.sessoesIds || []),
+          ...(referenciasClinicas?.sessoesIds || []),
+          ...(doc.sessaoId ? [doc.sessaoId] : []),
+          ...(referenciasClinicas?.sessaoId ? [referenciasClinicas.sessaoId] : []),
+        ].filter(Boolean)
+      )
     );
     const prontId = doc.prontuarioId || referenciasClinicas?.prontuarioId || prontuarioVinculado?.id;
     const statusMap =
@@ -932,9 +1245,7 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
             status_assinatura_doc: statusMap,
           })
           .in('id', todasSessoesIds);
-      } catch (e) {
-        console.warn('[CentralDoc] Falha não bloqueante ao vincular ciência nas sessões:', e);
-      }
+      } catch {}
     }
     if (prontId) {
       try {
@@ -942,9 +1253,7 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
           .from('prontuarios')
           .update({ documento_ciencia_id: doc.id })
           .eq('id', prontId);
-      } catch (e) {
-        console.warn('[CentralDoc] Falha não bloqueante ao vincular ciência no prontuário:', e);
-      }
+      } catch {}
     }
   };
 
@@ -955,7 +1264,7 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
       return;
     }
     if (!resolucao.prontoParaEmissao) {
-      toast.error('Preencha todos os campos clínicos obrigatórios antes de emitir e assinar.');
+      toast.error('Complete os campos obrigatórios pendentes antes de emitir e assinar.');
       setEtapa(2);
       return;
     }
@@ -981,6 +1290,7 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
           textoRenderizado: resolucao.textoRenderizado,
           blocoDeclaracao: blocoDeclaracaoEditavel,
           revisaoClinicaConfirmada: true,
+          configVisual,
         },
         assinaturaData: sigData,
         assinanteNome: profissionalNome.trim() || base.profissionalNome,
@@ -989,6 +1299,7 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
       });
       setDocumentoAtual(emitido);
       setSignatureProfOpen(false);
+      setEtapa(3);
       await sincronizarReferenciasAssinatura(emitido);
       onConcluido?.(emitido);
       toast.success(
@@ -1092,13 +1403,16 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
     const q = buscaModelo.trim().toLowerCase();
     return modelosAtivos.filter((m) => {
       if (filtroGrupo !== 'todos' && m.grupo !== filtroGrupo) return false;
+      if (filtroOrigemModelo === 'biblioteca' && !m.isModeloInicial) return false;
+      if (filtroOrigemModelo === 'personalizado' && m.isModeloInicial) return false;
+      if (filtroOrigemModelo === 'favoritos' && !m.favorito) return false;
       if (q) {
-        const alvo = `${m.codigoCatalogo} ${m.titulo} ${(m.palavrasChave || []).join(' ')}`.toLowerCase();
+        const alvo = `${m.codigoCatalogo} ${m.titulo} ${m.categoriaPersonalizada || ''} ${(m.palavrasChave || []).join(' ')}`.toLowerCase();
         if (!alvo.includes(q)) return false;
       }
       return true;
     });
-  }, [modelosAtivos, buscaModelo, filtroGrupo]);
+  }, [modelosAtivos, buscaModelo, filtroGrupo, filtroOrigemModelo]);
 
   const jaEmitido =
     documentoAtual?.status === 'assinatura_paciente_pendente' ||
@@ -1109,30 +1423,187 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
   if (!profissionalNome.trim()) pendenciasCadastro.push('Profissional responsável');
   if (!clinicaSnapshot.telefone?.trim()) pendenciasCadastro.push('Telefone da clínica');
 
+  const camposAutoEditor = useMemo(
+    () => [
+      { chave: 'nome_paciente', rotulo: 'Nome do paciente', valorAtual: paciente.nome },
+      { chave: 'identificacao_paciente', rotulo: 'CPF / Documento', valorAtual: paciente.cpf || paciente.rg || '' },
+      { chave: 'data_procedimento', rotulo: 'Data do procedimento', valorAtual: formatarDataBr(dataProcedimento) },
+      { chave: 'data_retorno', rotulo: 'Data de retorno', valorAtual: formatarDataBr(dataRetorno) },
+      { chave: 'nome_profissional', rotulo: 'Profissional responsável', valorAtual: profissionalNome },
+      { chave: 'cro_profissional', rotulo: 'CRO da profissional', valorAtual: profissionalCro },
+      { chave: 'nome_clinica', rotulo: 'Nome da clínica', valorAtual: clinicaSnapshot.nomeClinica },
+      { chave: 'telefone_clinica', rotulo: 'Telefone da clínica', valorAtual: clinicaSnapshot.telefone || '' },
+    ],
+    [paciente, dataProcedimento, dataRetorno, profissionalNome, profissionalCro, clinicaSnapshot]
+  );
+
+  // Renderizador padronizado de campo com selo visual de origem e seletor de múltiplos registros
+  const renderCampoInput = (campo: CampoVariavelModelo) => {
+    const estado = avaliarVisibilidadeEObrigatoriedadeCampo(campo, valoresVariaveis);
+    const valor = valoresVariaveis[campo.chave] || '';
+    const preenchido = Boolean(valor.trim());
+    const origem = origensCampos[campo.chave];
+    const origemVisual = origem ? MAPA_ORIGEM_VISUAL[origem] : null;
+    const multiplas = opcoesMultiplas[campo.chave] || [];
+
+    return (
+      <div
+        key={campo.chave}
+        className={`space-y-1.5 ${campo.tipo === 'textarea' ? 'sm:col-span-2' : ''}`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
+          <Label className="text-xs flex items-center gap-1">
+            <span>{campo.label}</span>
+            {estado.obrigatorioEfetivo && <span className="text-rose-600 font-bold">*</span>}
+          </Label>
+          {preenchido && origemVisual && (
+            <Badge
+              variant="outline"
+              className={`text-[10px] py-0 px-1.5 font-medium ${origemVisual.badgeClass}`}
+              data-testid={`badge-origem-${campo.chave}`}
+            >
+              {origemVisual.label}
+            </Badge>
+          )}
+        </div>
+
+        {campo.tipo === 'selecao' && campo.opcoes && campo.opcoes.length > 0 ? (
+          <Select
+            value={valor}
+            onValueChange={(v) => atualizarCampoClinico(campo.chave, campo.label, v, 'manual')}
+          >
+            <SelectTrigger className="h-9 text-xs" data-testid={`central-var-${campo.chave}`}>
+              <SelectValue placeholder={campo.placeholder || 'Selecione...'} />
+            </SelectTrigger>
+            <SelectContent>
+              {campo.opcoes.map((op) => (
+                <SelectItem key={op} value={op} className="text-xs">
+                  {op}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        ) : campo.tipo === 'checkbox' ? (
+          <label className="flex items-center gap-2 rounded-lg border border-border p-2.5 text-xs cursor-pointer">
+            <Checkbox
+              checked={valor === 'Sim'}
+              onCheckedChange={(v) => atualizarCampoClinico(campo.chave, campo.label, v ? 'Sim' : '', 'manual')}
+              data-testid={`central-var-${campo.chave}`}
+            />
+            <span>{campo.placeholder || campo.label}</span>
+          </label>
+        ) : campo.tipo === 'data' ? (
+          <Input
+            type="date"
+            value={valor}
+            onChange={(e) => atualizarCampoClinico(campo.chave, campo.label, e.target.value, 'manual')}
+            className={estado.obrigatorioEfetivo && !preenchido ? 'border-amber-400/80' : ''}
+            data-testid={`central-var-${campo.chave}`}
+          />
+        ) : campo.tipo === 'textarea' ? (
+          <Textarea
+            rows={2}
+            value={valor}
+            onChange={(e) => atualizarCampoClinico(campo.chave, campo.label, e.target.value, 'manual')}
+            placeholder={campo.placeholder}
+            className={estado.obrigatorioEfetivo && !preenchido ? 'border-amber-400/80' : ''}
+            data-testid={`central-var-${campo.chave}`}
+          />
+        ) : (
+          <Input
+            value={valor}
+            onChange={(e) => atualizarCampoClinico(campo.chave, campo.label, e.target.value, 'manual')}
+            placeholder={campo.placeholder}
+            className={estado.obrigatorioEfetivo && !preenchido ? 'border-amber-400/80' : ''}
+            data-testid={`central-var-${campo.chave}`}
+          />
+        )}
+
+        {/* Seletor rápido quando houver múltiplos procedimentos ou registros conflitantes */}
+        {multiplas.length > 1 && (
+          <div className="flex flex-wrap items-center gap-1 pt-0.5" data-testid={`opcoes-multiplas-${campo.chave}`}>
+            <span className="text-[10px] text-muted-foreground">Selecionar registro:</span>
+            {multiplas.slice(0, 5).map((op) => {
+              const ativo = valor.trim() === op.valor.trim();
+              return (
+                <button
+                  key={op.id}
+                  type="button"
+                  onClick={() => atualizarCampoClinico(campo.chave, campo.label, op.valor, op.origem)}
+                  className={`rounded-md border px-2 py-0.5 text-[10px] transition-colors max-w-full truncate ${
+                    ativo
+                      ? 'border-primary bg-primary/10 text-primary font-semibold'
+                      : 'border-border bg-muted/40 text-muted-foreground hover:text-foreground'
+                  }`}
+                  title={`${op.rotuloOrigem}${op.detalhe ? ` (${op.detalhe})` : ''}: ${op.valor}`}
+                >
+                  {op.rotuloOrigem}: {op.valor.slice(0, 38)}
+                  {op.valor.length > 38 ? '…' : ''}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {campo.textoAjuda && !preenchido && (
+          <p className="text-[10px] text-muted-foreground leading-snug">{campo.textoAjuda}</p>
+        )}
+      </div>
+    );
+  };
+
   return (
     <>
+      <input
+        ref={fileImportRef}
+        type="file"
+        accept=".docx,.pdf,.txt,.md,.html,.htm"
+        className="hidden"
+        onChange={handleImportarArquivo}
+      />
+
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent
           mobileFullScreen
-          className="max-w-3xl sm:max-h-[92vh] flex flex-col p-0 overflow-hidden"
+          className="max-w-4xl sm:max-h-[93vh] flex flex-col p-0 overflow-hidden"
           data-testid="modal-central-documento-clinico"
         >
-          {/* Header compacto + Stepper 3 etapas */}
+          {/* Header compacto + Modo Emissão Rápida + Stepper */}
           <div className="px-4 sm:px-6 pt-4 pb-3 border-b border-border/70 bg-background shrink-0 space-y-2.5">
-            <DialogHeader className="text-left space-y-0.5 pr-8">
-              <DialogTitle className="text-base sm:text-lg flex items-center gap-2">
-                <BookOpen className="h-5 w-5 text-amber-600 shrink-0" />
-                <span className="truncate">Central de Documentos Clínicos</span>
-                {documentoAtual && (
-                  <Badge variant="outline" className="text-[11px] font-mono shrink-0">
-                    {documentoAtual.codigoDocumento} v{documentoAtual.versao}
-                  </Badge>
-                )}
-              </DialogTitle>
-              <DialogDescription className="text-xs truncate">
-                Paciente: <strong className="text-foreground">{paciente.nome}</strong>
-              </DialogDescription>
-            </DialogHeader>
+            <div className="flex items-start justify-between gap-2 pr-8">
+              <DialogHeader className="text-left space-y-0.5 min-w-0">
+                <DialogTitle className="text-base sm:text-lg flex items-center gap-2 flex-wrap">
+                  <BookOpen className="h-5 w-5 text-amber-600 shrink-0" />
+                  <span className="truncate">Central de Documentos Clínicos</span>
+                  {documentoAtual && (
+                    <Badge variant="outline" className="text-[11px] font-mono shrink-0">
+                      {documentoAtual.codigoDocumento} v{documentoAtual.versao}
+                    </Badge>
+                  )}
+                </DialogTitle>
+                <DialogDescription className="text-xs truncate">
+                  Paciente: <strong className="text-foreground">{paciente.nome}</strong>
+                  {etapa >= 2 && tituloDoc ? ` • ${tituloDoc}` : ''}
+                </DialogDescription>
+              </DialogHeader>
+
+              {!jaEmitido && (
+                <button
+                  type="button"
+                  onClick={() => setModoRapido((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors shrink-0 ${
+                    modoRapido
+                      ? 'border-amber-500/50 bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                      : 'border-border bg-muted/40 text-muted-foreground'
+                  }`}
+                  title="Alternar Modo de Emissão Rápida"
+                  data-testid="btn-toggle-modo-rapido"
+                >
+                  <Zap className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">{modoRapido ? 'Emissão Rápida' : 'Modo Guiado'}</span>
+                </button>
+              )}
+            </div>
 
             <div className="grid grid-cols-3 gap-1.5">
               {ETAPAS.map((st) => {
@@ -1149,12 +1620,12 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
                       if (st.id === 3 && !resolucao.textoAoVivoSemPlaceholdersBrutos.trim()) return;
                       setEtapa(st.id);
                     }}
-                    className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-medium min-h-[38px] transition-colors ${
+                    className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-medium min-h-[36px] transition-colors ${
                       ativo
                         ? 'bg-primary text-primary-foreground'
                         : done
-                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                        : 'bg-muted/60 text-muted-foreground'
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-muted/60 text-muted-foreground'
                     }`}
                   >
                     <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-background/20 text-[10px] font-bold">
@@ -1167,99 +1638,314 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
             </div>
           </div>
 
-          {/* Corpo com rolagem confortável */}
+          {/* Corpo com rolagem */}
           <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-4">
-            {/* ETAPA 1: SELECIONAR / COMBINAR MODELOS */}
+            {/* ============================================================== */}
+            {/* ETAPA 1: 4 MODOS DE CRIAÇÃO + BIBLIOTECA / MEUS MODELOS        */}
+            {/* ============================================================== */}
             {etapa === 1 && (
-              <div className="space-y-3" data-testid="central-step-1">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <div className="relative">
-                    <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
-                    <Input
-                      value={buscaModelo}
-                      onChange={(e) => setBuscaModelo(e.target.value)}
-                      placeholder="Buscar modelo (MOD-27, TCLE, siso, recusa...)"
-                      className="pl-9"
-                      data-testid="central-busca-modelo"
-                    />
-                  </div>
-                  <Select value={filtroGrupo} onValueChange={setFiltroGrupo}>
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="todos">Todos os grupos</SelectItem>
-                      {Object.entries(LABELS_GRUPO_DOCUMENTO).map(([k, label]) => (
-                        <SelectItem key={k} value={k}>
-                          {label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+              <div className="space-y-4" data-testid="central-step-1">
+                {/* 4 Modos de Criação */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2" data-testid="central-modos-criacao">
+                  <button
+                    type="button"
+                    onClick={() => setModoCriacao('modelo_existente')}
+                    className={`rounded-xl border p-2.5 text-left transition-all space-y-1 ${
+                      modoCriacao === 'modelo_existente'
+                        ? 'border-primary bg-primary/10 shadow-xs'
+                        : 'border-border/70 bg-card hover:bg-muted/30'
+                    }`}
+                    data-testid="modo-criar-modelo-existente"
+                  >
+                    <BookOpen className="h-4 w-4 text-amber-600" />
+                    <p className="text-xs font-semibold">Usar modelo</p>
+                    <p className="text-[10px] text-muted-foreground leading-tight">26 modelos + meus modelos</p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setModoCriacao('do_zero')}
+                    className={`rounded-xl border p-2.5 text-left transition-all space-y-1 ${
+                      modoCriacao === 'do_zero'
+                        ? 'border-primary bg-primary/10 shadow-xs'
+                        : 'border-border/70 bg-card hover:bg-muted/30'
+                    }`}
+                    data-testid="modo-criar-do-zero"
+                  >
+                    <FilePlus2 className="h-4 w-4 text-emerald-600" />
+                    <p className="text-xs font-semibold">Criar do zero</p>
+                    <p className="text-[10px] text-muted-foreground leading-tight">Em branco ou termo simples</p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModoCriacao('avulso');
+                      iniciarDocumentoDoZero('em_branco');
+                      setModoCriacao('avulso');
+                      setTituloDoc('Documento Avulso para Assinatura');
+                    }}
+                    className={`rounded-xl border p-2.5 text-left transition-all space-y-1 ${
+                      modoCriacao === 'avulso'
+                        ? 'border-primary bg-primary/10 shadow-xs'
+                        : 'border-border/70 bg-card hover:bg-muted/30'
+                    }`}
+                    data-testid="modo-criar-avulso"
+                  >
+                    <PenTool className="h-4 w-4 text-blue-600" />
+                    <p className="text-xs font-semibold">Documento avulso</p>
+                    <p className="text-[10px] text-muted-foreground leading-tight">Rápido para este paciente</p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModoCriacao('importado');
+                      fileImportRef.current?.click();
+                    }}
+                    disabled={importandoArquivo}
+                    className={`rounded-xl border p-2.5 text-left transition-all space-y-1 ${
+                      modoCriacao === 'importado'
+                        ? 'border-primary bg-primary/10 shadow-xs'
+                        : 'border-border/70 bg-card hover:bg-muted/30'
+                    }`}
+                    data-testid="modo-criar-importar"
+                  >
+                    {importandoArquivo ? (
+                      <Loader2 className="h-4 w-4 animate-spin text-purple-600" />
+                    ) : (
+                      <FileUp className="h-4 w-4 text-purple-600" />
+                    )}
+                    <p className="text-xs font-semibold">Importar arquivo</p>
+                    <p className="text-[10px] text-muted-foreground leading-tight">DOCX, PDF, TXT ou HTML</p>
+                  </button>
                 </div>
 
-                {modelosAtivos.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-border p-6 text-center space-y-2.5">
-                    <p className="text-sm font-medium">Biblioteca clínica ainda não importada</p>
-                    <Button type="button" size="sm" variant="outline" onClick={() => importarBibliotecaCompleta()}>
-                      <Sparkles className="h-4 w-4 mr-1.5 text-amber-600" />
-                      Importar {CATALOGO_INICIAL_MODELOS_CLINICOS.length} modelos agora
-                    </Button>
-                  </div>
-                ) : (
-                  <div className="space-y-2 max-h-[48vh] overflow-y-auto pr-1">
-                    {modelosFiltradosLista.map((m) => {
-                      const sel = modelosSelecionadosIds.includes(m.id);
-                      return (
+                {/* Conteúdo do Modo A — Criar do Zero */}
+                {modoCriacao === 'do_zero' && (
+                  <div className="space-y-3" data-testid="painel-criar-do-zero">
+                    <p className="text-xs text-muted-foreground">
+                      Escolha um ponto de partida limpo com identidade visual da clínica — sem campos clínicos obrigatórios desnecessários:
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {STARTERS_DOCUMENTOS_PERSONALIZAVEIS.map((st) => (
                         <button
-                          key={m.id}
+                          key={st.id}
                           type="button"
-                          onClick={() => alternarSelecaoModelo(m)}
-                          className={`w-full text-left rounded-xl border p-3 transition-colors flex items-start justify-between gap-2 ${
-                            sel ? 'border-primary bg-primary/5' : 'border-border/70 bg-card hover:bg-muted/30'
-                          }`}
-                          data-testid={`central-select-modelo-${m.codigoCatalogo}`}
+                          onClick={() => iniciarDocumentoDoZero(st.id)}
+                          className="rounded-xl border border-border/80 bg-card hover:border-primary hover:bg-primary/5 p-3.5 text-left transition-all space-y-1"
+                          data-testid={`starter-doc-${st.id}`}
                         >
-                          <div className="min-w-0 space-y-0.5">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="font-mono text-[11px] font-semibold text-amber-700 dark:text-amber-400">
-                                {m.codigoCatalogo}
-                              </span>
-                              <Badge variant="outline" className="text-[10px]">
-                                {LABELS_GRUPO_DOCUMENTO[m.grupo]}
-                              </Badge>
-                              {m.favorito && <Star className="h-3 w-3 fill-amber-500 text-amber-500" />}
-                            </div>
-                            <p className="text-sm font-medium text-foreground">{m.titulo}</p>
-                            {m.subtitulo && <p className="text-[11px] text-muted-foreground">{m.subtitulo}</p>}
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-sm font-semibold text-foreground">{st.titulo}</p>
+                            <Badge variant="secondary" className="text-[10px]">
+                              {st.categoriaPersonalizada}
+                            </Badge>
                           </div>
-                          <span className="text-xs font-semibold text-primary shrink-0">{sel ? '✓ Selecionado' : 'Selecionar'}</span>
+                          <p className="text-xs text-muted-foreground">{st.subtitulo}</p>
                         </button>
-                      );
-                    })}
+                      ))}
+                    </div>
                   </div>
                 )}
 
-                {conflitosModelos.length > 0 && (
-                  <div
-                    className="rounded-xl border border-amber-500/50 bg-amber-50 dark:bg-amber-950/30 p-3 text-xs text-amber-950 dark:text-amber-200 space-y-1"
-                    data-testid="central-alerta-conflitos"
-                  >
-                    <p className="font-semibold flex items-center gap-1.5">
-                      <AlertTriangle className="h-4 w-4 shrink-0" />
-                      Conflitos clínicos detectados ({conflitosModelos.length})
-                    </p>
-                    {conflitosModelos.map((c) => (
-                      <p key={c.id}>• {c.descricao}</p>
-                    ))}
+                {/* Conteúdo do Modo D — Importar */}
+                {modoCriacao === 'importado' && (
+                  <div className="rounded-xl border border-dashed border-purple-500/40 bg-purple-50/30 dark:bg-purple-950/15 p-6 text-center space-y-3">
+                    <FileUp className="h-8 w-8 mx-auto text-purple-600" />
+                    <div>
+                      <p className="text-sm font-semibold">Importar documento existente (100% local)</p>
+                      <p className="text-xs text-muted-foreground mt-1">
+                        Envie um arquivo .docx, .pdf, .txt, .md ou .html para converter automaticamente para o Editor Visual A4 pronto para assinatura.
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={importandoArquivo}
+                      onClick={() => fileImportRef.current?.click()}
+                    >
+                      {importandoArquivo ? <Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> : <FileUp className="h-4 w-4 mr-1.5" />}
+                      Selecionar arquivo do dispositivo
+                    </Button>
+                  </div>
+                )}
+
+                {/* Conteúdo do Modo B — Utilizar modelo existente */}
+                {modoCriacao === 'modelo_existente' && (
+                  <div className="space-y-3">
+                    {/* Subfiltros rápidos de origem */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(
+                        [
+                          { id: 'todos', label: `Todos (${modelosAtivos.length})` },
+                          { id: 'favoritos', label: `Favoritos (${modelosAtivos.filter((m) => m.favorito).length})` },
+                          { id: 'biblioteca', label: `Biblioteca padrão (${modelosAtivos.filter((m) => m.isModeloInicial).length})` },
+                          { id: 'personalizado', label: `Meus modelos (${modelosAtivos.filter((m) => !m.isModeloInicial).length})` },
+                        ] as const
+                      ).map((tab) => (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setFiltroOrigemModelo(tab.id)}
+                          className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
+                            filtroOrigemModelo === tab.id
+                              ? 'bg-primary text-primary-foreground'
+                              : 'bg-muted/60 text-muted-foreground hover:text-foreground'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div className="relative">
+                        <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+                        <Input
+                          value={buscaModelo}
+                          onChange={(e) => setBuscaModelo(e.target.value)}
+                          placeholder="Buscar modelo (clareamento, lentes, siso, recusa...)"
+                          className="pl-9"
+                          data-testid="central-busca-modelo"
+                        />
+                      </div>
+                      <Select value={filtroGrupo} onValueChange={setFiltroGrupo}>
+                        <SelectTrigger>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="todos">Todos os grupos</SelectItem>
+                          {Object.entries(LABELS_GRUPO_DOCUMENTO).map(([k, label]) => (
+                            <SelectItem key={k} value={k}>
+                              {label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    {modelosAtivos.length === 0 ? (
+                      <div className="rounded-xl border border-dashed border-border p-6 text-center space-y-2.5">
+                        <p className="text-sm font-medium">Biblioteca clínica ainda não importada</p>
+                        <Button type="button" size="sm" variant="outline" onClick={() => importarBibliotecaCompleta()}>
+                          <Sparkles className="h-4 w-4 mr-1.5 text-amber-600" />
+                          Importar {CATALOGO_INICIAL_MODELOS_CLINICOS.length} modelos agora
+                        </Button>
+                      </div>
+                    ) : (
+                      <div className="space-y-2 max-h-[46vh] overflow-y-auto pr-1">
+                        {modelosFiltradosLista.map((m) => {
+                          const sel = modelosSelecionadosIds.includes(m.id);
+                          const qtdSugestoes = (m.camposVariaveis || []).filter((c) => Boolean(c.textoPadrao)).length;
+                          return (
+                            <div
+                              key={m.id}
+                              className={`w-full rounded-xl border p-3 transition-colors flex items-start justify-between gap-2 ${
+                                sel ? 'border-primary bg-primary/5' : 'border-border/70 bg-card hover:bg-muted/30'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => alternarSelecaoModelo(m)}
+                                className="flex-1 text-left min-w-0 space-y-0.5"
+                                data-testid={`central-select-modelo-${m.codigoCatalogo}`}
+                              >
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="font-mono text-[11px] font-semibold text-amber-700 dark:text-amber-400">
+                                    {m.codigoCatalogo}
+                                  </span>
+                                  <Badge variant="outline" className="text-[10px]">
+                                    {LABELS_GRUPO_DOCUMENTO[m.grupo]}
+                                  </Badge>
+                                  {!m.isModeloInicial && (
+                                    <Badge variant="secondary" className="text-[10px]">
+                                      Personalizado
+                                    </Badge>
+                                  )}
+                                  {qtdSugestoes > 0 && (
+                                    <Badge
+                                      variant="outline"
+                                      className="text-[10px] border-emerald-500/40 text-emerald-700 dark:text-emerald-300"
+                                    >
+                                      Pré-preenchido ({qtdSugestoes})
+                                    </Badge>
+                                  )}
+                                </div>
+                                <p className="text-sm font-medium text-foreground">{m.titulo}</p>
+                                {m.subtitulo && <p className="text-[11px] text-muted-foreground">{m.subtitulo}</p>}
+                              </button>
+
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => alternarFavorito(m.id, !m.favorito)}
+                                  className="p-1.5 rounded-lg hover:bg-muted"
+                                  title={m.favorito ? 'Remover favorito' : 'Favoritar'}
+                                >
+                                  <Star
+                                    className={`h-3.5 w-3.5 ${
+                                      m.favorito ? 'fill-amber-500 text-amber-500' : 'text-muted-foreground'
+                                    }`}
+                                  />
+                                </button>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant={sel ? 'default' : 'outline'}
+                                  className="h-7 text-xs px-2.5"
+                                  onClick={() => {
+                                    if (modoRapido) {
+                                      aplicarSelecaoDeModelos([m], true);
+                                    } else {
+                                      alternarSelecaoModelo(m);
+                                    }
+                                  }}
+                                  data-testid={`central-usar-rapido-${m.codigoCatalogo}`}
+                                >
+                                  {modoRapido ? (
+                                    <>
+                                      <Zap className="h-3 w-3 mr-1" />
+                                      Usar
+                                    </>
+                                  ) : sel ? (
+                                    '✓ Selecionado'
+                                  ) : (
+                                    'Selecionar'
+                                  )}
+                                </Button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {conflitosModelos.length > 0 && (
+                      <div
+                        className="rounded-xl border border-amber-500/50 bg-amber-50 dark:bg-amber-950/30 p-3 text-xs text-amber-950 dark:text-amber-200 space-y-1"
+                        data-testid="central-alerta-conflitos"
+                      >
+                        <p className="font-semibold flex items-center gap-1.5">
+                          <AlertTriangle className="h-4 w-4 shrink-0" />
+                          Conflitos clínicos detectados ({conflitosModelos.length})
+                        </p>
+                        {conflitosModelos.map((c) => (
+                          <p key={c.id}>• {c.descricao}</p>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
             )}
 
-            {/* ETAPA 2: PREENCHER (INTELIGENTE + MANUAL SEM DUPLICIDADES) + TEXTO AO VIVO */}
+            {/* ============================================================== */}
+            {/* ETAPA 2: PREENCHIMENTO INTELIGENTE SIMPLIFICADO (A / B / C / D) */}
+            {/* ============================================================== */}
             {etapa === 2 && (
               <div className="space-y-4" data-testid="central-step-2">
+                {/* Banner de rascunho seguro */}
                 {rascunhoPendenteRecuperacao && (
                   <div
                     className={`rounded-xl border p-3 text-xs space-y-2 ${
@@ -1283,7 +1969,6 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
                       <Button
                         type="button"
                         size="sm"
-                        variant="default"
                         className="h-7 text-xs"
                         onClick={() => {
                           const p = rascunhoPendenteRecuperacao.envelope.payload;
@@ -1291,6 +1976,7 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
                           if (p.dataProcedimento) setDataProcedimento(p.dataProcedimento);
                           if (p.dataRetorno !== undefined) setDataRetorno(p.dataRetorno);
                           if (p.valoresVariaveis) setValoresVariaveis(p.valoresVariaveis);
+                          if (p.configVisual) setConfigVisual(p.configVisual);
                           setPersonalizacaoManualAtiva(Boolean(p.personalizacaoManualAtiva));
                           setTextoManualOverride(p.textoManualOverride ?? null);
                           setRascunhoPendenteRecuperacao(null);
@@ -1315,6 +2001,7 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
                   </div>
                 )}
 
+                {/* Alertas de data retroativa (TCLE bloqueio rigoroso vs registro tardio auditado) */}
                 {bloqueiaRetroativo && (
                   <div
                     className={`rounded-xl border p-2.5 text-xs flex items-start gap-2 ${
@@ -1343,9 +2030,6 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
                       <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
                       Registro Tardio Identificado (data anterior a hoje em America/Maceio)
                     </p>
-                    <p className="text-amber-900/90 dark:text-amber-200/90">
-                      A data real de emissão será gravada separadamente para trilha de auditoria. Confirme e informe a justificativa clínica:
-                    </p>
                     <div className="flex items-center gap-2">
                       <Checkbox
                         id="chk-registro-tardio-central"
@@ -1365,24 +2049,94 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
                   </div>
                 )}
 
-                {/* Preenchimento Clínico Inteligente (Texto e Áudio — 100% local e revisável) */}
-                {camposClinicos.length > 0 && (
-                  <PreenchimentoClinicoInteligentePanel
-                    grupoDocumento={grupoPrincipal}
-                    codigoCatalogo={codigoCatalogoPrincipal}
-                    camposModelo={camposClinicos}
-                    usaDataRetorno={usaDataRetorno}
-                    valoresAtuais={valoresVariaveis}
-                    dataProcedimentoAtualIso={dataProcedimento}
-                    dataRetornoAtualIso={dataRetorno}
-                    onAplicarCampos={aplicarCamposDoAssistente}
-                    onIrParaManual={() => {
-                      camposManuaisRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                {/* Barra de Ações Inteligentes da Etapa 2 (Item 5 do Complemento) */}
+                <div
+                  className="flex flex-wrap items-center gap-1.5 rounded-xl border border-border/70 bg-muted/25 p-2"
+                  data-testid="central-barra-acoes-etapa2"
+                >
+                  {camposClinicos.length > 0 && (
+                    <>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-[11px]"
+                        onClick={handlePreencherSugestoesModelo}
+                        data-testid="btn-acao-sugestoes-modelo"
+                      >
+                        <Sparkles className="h-3.5 w-3.5 mr-1 text-amber-600" />
+                        Sugestões do modelo
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-[11px]"
+                        onClick={handleImportarProntuario}
+                        data-testid="btn-acao-importar-prontuario"
+                      >
+                        <Database className="h-3.5 w-3.5 mr-1 text-emerald-600" />
+                        Importar do prontuário
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 text-[11px]"
+                        onClick={handleRestaurarSugestoes}
+                        data-testid="btn-acao-restaurar-sugestoes"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5 mr-1" />
+                        Restaurar sugestões
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 text-[11px]"
+                        onClick={handleLimparOpcionais}
+                        data-testid="btn-acao-limpar-opcionais"
+                      >
+                        <Eraser className="h-3.5 w-3.5 mr-1" />
+                        Limpar opcionais
+                      </Button>
+                    </>
+                  )}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 text-[11px]"
+                    onClick={() => {
+                      setEditorCompletoExpandido(true);
+                      requestAnimationFrame(() =>
+                        editorSecaoRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                      );
                     }}
-                  />
-                )}
+                    data-testid="btn-acao-editar-completo"
+                  >
+                    <FileText className="h-3.5 w-3.5 mr-1 text-blue-600" />
+                    Editar documento completo
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 text-[11px] ml-auto"
+                    disabled={salvandoNovoModelo}
+                    onClick={handleSalvarComoNovoModelo}
+                    data-testid="btn-acao-salvar-como-modelo"
+                  >
+                    {salvandoNovoModelo ? (
+                      <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
+                    ) : (
+                      <BookMarked className="h-3.5 w-3.5 mr-1 text-amber-600" />
+                    )}
+                    Salvar como novo modelo
+                  </Button>
+                </div>
 
-                {/* Seção recolhível — Dados cadastrais preenchidos automaticamente */}
+                {/* Dados cadastrais resumidos (recolhíveis) */}
                 <div
                   className={`rounded-xl border ${
                     pendenciasCadastro.length > 0
@@ -1394,7 +2148,7 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
                   <button
                     type="button"
                     onClick={() => setCadastroExpandido((v) => !v)}
-                    className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left min-h-[44px]"
+                    className="w-full px-3.5 py-2 flex items-center justify-between gap-2 text-left min-h-[40px]"
                   >
                     <div className="min-w-0 flex items-center gap-2">
                       <CheckCircle2
@@ -1404,7 +2158,7 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
                       />
                       <div className="min-w-0">
                         <p className="text-xs font-semibold text-foreground truncate">
-                          Dados cadastrais preenchidos automaticamente
+                          Cadastro e profissional preenchidos automaticamente
                         </p>
                         <p className="text-[11px] text-muted-foreground truncate">
                           {paciente.nome}
@@ -1413,6 +2167,9 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
                         </p>
                       </div>
                     </div>
+                    <Badge variant="outline" className="text-[10px] bg-sky-500/10 text-sky-700 border-sky-500/30 shrink-0 hidden sm:inline-flex">
+                      Cadastro do paciente
+                    </Badge>
                     {cadastroExpandido ? (
                       <ChevronUp className="h-4 w-4 text-muted-foreground shrink-0" />
                     ) : (
@@ -1421,26 +2178,7 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
                   </button>
 
                   {cadastroExpandido && (
-                    <div className="px-3.5 pb-3.5 pt-2 border-t border-border/60 space-y-3 text-xs">
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-lg bg-background/70 p-2.5 border border-border/50">
-                        <p><strong>Paciente:</strong> {pacienteSnapshot.nome}</p>
-                        <p><strong>CPF:</strong> {pacienteSnapshot.cpf || 'Não informado'}</p>
-                        {pacienteSnapshot.rg && <p><strong>RG:</strong> {pacienteSnapshot.rg}</p>}
-                        {pacienteSnapshot.dataNascimento && (
-                          <p><strong>Nascimento:</strong> {pacienteSnapshot.dataNascimento}</p>
-                        )}
-                        <p><strong>Telefone:</strong> {pacienteSnapshot.telefone || 'Não informado'}</p>
-                        {pacienteSnapshot.email && <p><strong>E-mail:</strong> {pacienteSnapshot.email}</p>}
-                        {pacienteSnapshot.endereco && (
-                          <p className="sm:col-span-2"><strong>Endereço:</strong> {pacienteSnapshot.endereco}</p>
-                        )}
-                        <p className="sm:col-span-2 text-muted-foreground">
-                          <strong>Clínica:</strong> {clinicaSnapshot.nomeClinica}
-                          {clinicaSnapshot.cnpj ? ` • CNPJ ${clinicaSnapshot.cnpj}` : ''}
-                          {clinicaSnapshot.telefone ? ` • ${clinicaSnapshot.telefone}` : ''}
-                        </p>
-                      </div>
-
+                    <div className="px-3.5 pb-3.5 pt-2 border-t border-border/60 space-y-2.5 text-xs">
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                         <div className="space-y-1 sm:col-span-2">
                           <Label className="text-xs">Título do documento</Label>
@@ -1454,128 +2192,183 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
                           <Label className="text-xs">CRO / UF</Label>
                           <Input value={profissionalCro} onChange={(e) => setProfissionalCro(e.target.value)} />
                         </div>
+                        {modelosSelecionados.length === 0 && (
+                          <div className="sm:col-span-2 flex flex-wrap items-center gap-4 pt-1">
+                            <label className="flex items-center gap-2 cursor-pointer">
+                              <Checkbox
+                                checked={exigeAssinaturaLivre}
+                                onCheckedChange={(v) => setExigeAssinaturaLivre(Boolean(v))}
+                              />
+                              <span>Exige assinatura do paciente</span>
+                            </label>
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}
                 </div>
 
-                {/* Data ÚNICA do procedimento + Data de retorno opcional */}
-                <div ref={camposManuaisRef} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <Label htmlFor="central-data-procedimento-unica" className="text-xs font-semibold">
-                      Data do procedimento <span className="text-rose-600">*</span>
-                    </Label>
-                    <Input
-                      id="central-data-procedimento-unica"
-                      type="date"
-                      value={dataProcedimento}
-                      onChange={(e) => atualizarDataProcedimentoUnica(e.target.value)}
-                      data-testid="central-data-procedimento-unica"
-                    />
+                {/* ========================================================== */}
+                {/* BLOCO A: INFORMAÇÕES ESSENCIAIS                            */}
+                {/* ========================================================== */}
+                <div
+                  ref={camposManuaisRef}
+                  className="rounded-xl border border-border/80 bg-card p-3.5 space-y-3"
+                  data-testid="central-campos-obrigatorios"
+                >
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <p className="text-xs font-bold text-foreground uppercase tracking-wide">
+                      A. Informações essenciais
+                    </p>
+                    <Badge
+                      variant={qtdObrigatoriosPendentes === 0 ? 'secondary' : 'outline'}
+                      className={`text-[10px] ${
+                        qtdObrigatoriosPendentes === 0
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                          : 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/40'
+                      }`}
+                      data-testid="central-contador-pendencias-obrigatorias"
+                    >
+                      {qtdObrigatoriosPendentes === 0
+                        ? '✓ 0 pendências obrigatórias'
+                        : `${qtdObrigatoriosPendentes} campo(s) obrigatório(s) pendente(s)`}
+                    </Badge>
                   </div>
-                  {usaDataRetorno && (
+
+                  {/* Data ÚNICA do procedimento + Data de retorno opcional */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="space-y-1">
-                      <Label htmlFor="central-data-retorno-unica" className="text-xs font-medium text-muted-foreground">
-                        Data de retorno (opcional)
+                      <Label htmlFor="central-data-procedimento-unica" className="text-xs font-semibold">
+                        Data do procedimento / documento <span className="text-rose-600">*</span>
                       </Label>
                       <Input
-                        id="central-data-retorno-unica"
+                        id="central-data-procedimento-unica"
                         type="date"
-                        value={dataRetorno}
-                        onChange={(e) => {
-                          setRevisaoConfirmada(false);
-                          setDataRetorno(e.target.value);
-                        }}
-                        data-testid="central-data-retorno-unica"
+                        value={dataProcedimento}
+                        onChange={(e) => atualizarDataProcedimentoUnica(e.target.value)}
+                        data-testid="central-data-procedimento-unica"
                       />
+                    </div>
+                    {usaDataRetorno && (
+                      <div className="space-y-1">
+                        <Label htmlFor="central-data-retorno-unica" className="text-xs font-medium text-muted-foreground">
+                          Data de retorno (opcional)
+                        </Label>
+                        <Input
+                          id="central-data-retorno-unica"
+                          type="date"
+                          value={dataRetorno}
+                          onChange={(e) => {
+                            setRevisaoConfirmada(false);
+                            setDataRetorno(e.target.value);
+                          }}
+                          data-testid="central-data-retorno-unica"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {camposEssenciaisA.length > 0 && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                      {camposEssenciaisA.map(renderCampoInput)}
                     </div>
                   )}
                 </div>
 
-                {/* Campos clínicos obrigatórios (prioritários) */}
-                {camposObrigatorios.length > 0 && (
-                  <div className="space-y-3 rounded-xl border border-border/80 bg-card p-3.5" data-testid="central-campos-obrigatorios">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-xs font-semibold text-foreground">Informações clínicas obrigatórias</p>
-                      <Badge variant="outline" className="text-[10px]">
-                        {camposObrigatorios.filter((c) => String(valoresVariaveis[c.chave] || '').trim()).length}/{camposObrigatorios.length}
-                      </Badge>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      {camposObrigatorios.map((campo) => {
-                        const preenchido = Boolean(String(valoresVariaveis[campo.chave] || '').trim());
-                        return (
-                          <div
-                            key={campo.chave}
-                            className={`space-y-1 ${campo.tipo === 'textarea' ? 'sm:col-span-2' : ''}`}
-                          >
-                            <Label className="text-xs flex items-center gap-1">
-                              <span>{campo.label}</span>
-                              <span className="text-rose-600">*</span>
-                            </Label>
-                            {campo.tipo === 'textarea' ? (
-                              <Textarea
-                                rows={2}
-                                value={valoresVariaveis[campo.chave] || ''}
-                                onChange={(e) => atualizarCampoClinico(campo.chave, campo.label, e.target.value)}
-                                placeholder={campo.placeholder}
-                                className={!preenchido ? 'border-amber-400/70' : ''}
-                                data-testid={`central-var-${campo.chave}`}
-                              />
-                            ) : (
-                              <Input
-                                value={valoresVariaveis[campo.chave] || ''}
-                                onChange={(e) => atualizarCampoClinico(campo.chave, campo.label, e.target.value)}
-                                placeholder={campo.placeholder}
-                                className={!preenchido ? 'border-amber-400/70' : ''}
-                                data-testid={`central-var-${campo.chave}`}
-                              />
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
+                {/* ========================================================== */}
+                {/* BLOCO B: INFORMAÇÕES PREVIAMENTE PREENCHIDAS               */}
+                {/* ========================================================== */}
+                {camposPrePreenchidosB.length > 0 && (
+                  <div
+                    className="rounded-xl border border-emerald-500/30 bg-emerald-50/20 dark:bg-emerald-950/15"
+                    data-testid="central-bloco-pre-preenchidos"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setPrePreenchidosExpandidos((v) => !v)}
+                      className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left min-h-[42px]"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Sparkles className="h-4 w-4 text-emerald-600 shrink-0" />
+                        <span className="text-xs font-bold text-foreground uppercase tracking-wide">
+                          B. Informações previamente preenchidas ({camposPrePreenchidosB.length})
+                        </span>
+                        <span className="text-[11px] text-muted-foreground hidden sm:inline">
+                          — revise ou edite somente o necessário
+                        </span>
+                      </div>
+                      {prePreenchidosExpandidos ? (
+                        <ChevronUp className="h-4 w-4 text-muted-foreground shrink-0" />
+                      ) : (
+                        <ChevronDown className="h-4 w-4 text-muted-foreground shrink-0" />
+                      )}
+                    </button>
+                    {prePreenchidosExpandidos && (
+                      <div className="px-3.5 pb-3.5 pt-2 border-t border-emerald-500/20 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {camposPrePreenchidosB.map(renderCampoInput)}
+                      </div>
+                    )}
                   </div>
                 )}
 
-                {/* Campos clínicos opcionais (recolhíveis) */}
-                {camposOpcionais.length > 0 && (
-                  <div className="rounded-xl border border-border/70 bg-muted/15">
-                    <button
-                      type="button"
-                      onClick={() => setOpcionaisExpandidos((v) => !v)}
-                      className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-medium text-muted-foreground hover:text-foreground min-h-[42px]"
-                      data-testid="central-toggle-opcionais"
-                    >
-                      <span>Campos clínicos opcionais ({camposOpcionais.length})</span>
-                      {opcionaisExpandidos ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-                    </button>
-                    {opcionaisExpandidos && (
-                      <div className="px-3.5 pb-3.5 pt-2 border-t border-border/60 grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        {camposOpcionais.map((campo) => (
-                          <div
-                            key={campo.chave}
-                            className={`space-y-1 ${campo.tipo === 'textarea' ? 'sm:col-span-2' : ''}`}
-                          >
-                            <Label className="text-xs text-muted-foreground">{campo.label}</Label>
-                            {campo.tipo === 'textarea' ? (
-                              <Textarea
-                                rows={2}
-                                value={valoresVariaveis[campo.chave] || ''}
-                                onChange={(e) => atualizarCampoClinico(campo.chave, campo.label, e.target.value)}
-                                placeholder={campo.placeholder}
-                                data-testid={`central-var-${campo.chave}`}
-                              />
-                            ) : (
-                              <Input
-                                value={valoresVariaveis[campo.chave] || ''}
-                                onChange={(e) => atualizarCampoClinico(campo.chave, campo.label, e.target.value)}
-                                placeholder={campo.placeholder}
-                                data-testid={`central-var-${campo.chave}`}
-                              />
-                            )}
+                {/* ========================================================== */}
+                {/* BLOCO C: INFORMAÇÕES COMPLEMENTARES (RECOLHÍVEL)           */}
+                {/* ========================================================== */}
+                {(camposComplementaresC.length > 0 || camposClinicos.length > 0) && (
+                  <div className="space-y-2">
+                    {camposComplementaresC.length > 0 && (
+                      <div className="rounded-xl border border-border/70 bg-muted/15" data-testid="central-bloco-complementares">
+                        <button
+                          type="button"
+                          onClick={() => setComplementaresExpandidos((v) => !v)}
+                          className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-semibold text-muted-foreground hover:text-foreground min-h-[40px]"
+                          data-testid="central-toggle-opcionais"
+                        >
+                          <span>
+                            C. Informações complementares opcionais ({camposComplementaresC.length})
+                          </span>
+                          {complementaresExpandidos ? (
+                            <ChevronUp className="h-4 w-4" />
+                          ) : (
+                            <ChevronDown className="h-4 w-4" />
+                          )}
+                        </button>
+                        {complementaresExpandidos && (
+                          <div className="px-3.5 pb-3.5 pt-2 border-t border-border/60 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            {camposComplementaresC.map(renderCampoInput)}
                           </div>
-                        ))}
+                        )}
+                      </div>
+                    )}
+
+                    {/* Assistente local texto/áudio recolhível */}
+                    {camposClinicos.length > 0 && (
+                      <div className="rounded-xl border border-border/60 bg-muted/10">
+                        <button
+                          type="button"
+                          onClick={() => setAssistenteVozExpandido((v) => !v)}
+                          className="w-full px-3.5 py-2 flex items-center justify-between text-xs font-medium text-muted-foreground hover:text-foreground"
+                        >
+                          <span className="inline-flex items-center gap-1.5">
+                            <Wand2 className="h-3.5 w-3.5 text-primary" />
+                            Organizar relato clínico por texto ou áudio local (opcional)
+                          </span>
+                          {assistenteVozExpandido ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                        </button>
+                        {assistenteVozExpandido && (
+                          <div className="p-2.5 pt-0">
+                            <PreenchimentoClinicoInteligentePanel
+                              grupoDocumento={grupoPrincipal}
+                              codigoCatalogo={codigoCatalogoPrincipal}
+                              camposModelo={camposClinicos}
+                              usaDataRetorno={usaDataRetorno}
+                              valoresAtuais={valoresVariaveis}
+                              dataProcedimentoAtualIso={dataProcedimento}
+                              dataRetornoAtualIso={dataRetorno}
+                              onAplicarCampos={aplicarCamposDoAssistente}
+                            />
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1590,9 +2383,6 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
                     <p className="font-semibold text-amber-950 dark:text-amber-200 flex items-center gap-1.5">
                       <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
                       O campo "{conflitoManual.campoLabel}" foi alterado, mas o texto já contém personalizações manuais.
-                    </p>
-                    <p className="text-amber-900/90 dark:text-amber-300">
-                      Sua edição manual foi preservada. Escolha como deseja prosseguir:
                     </p>
                     <div className="flex flex-wrap gap-2">
                       <Button
@@ -1623,11 +2413,15 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
                   </div>
                 )}
 
-                {/* Editor integral EM TEMPO REAL (zero {{...}} brutos!) */}
-                <div className="space-y-1.5">
+                {/* ========================================================== */}
+                {/* BLOCO D: PRÉ-VISUALIZAÇÃO DO DOCUMENTO & EDITOR VISUAL     */}
+                {/* ========================================================== */}
+                <div ref={editorSecaoRef} className="space-y-2" data-testid="central-bloco-preview-editor">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <Label className="text-xs font-semibold">Texto integral personalizável</Label>
+                      <p className="text-xs font-bold text-foreground uppercase tracking-wide">
+                        D. Pré-visualização e Editor Visual do Documento
+                      </p>
                       <Badge
                         variant={personalizacaoManualAtiva ? 'secondary' : 'outline'}
                         className="text-[10px]"
@@ -1636,54 +2430,17 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
                         {personalizacaoManualAtiva ? 'Personalizado manualmente' : 'Atualizado em tempo real'}
                       </Badge>
                     </div>
-                    <div className="flex flex-wrap items-center gap-1">
+                    {modelosSelecionados.length > 0 && (
                       <Button
                         type="button"
                         size="sm"
-                        variant="outline"
-                        className="h-7 px-2 text-xs"
-                        title="Negrito (**texto**)"
-                        onClick={() => aplicarFormatacao('negrito')}
-                        data-testid="central-btn-negrito"
+                        variant="ghost"
+                        className="h-7 text-xs"
+                        onClick={() => setEditorCompletoExpandido((v) => !v)}
                       >
-                        <Bold className="h-3.5 w-3.5" />
+                        {editorCompletoExpandido ? 'Ver somente prévia A4' : 'Abrir barra de edição completa'}
                       </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        className="h-7 px-2 text-xs"
-                        title="Lista com marcadores"
-                        onClick={() => aplicarFormatacao('lista')}
-                        data-testid="central-btn-lista"
-                      >
-                        <List className="h-3.5 w-3.5" />
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        className="h-7 px-2 text-xs"
-                        onClick={() => setEditorTelaCheia(true)}
-                        data-testid="central-btn-expandir-editor"
-                      >
-                        <Maximize2 className="h-3.5 w-3.5 mr-1" />
-                        Expandir
-                      </Button>
-                      {personalizacaoManualAtiva && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          className="h-7 px-2 text-xs text-amber-700 dark:text-amber-400"
-                          onClick={() => setConfirmarRestauracao(true)}
-                          data-testid="central-btn-restaurar-modelo"
-                        >
-                          <RotateCcw className="h-3.5 w-3.5 mr-1" />
-                          Restaurar
-                        </Button>
-                      )}
-                    </div>
+                    )}
                   </div>
 
                   {confirmarRestauracao && (
@@ -1716,22 +2473,102 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
                     </div>
                   )}
 
-                  <Textarea
-                    ref={textareaNormalRef}
-                    rows={8}
-                    value={resolucao.textoAoVivoSemPlaceholdersBrutos}
-                    onChange={(e) => handleEditarTextoManual(e.target.value)}
-                    className="font-sans text-sm leading-relaxed"
-                    data-testid="central-texto-integral"
-                  />
+                  {editorCompletoExpandido || modelosSelecionados.length === 0 ? (
+                    <EditorVisualDocumentoClinico
+                      titulo={tituloDoc}
+                      onTituloChange={modelosSelecionados.length === 0 ? setTituloDoc : undefined}
+                      texto={resolucao.textoAoVivoSemPlaceholdersBrutos}
+                      onTextoChange={handleEditarTextoManual}
+                      configVisual={configVisual}
+                      onConfigVisualChange={setConfigVisual}
+                      blocoDeclaracao={blocoDeclaracaoEditavel}
+                      onBlocoDeclaracaoChange={setBlocoDeclaracaoEditavel}
+                      clinicaSnapshot={clinicaSnapshot}
+                      pacienteNome={paciente.nome}
+                      pacienteCpf={paciente.cpf}
+                      profissionalNome={profissionalNome}
+                      profissionalCro={profissionalCro}
+                      dataProcedimentoBr={formatarDataBr(dataProcedimento)}
+                      exigeAssinaturaPaciente={exigeAssinaturaPac}
+                      personalizacaoManualAtiva={personalizacaoManualAtiva}
+                      onSolicitarRestauracao={() => setConfirmarRestauracao(true)}
+                      camposAutomaticosDisponiveis={camposAutoEditor}
+                      textareaTestId="central-texto-integral"
+                    />
+                  ) : (
+                    <div className="rounded-2xl border border-[#E5D7BC] bg-[#FAF6EE] text-[#2F261C] p-4 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2 border-b border-[#E5D7BC] pb-2">
+                        <div>
+                          <p className="text-[10px] uppercase tracking-widest text-[#8C6F3E] font-semibold">
+                            {clinicaSnapshot.nomeClinica} • Prévia ao vivo A4
+                          </p>
+                          <h4 className="text-sm font-bold text-[#2F261C]">{tituloDoc}</h4>
+                        </div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-7 text-xs bg-white border-[#DFCCA8]"
+                          onClick={() => setEditorCompletoExpandido(true)}
+                        >
+                          <PenTool className="h-3 w-3 mr-1" />
+                          Editar texto
+                        </Button>
+                      </div>
+                      <div className="text-xs text-[#33291E] max-h-60 overflow-y-auto pr-1" data-testid="central-preview-texto-etapa2">
+                        <DocumentoClinicoTextoFormatado
+                          texto={resolucao.textoRenderizado || resolucao.textoAoVivoSemPlaceholdersBrutos}
+                          configVisual={configVisual}
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
+
+                {/* ========================================================== */}
+                {/* MODO DE EMISSÃO RÁPIDA — CONFIRMAÇÃO E ASSINATURA DIRETA   */}
+                {/* ========================================================== */}
+                {modoRapido && !jaEmitido && (
+                  <div
+                    className="rounded-2xl border border-emerald-500/40 bg-emerald-50/40 dark:bg-emerald-950/20 p-3.5 space-y-3"
+                    data-testid="central-emissao-rapida-box"
+                  >
+                    <label className="flex items-start gap-2.5 cursor-pointer">
+                      <Checkbox
+                        checked={revisaoConfirmada}
+                        onCheckedChange={(v) => setRevisaoConfirmada(Boolean(v))}
+                        data-testid="central-checkbox-revisao-rapida"
+                      />
+                      <span className="text-xs leading-relaxed">
+                        <strong>Confirmação clínica obrigatória:</strong> Revise e confirme que o conteúdo acima (incluindo sugestões do modelo) está adequado para <strong>{paciente.nome}</strong> antes de emitir e assinar.
+                      </span>
+                    </label>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <Button
+                        type="button"
+                        className="flex-1 min-h-[44px] font-semibold"
+                        disabled={salvando || !revisaoConfirmada || !resolucao.prontoParaEmissao || !validacaoRetroativo.permitido}
+                        onClick={() => setSignatureProfOpen(true)}
+                        data-testid="central-btn-emitir-rapido"
+                      >
+                        {salvando ? (
+                          <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                        ) : (
+                          <FileSignature className="h-4 w-4 mr-2" />
+                        )}
+                        {exigeAssinaturaPac ? 'Emitir e assinar agora' : 'Emitir, assinar e concluir'}
+                      </Button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
-            {/* ETAPA 3: REVISAR, EMITIR E ASSINAR + AÇÕES IMEDIATAS PÓS-ASSINATURA */}
+            {/* ============================================================== */}
+            {/* ETAPA 3: REVISAR, EMITIR E ASSINAR + AÇÕES PÓS-ASSINATURA      */}
+            {/* ============================================================== */}
             {etapa === 3 && (
               <div className="space-y-4" data-testid="central-step-3">
-                {/* Estado pós-emissão (já assinado pela profissional ou concluído) */}
                 {documentoAtual && jaEmitido ? (
                   <div className="space-y-4" data-testid="central-pos-emissao">
                     <div className="rounded-2xl border border-emerald-500/35 bg-emerald-50/50 dark:bg-emerald-950/20 p-4 space-y-2">
@@ -1777,7 +2614,6 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
 
                     {documentoAtual.status === 'assinatura_paciente_pendente' && (
                       <>
-                        {/* Ação principal: Enviar pelo WhatsApp */}
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                           <Button
                             type="button"
@@ -1806,7 +2642,6 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
                           </Button>
                         </div>
 
-                        {/* Ações imediatas complementares */}
                         <div className="flex flex-wrap gap-2">
                           {linkPublico && (
                             <>
@@ -1924,7 +2759,6 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
                     </Button>
                   </div>
                 ) : (
-                  /* Revisão final + CTA integrado "Emitir e assinar" */
                   <>
                     {!resolucao.prontoParaEmissao && (
                       <div
@@ -1955,6 +2789,9 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
                           {clinicaSnapshot.nomeClinica} • {LABELS_GRUPO_DOCUMENTO[grupoPrincipal]}
                         </p>
                         <h3 className="text-base font-bold text-[#2F261C] mt-0.5">{tituloDoc}</h3>
+                        {configVisual.subtitulo && (
+                          <p className="text-xs italic text-[#6B5A45]">{configVisual.subtitulo}</p>
+                        )}
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs bg-white/80 rounded-xl p-3 border border-[#EADFCB]">
@@ -1965,7 +2802,7 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
                       </div>
 
                       <div className="text-xs text-[#33291E]" data-testid="central-preview-texto">
-                        <DocumentoClinicoTextoFormatado texto={resolucao.textoRenderizado} />
+                        <DocumentoClinicoTextoFormatado texto={resolucao.textoRenderizado} configVisual={configVisual} />
                       </div>
 
                       {blocoDeclaracaoEditavel.trim() && (
@@ -2083,47 +2920,7 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
         </DialogContent>
       </Dialog>
 
-      {/* Editor Expandido em Tela Cheia */}
-      <Dialog open={editorTelaCheia} onOpenChange={setEditorTelaCheia}>
-        <DialogContent
-          mobileFullScreen
-          className="max-w-5xl w-[96vw] h-[92vh] flex flex-col p-0 overflow-hidden"
-          data-testid="central-editor-tela-cheia"
-        >
-          <div className="px-4 sm:px-6 py-3 border-b border-border flex items-center justify-between gap-2 shrink-0">
-            <div className="min-w-0">
-              <DialogTitle className="text-sm sm:text-base truncate">Editor Expandido — {tituloDoc}</DialogTitle>
-              <DialogDescription className="text-xs truncate">
-                Personalize títulos, parágrafos, negrito (**texto**) e listas (• item).
-              </DialogDescription>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => aplicarFormatacao('negrito')}>
-                <Bold className="h-3.5 w-3.5 mr-1" />
-                Negrito
-              </Button>
-              <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => aplicarFormatacao('lista')}>
-                <List className="h-3.5 w-3.5 mr-1" />
-                Lista
-              </Button>
-              <Button type="button" size="sm" onClick={() => setEditorTelaCheia(false)}>
-                <Minimize2 className="h-3.5 w-3.5 mr-1" />
-                Fechar tela cheia
-              </Button>
-            </div>
-          </div>
-          <div className="flex-1 p-4 sm:p-6 overflow-hidden">
-            <Textarea
-              ref={textareaFullRef}
-              value={resolucao.textoAoVivoSemPlaceholdersBrutos}
-              onChange={(e) => handleEditarTextoManual(e.target.value)}
-              className="w-full h-full resize-none text-sm sm:text-base leading-relaxed"
-            />
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      {/* Assinatura expressa da profissional integrada ao "Emitir e assinar" */}
+      {/* Assinatura da profissional */}
       <SignatureModal
         isOpen={signatureProfOpen}
         onClose={() => setSignatureProfOpen(false)}
@@ -2135,7 +2932,7 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
         onSignatureComplete={(sig) => concluirAssinaturaProf(sig.signature, 'manual')}
       />
 
-      {/* Assinatura presencial do paciente (também sem redigitação cadastral!) */}
+      {/* Assinatura presencial do paciente */}
       <Dialog open={presencialOpen} onOpenChange={setPresencialOpen}>
         <DialogContent mobileFullScreen className="max-w-2xl max-h-[92vh] overflow-y-auto">
           <DialogHeader>
@@ -2175,8 +2972,16 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <Input value={nomeAssinante} onChange={(e) => setNomeAssinante(e.target.value)} placeholder="Nome completo do representante *" />
-                <Input value={parentesco} onChange={(e) => setParentesco(e.target.value)} placeholder="Vínculo / parentesco *" />
+                <Input
+                  value={nomeAssinante}
+                  onChange={(e) => setNomeAssinante(e.target.value)}
+                  placeholder="Nome completo do representante *"
+                />
+                <Input
+                  value={parentesco}
+                  onChange={(e) => setParentesco(e.target.value)}
+                  placeholder="Vínculo / parentesco *"
+                />
               </div>
             )}
 

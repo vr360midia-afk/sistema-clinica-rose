@@ -124,6 +124,17 @@ function sanitizePublicDocumento(row: any, identidadeVerificada: boolean) {
       email: row.paciente_snapshot?.email || null,
     },
     clinicaSnapshot: row.clinica_snapshot || {},
+    configVisual:
+      (row.config_visual && Object.keys(row.config_visual).length > 0
+        ? row.config_visual
+        : (() => {
+            try {
+              const raw = row.variaveis_preenchidas?.__visual_doc;
+              if (typeof raw === "string") return JSON.parse(raw);
+              if (raw && typeof raw === "object") return raw;
+            } catch {}
+            return null;
+          })()) || null,
     procedimentosVinculados: Array.isArray(row.procedimentos_vinculados) ? row.procedimentos_vinculados : [],
     textoRenderizado: row.texto_renderizado || "",
     blocoDeclaracao: row.bloco_declaracao || "",

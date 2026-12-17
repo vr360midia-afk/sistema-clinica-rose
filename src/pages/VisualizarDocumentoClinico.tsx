@@ -157,6 +157,7 @@ const VisualizarDocumentoClinico: React.FC = () => {
     textoRenderizado: d.textoRenderizado || '',
     blocoDeclaracao: d.blocoDeclaracao || '',
     clinicaSnapshot: d.clinicaSnapshot || { nomeClinica: 'Dra. Rosângela — Duracenski Odontologia' },
+    configVisual: d.configVisual || null,
     pacienteSnapshot: {
       nome: d.pacienteSnapshot?.nome || d.pacienteNome || 'Paciente',
       cpf: d.pacienteSnapshot?.cpfMascarado || '',
@@ -371,6 +372,9 @@ const VisualizarDocumentoClinico: React.FC = () => {
               {LABELS_GRUPO_DOCUMENTO[doc.grupo as GrupoDocumentoClinico] || doc.grupo}
             </p>
             <h1 className="text-xl sm:text-2xl font-serif font-semibold leading-snug">{doc.titulo}</h1>
+            {doc.configVisual?.subtitulo && (
+              <p className="text-xs italic text-[#6B5A45]">{doc.configVisual.subtitulo}</p>
+            )}
           </div>
           <div className="flex flex-wrap justify-center gap-2">
             <Badge className="bg-[#F3EAD8] text-[#755A2E] border-[#DFCCA8] font-mono text-xs hover:bg-[#F3EAD8]">
@@ -464,7 +468,7 @@ const VisualizarDocumentoClinico: React.FC = () => {
             className="pt-3 border-t border-[#EADFCB] text-sm text-[#33291E]"
             data-testid="publico-texto-documento"
           >
-            <DocumentoClinicoTextoFormatado texto={doc.textoRenderizado} />
+            <DocumentoClinicoTextoFormatado texto={doc.textoRenderizado} configVisual={doc.configVisual} />
           </div>
         </section>
 

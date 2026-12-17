@@ -7,49 +7,82 @@ import {
   BIBLIOTECA_INICIAL_CENTRAL_V440,
   MENSAGEM_WHATSAPP_CENTRAL_PADRAO,
   calcularSha256Hex,
+  enriquecerModeloComSugestoesPadrao,
   gerarCodigoDocumentoCentral,
   gerarTokenSeguroCentral,
+  obterModeloOriginalCatalogo,
   type CampoVariavelModelo,
+  type ConfigVisualDocumento,
   type DocumentoClinicoCentral,
   type GrupoDocumentoClinico,
   type ModeloClinicoBiblioteca,
+  type ModoCriacaoDocumento,
+  type ModoEmissaoDocumento,
+  type OrigemDadoCampo,
   type StatusDocumentoCentral,
   type StatusRevisaoClinica,
   type StatusRevisaoJuridica,
 } from '@/utils/centralDocumentosClinicosEngine';
 import { gerarCentralDocumentoClinicoPdf } from '@/utils/centralDocumentosClinicosPdf';
 
-const mapModelo = (r: any): ModeloClinicoBiblioteca => ({
-  id: r.id,
-  userId: r.user_id,
-  codigoCatalogo: r.codigo_catalogo,
-  grupo: r.grupo as GrupoDocumentoClinico,
-  categoria: r.categoria,
-  titulo: r.titulo,
-  subtitulo: r.subtitulo || null,
-  palavrasChave: Array.isArray(r.palavras_chave) ? r.palavras_chave : [],
-  corpoTemplate: r.corpo_template || '',
-  blocoDeclaracao: r.bloco_declaracao || '',
-  camposVariaveis: Array.isArray(r.campos_variaveis) ? r.campos_variaveis : [],
-  sugestoesRevisao: r.sugestoes_revisao || null,
-  exigeAssinaturaPaciente: Boolean(r.exige_assinatura_paciente),
-  permiteRecusaSemAssinatura: Boolean(r.permite_recusa_sem_assinatura),
-  bloqueiaRetroativo: Boolean(r.bloqueia_retroativo),
-  versao: Number(r.versao || 1),
-  modeloAnteriorId: r.modelo_anterior_id || null,
-  favorito: Boolean(r.favorito),
-  statusRevisaoClinica: (r.status_revisao_clinica || 'pendente_revisao') as StatusRevisaoClinica,
-  revisadoClinicoPor: r.revisado_clinico_por || null,
-  revisadoClinicoEm: r.revisado_clinico_em || null,
-  statusRevisaoJuridica: (r.status_revisao_juridica || 'pendente_revisao') as StatusRevisaoJuridica,
-  revisadoJuridicoPor: r.revisado_juridico_por || null,
-  revisadoJuridicoEm: r.revisado_juridico_em || null,
-  referenciasNormativas: Array.isArray(r.referencias_normativas) ? r.referencias_normativas : [],
-  isModeloInicial: Boolean(r.is_modelo_inicial),
-  arquivado: Boolean(r.arquivado),
-  criadoEm: r.criado_em,
-  atualizadoEm: r.atualizado_em,
-});
+const isErroColunaInexistente = (err: any): boolean => {
+  const msg = String(err?.message || '').toLowerCase();
+  const code = String(err?.code || '');
+  return code === '42703' || code === 'PGRST204' || msg.includes('column') || msg.includes('schema cache');
+};
+
+const extrairConfigVisualDeRow = (r: any): ConfigVisualDocumento | null => {
+  if (r?.config_visual && typeof r.config_visual === 'object' && Object.keys(r.config_visual).length > 0) {
+    return r.config_visual as ConfigVisualDocumento;
+  }
+  try {
+    const raw = r?.variaveis_preenchidas?.__visual_doc;
+    if (typeof raw === 'string') return JSON.parse(raw);
+    if (raw && typeof raw === 'object') return raw;
+  } catch {}
+  return null;
+};
+
+const mapModelo = (r: any): ModeloClinicoBiblioteca =>
+  enriquecerModeloComSugestoesPadrao({
+    id: r.id,
+    userId: r.user_id,
+    codigoCatalogo: r.codigo_catalogo,
+    grupo: r.grupo as GrupoDocumentoClinico,
+    categoria: r.categoria,
+    categoriaPersonalizada: r.categoria_personalizada || null,
+    origemModelo: (r.origem_modelo || (r.is_modelo_inicial ? 'biblioteca' : 'personalizado')) as
+      | 'biblioteca'
+      | 'personalizado'
+      | 'importado',
+    codigoModeloBase: r.codigo_modelo_base || (r.is_modelo_inicial ? r.codigo_catalogo : null),
+    modoEmissaoPadrao: (r.modo_emissao_padrao || 'rapido') as ModoEmissaoDocumento,
+    configVisual: r.config_visual && typeof r.config_visual === 'object' ? r.config_visual : null,
+    titulo: r.titulo,
+    subtitulo: r.subtitulo || null,
+    palavrasChave: Array.isArray(r.palavras_chave) ? r.palavras_chave : [],
+    corpoTemplate: r.corpo_template || '',
+    blocoDeclaracao: r.bloco_declaracao || '',
+    camposVariaveis: Array.isArray(r.campos_variaveis) ? r.campos_variaveis : [],
+    sugestoesRevisao: r.sugestoes_revisao || null,
+    exigeAssinaturaPaciente: Boolean(r.exige_assinatura_paciente),
+    permiteRecusaSemAssinatura: Boolean(r.permite_recusa_sem_assinatura),
+    bloqueiaRetroativo: Boolean(r.bloqueia_retroativo),
+    versao: Number(r.versao || 1),
+    modeloAnteriorId: r.modelo_anterior_id || null,
+    favorito: Boolean(r.favorito),
+    statusRevisaoClinica: (r.status_revisao_clinica || 'pendente_revisao') as StatusRevisaoClinica,
+    revisadoClinicoPor: r.revisado_clinico_por || null,
+    revisadoClinicoEm: r.revisado_clinico_em || null,
+    statusRevisaoJuridica: (r.status_revisao_juridica || 'pendente_revisao') as StatusRevisaoJuridica,
+    revisadoJuridicoPor: r.revisado_juridico_por || null,
+    revisadoJuridicoEm: r.revisado_juridico_em || null,
+    referenciasNormativas: Array.isArray(r.referencias_normativas) ? r.referencias_normativas : [],
+    isModeloInicial: Boolean(r.is_modelo_inicial),
+    arquivado: Boolean(r.arquivado),
+    criadoEm: r.criado_em,
+    atualizadoEm: r.atualizado_em,
+  });
 
 const mapDocumento = (r: any): DocumentoClinicoCentral => ({
   id: r.id,
@@ -107,6 +140,18 @@ const mapDocumento = (r: any): DocumentoClinicoCentral => ({
   etapaId: r.etapa_id || null,
   orcamentoId: r.orcamento_id || null,
   modalidadeCiencia: r.modalidade_ciencia || null,
+  modoCriacao: (r.modo_criacao || r.variaveis_preenchidas?.__modo_criacao || 'modelo_existente') as ModoCriacaoDocumento,
+  configVisual: extrairConfigVisualDeRow(r),
+  origemPreenchimento: (r.origem_preenchimento ||
+    (() => {
+      try {
+        return r.variaveis_preenchidas?.__origens_campos
+          ? JSON.parse(r.variaveis_preenchidas.__origens_campos)
+          : undefined;
+      } catch {
+        return undefined;
+      }
+    })()) as Record<string, OrigemDadoCampo> | undefined,
   historicoEventos: Array.isArray(r.historico_eventos) ? r.historico_eventos : [],
   criadoEm: r.criado_em,
   atualizadoEm: r.atualizado_em,
@@ -191,6 +236,11 @@ export function useBibliotecaModelosClinicos(enabled = true) {
       codigoCatalogo: string;
       grupo: GrupoDocumentoClinico;
       categoria: string;
+      categoriaPersonalizada?: string | null;
+      origemModelo?: 'biblioteca' | 'personalizado' | 'importado';
+      codigoModeloBase?: string | null;
+      modoEmissaoPadrao?: ModoEmissaoDocumento;
+      configVisual?: ConfigVisualDocumento | null;
       titulo: string;
       subtitulo?: string | null;
       palavrasChave?: string[];
@@ -202,14 +252,15 @@ export function useBibliotecaModelosClinicos(enabled = true) {
       permiteRecusaSemAssinatura: boolean;
       bloqueiaRetroativo: boolean;
       referenciasNormativas?: string[];
+      isModeloInicial?: boolean;
     }) => {
       if (!clinicaId) throw new Error('Clínica não identificada');
       const nowIso = new Date().toISOString();
-      const basePayload: any = {
+      const baseLegado: any = {
         user_id: clinicaId,
         codigo_catalogo: dados.codigoCatalogo.trim(),
         grupo: dados.grupo,
-        categoria: dados.categoria.trim(),
+        categoria: dados.categoria.trim() || 'personalizado',
         titulo: dados.titulo.trim(),
         subtitulo: dados.subtitulo?.trim() || null,
         palavras_chave: dados.palavrasChave || [],
@@ -223,56 +274,81 @@ export function useBibliotecaModelosClinicos(enabled = true) {
         referencias_normativas: dados.referenciasNormativas || [],
         atualizado_em: nowIso,
       };
+      const extensoesV52: any = {
+        categoria_personalizada: dados.categoriaPersonalizada?.trim() || null,
+        origem_modelo: dados.origemModelo || (dados.isModeloInicial ? 'biblioteca' : 'personalizado'),
+        codigo_modelo_base: dados.codigoModeloBase || null,
+        modo_emissao_padrao: dados.modoEmissaoPadrao || 'rapido',
+        config_visual: dados.configVisual || {},
+      };
+      const basePayload = { ...baseLegado, ...extensoesV52 };
+
+      const executarComFallback = async (
+        operacao: (payload: any) => Promise<{ data: any; error: any }>
+      ) => {
+        const res = await operacao(basePayload);
+        if (res.error && isErroColunaInexistente(res.error)) {
+          return operacao(baseLegado);
+        }
+        return res;
+      };
 
       if (dados.id && dados.criarNovaVersao) {
-        // Arquiva versão anterior e cria nova versão v+1 vinculada
         await (supabase as any)
           .from('biblioteca_modelos_clinicos')
           .update({ arquivado: true, atualizado_em: nowIso })
           .eq('id', dados.id)
           .eq('user_id', clinicaId);
 
-        const { data, error } = await (supabase as any)
-          .from('biblioteca_modelos_clinicos')
-          .insert({
-            ...basePayload,
-            versao: (dados.versaoAtual || 1) + 1,
-            modelo_anterior_id: dados.id,
-            status_revisao_clinica: 'pendente_revisao',
-            status_revisao_juridica: 'pendente_revisao',
-            arquivado: false,
-          })
-          .select('*')
-          .single();
+        const { data, error } = await executarComFallback((p) =>
+          (supabase as any)
+            .from('biblioteca_modelos_clinicos')
+            .insert({
+              ...p,
+              versao: (dados.versaoAtual || 1) + 1,
+              modelo_anterior_id: dados.id,
+              status_revisao_clinica: 'pendente_revisao',
+              status_revisao_juridica: 'pendente_revisao',
+              is_modelo_inicial: Boolean(dados.isModeloInicial),
+              arquivado: false,
+            })
+            .select('*')
+            .single()
+        );
         if (error) throw error;
         await qc.invalidateQueries({ queryKey });
         return mapModelo(data);
       }
 
       if (dados.id) {
-        const { data, error } = await (supabase as any)
-          .from('biblioteca_modelos_clinicos')
-          .update(basePayload)
-          .eq('id', dados.id)
-          .eq('user_id', clinicaId)
-          .select('*')
-          .single();
+        const { data, error } = await executarComFallback((p) =>
+          (supabase as any)
+            .from('biblioteca_modelos_clinicos')
+            .update(p)
+            .eq('id', dados.id)
+            .eq('user_id', clinicaId)
+            .select('*')
+            .single()
+        );
         if (error) throw error;
         await qc.invalidateQueries({ queryKey });
         return mapModelo(data);
       }
 
-      const { data, error } = await (supabase as any)
-        .from('biblioteca_modelos_clinicos')
-        .insert({
-          ...basePayload,
-          versao: 1,
-          status_revisao_clinica: 'pendente_revisao',
-          status_revisao_juridica: 'pendente_revisao',
-          arquivado: false,
-        })
-        .select('*')
-        .single();
+      const { data, error } = await executarComFallback((p) =>
+        (supabase as any)
+          .from('biblioteca_modelos_clinicos')
+          .insert({
+            ...p,
+            versao: 1,
+            status_revisao_clinica: 'pendente_revisao',
+            status_revisao_juridica: 'pendente_revisao',
+            is_modelo_inicial: Boolean(dados.isModeloInicial),
+            arquivado: false,
+          })
+          .select('*')
+          .single()
+      );
       if (error) throw error;
       await qc.invalidateQueries({ queryKey });
       return mapModelo(data);
@@ -283,10 +359,15 @@ export function useBibliotecaModelosClinicos(enabled = true) {
   const duplicarModelo = useCallback(
     async (m: ModeloClinicoBiblioteca) => {
       return salvarModelo({
-        codigoCatalogo: `${m.codigoCatalogo}-CUST`,
+        codigoCatalogo: `${m.codigoCatalogo}-PERS-${Date.now().toString().slice(-3)}`,
         grupo: m.grupo,
         categoria: m.categoria,
-        titulo: `${m.titulo} (Cópia)`,
+        categoriaPersonalizada: m.categoriaPersonalizada || 'Meus Modelos',
+        origemModelo: 'personalizado',
+        codigoModeloBase: m.codigoModeloBase || m.codigoCatalogo,
+        modoEmissaoPadrao: m.modoEmissaoPadrao || 'rapido',
+        configVisual: m.configVisual || null,
+        titulo: `${m.titulo} (Personalizado)`,
         subtitulo: m.subtitulo,
         palavrasChave: m.palavrasChave,
         corpoTemplate: m.corpoTemplate,
@@ -297,6 +378,40 @@ export function useBibliotecaModelosClinicos(enabled = true) {
         permiteRecusaSemAssinatura: m.permiteRecusaSemAssinatura,
         bloqueiaRetroativo: m.bloqueiaRetroativo,
         referenciasNormativas: m.referenciasNormativas,
+        isModeloInicial: false,
+      });
+    },
+    [salvarModelo]
+  );
+
+  const restaurarPadraoOriginal = useCallback(
+    async (m: ModeloClinicoBiblioteca) => {
+      const original = obterModeloOriginalCatalogo(m.codigoModeloBase || m.codigoCatalogo);
+      if (!original) {
+        throw new Error('Este modelo não possui padrão original de biblioteca para restauração.');
+      }
+      return salvarModelo({
+        id: m.id,
+        codigoCatalogo: m.codigoCatalogo,
+        grupo: original.grupo,
+        categoria: original.categoria,
+        categoriaPersonalizada: m.categoriaPersonalizada,
+        origemModelo: m.isModeloInicial ? 'biblioteca' : 'personalizado',
+        codigoModeloBase: original.codigoCatalogo,
+        modoEmissaoPadrao: original.modoEmissaoPadrao || 'rapido',
+        configVisual: {},
+        titulo: m.isModeloInicial ? original.titulo : m.titulo,
+        subtitulo: original.subtitulo,
+        palavrasChave: original.palavrasChave,
+        corpoTemplate: original.corpoTemplate,
+        blocoDeclaracao: original.blocoDeclaracao,
+        camposVariaveis: original.camposVariaveis,
+        sugestoesRevisao: original.sugestoesRevisao,
+        exigeAssinaturaPaciente: original.exigeAssinaturaPaciente,
+        permiteRecusaSemAssinatura: original.permiteRecusaSemAssinatura,
+        bloqueiaRetroativo: original.bloqueiaRetroativo,
+        referenciasNormativas: original.referenciasNormativas,
+        isModeloInicial: m.isModeloInicial,
       });
     },
     [salvarModelo]
@@ -357,6 +472,7 @@ export function useBibliotecaModelosClinicos(enabled = true) {
     importarBibliotecaCompleta,
     salvarModelo,
     duplicarModelo,
+    restaurarPadraoOriginal,
     alternarFavorito,
     aprovarRevisao,
     alternarArquivar,
@@ -426,42 +542,73 @@ export function useCentralDocumentosClinicos(pacienteId?: string, enabled = true
       etapaId?: string | null;
       orcamentoId?: string | null;
       modalidadeCiencia?: 'individual_etapa' | 'consolidada_sessao' | null;
+      modoCriacao?: ModoCriacaoDocumento;
+      configVisual?: ConfigVisualDocumento | null;
+      origemPreenchimento?: Record<string, OrigemDadoCampo>;
     }) => {
       if (!clinicaId) throw new Error('Clínica não identificada');
       const nowIso = new Date().toISOString();
 
+      const variaveisComMeta: Record<string, string> = {
+        ...params.variaveisPreenchidas,
+        ...(params.modoCriacao ? { __modo_criacao: params.modoCriacao } : {}),
+        ...(params.configVisual && Object.keys(params.configVisual).length > 0
+          ? { __visual_doc: JSON.stringify(params.configVisual) }
+          : {}),
+        ...(params.origemPreenchimento && Object.keys(params.origemPreenchimento).length > 0
+          ? { __origens_campos: JSON.stringify(params.origemPreenchimento) }
+          : {}),
+      };
+
+      const v52ExtraCols = {
+        modo_criacao: params.modoCriacao || 'modelo_existente',
+        config_visual: params.configVisual || {},
+        origem_preenchimento: params.origemPreenchimento || {},
+      };
+
       if (params.id) {
-        const { data, error } = await (supabase as any)
+        const updateBase = {
+          titulo: params.titulo,
+          modelos_utilizados: params.modelosUtilizados,
+          status: params.status || (params.revisaoClinicaConfirmada ? 'assinatura_profissional_pendente' : 'rascunho'),
+          data_procedimento: params.dataProcedimento || null,
+          data_retorno: params.dataRetorno || null,
+          profissional_nome: params.profissionalNome,
+          profissional_cro: params.profissionalCro || null,
+          procedimentos_vinculados: params.procedimentosVinculados,
+          variaveis_preenchidas: variaveisComMeta,
+          texto_renderizado: params.textoRenderizado,
+          bloco_declaracao: params.blocoDeclaracao,
+          clinica_snapshot: params.clinicaSnapshot,
+          paciente_snapshot: params.pacienteSnapshot,
+          revisao_clinica_confirmada: params.revisaoClinicaConfirmada,
+          revisao_clinica_em: params.revisaoClinicaConfirmada ? nowIso : null,
+          sessoes_ids: Array.from(
+            new Set([...(params.sessoesIds || []), ...(params.sessaoId ? [params.sessaoId] : [])])
+          ),
+          atendimento_grupo_id: params.atendimentoGrupoId ?? undefined,
+          atualizado_em: nowIso,
+        };
+
+        let res = await (supabase as any)
           .from('documentos_clinicos_central')
-          .update({
-            titulo: params.titulo,
-            modelos_utilizados: params.modelosUtilizados,
-            status: params.status || (params.revisaoClinicaConfirmada ? 'assinatura_profissional_pendente' : 'rascunho'),
-            data_procedimento: params.dataProcedimento || null,
-            data_retorno: params.dataRetorno || null,
-            profissional_nome: params.profissionalNome,
-            profissional_cro: params.profissionalCro || null,
-            procedimentos_vinculados: params.procedimentosVinculados,
-            variaveis_preenchidas: params.variaveisPreenchidas,
-            texto_renderizado: params.textoRenderizado,
-            bloco_declaracao: params.blocoDeclaracao,
-            clinica_snapshot: params.clinicaSnapshot,
-            paciente_snapshot: params.pacienteSnapshot,
-            revisao_clinica_confirmada: params.revisaoClinicaConfirmada,
-            revisao_clinica_em: params.revisaoClinicaConfirmada ? nowIso : null,
-            sessoes_ids: Array.from(
-              new Set([...(params.sessoesIds || []), ...(params.sessaoId ? [params.sessaoId] : [])])
-            ),
-            atendimento_grupo_id: params.atendimentoGrupoId ?? undefined,
-            atualizado_em: nowIso,
-          })
+          .update({ ...updateBase, ...v52ExtraCols })
           .eq('id', params.id)
           .eq('user_id', clinicaId)
           .select('*')
           .single();
-        if (error) throw error;
+        if (res.error && isErroColunaInexistente(res.error)) {
+          res = await (supabase as any)
+            .from('documentos_clinicos_central')
+            .update(updateBase)
+            .eq('id', params.id)
+            .eq('user_id', clinicaId)
+            .select('*')
+            .single();
+        }
+        if (res.error) throw res.error;
         await invalidar();
-        return mapDocumento(data);
+        return mapDocumento(res.data);
       }
 
       const codigo = gerarCodigoDocumentoCentral();
@@ -471,54 +618,63 @@ export function useCentralDocumentosClinicos(pacienteId?: string, enabled = true
       const verificacaoHash =
         cpfDigitos.length >= 11 ? await calcularSha256Hex(`${codigo}:${cpfDigitos.slice(-4)}`) : null;
 
-      const { data, error } = await (supabase as any)
+      const insertBase = {
+        user_id: clinicaId,
+        paciente_id: params.pacienteId,
+        paciente_nome: params.pacienteNome,
+        codigo_documento: codigo,
+        versao: params.versao || 1,
+        documento_anterior_id: params.documentoAnteriorId || null,
+        grupo: params.grupo,
+        codigo_catalogo: params.codigoCatalogo,
+        titulo: params.titulo,
+        modelos_utilizados: params.modelosUtilizados,
+        status: params.status || (params.revisaoClinicaConfirmada ? 'assinatura_profissional_pendente' : 'rascunho'),
+        data_procedimento: params.dataProcedimento || null,
+        data_retorno: params.dataRetorno || null,
+        profissional_nome: params.profissionalNome,
+        profissional_cro: params.profissionalCro || null,
+        procedimentos_vinculados: params.procedimentosVinculados,
+        variaveis_preenchidas: variaveisComMeta,
+        texto_renderizado: params.textoRenderizado,
+        bloco_declaracao: params.blocoDeclaracao,
+        clinica_snapshot: params.clinicaSnapshot,
+        paciente_snapshot: params.pacienteSnapshot,
+        exige_assinatura_paciente: params.exigeAssinaturaPaciente,
+        permite_recusa_sem_assinatura: params.permiteRecusaSemAssinatura,
+        revisao_clinica_confirmada: params.revisaoClinicaConfirmada,
+        revisao_clinica_em: params.revisaoClinicaConfirmada ? nowIso : null,
+        token_publico: token,
+        token_expira_em: expira,
+        verificacao_identidade_hash: verificacaoHash,
+        prontuario_id: params.prontuarioId || null,
+        sessao_id: params.sessaoId || params.sessoesIds?.[0] || null,
+        sessoes_ids: Array.from(
+          new Set([...(params.sessoesIds || []), ...(params.sessaoId ? [params.sessaoId] : [])])
+        ),
+        atendimento_grupo_id: params.atendimentoGrupoId || null,
+        tratamento_procedimento_id: params.tratamentoProcedimentoId || null,
+        etapa_id: params.etapaId || null,
+        orcamento_id: params.orcamentoId || null,
+        modalidade_ciencia: params.modalidadeCiencia || null,
+        historico_eventos: [{ tipo: 'criado_rascunho', dataHora: nowIso }],
+      };
+
+      let res = await (supabase as any)
         .from('documentos_clinicos_central')
-        .insert({
-          user_id: clinicaId,
-          paciente_id: params.pacienteId,
-          paciente_nome: params.pacienteNome,
-          codigo_documento: codigo,
-          versao: params.versao || 1,
-          documento_anterior_id: params.documentoAnteriorId || null,
-          grupo: params.grupo,
-          codigo_catalogo: params.codigoCatalogo,
-          titulo: params.titulo,
-          modelos_utilizados: params.modelosUtilizados,
-          status: params.status || (params.revisaoClinicaConfirmada ? 'assinatura_profissional_pendente' : 'rascunho'),
-          data_procedimento: params.dataProcedimento || null,
-          data_retorno: params.dataRetorno || null,
-          profissional_nome: params.profissionalNome,
-          profissional_cro: params.profissionalCro || null,
-          procedimentos_vinculados: params.procedimentosVinculados,
-          variaveis_preenchidas: params.variaveisPreenchidas,
-          texto_renderizado: params.textoRenderizado,
-          bloco_declaracao: params.blocoDeclaracao,
-          clinica_snapshot: params.clinicaSnapshot,
-          paciente_snapshot: params.pacienteSnapshot,
-          exige_assinatura_paciente: params.exigeAssinaturaPaciente,
-          permite_recusa_sem_assinatura: params.permiteRecusaSemAssinatura,
-          revisao_clinica_confirmada: params.revisaoClinicaConfirmada,
-          revisao_clinica_em: params.revisaoClinicaConfirmada ? nowIso : null,
-          token_publico: token,
-          token_expira_em: expira,
-          verificacao_identidade_hash: verificacaoHash,
-          prontuario_id: params.prontuarioId || null,
-          sessao_id: params.sessaoId || params.sessoesIds?.[0] || null,
-          sessoes_ids: Array.from(
-            new Set([...(params.sessoesIds || []), ...(params.sessaoId ? [params.sessaoId] : [])])
-          ),
-          atendimento_grupo_id: params.atendimentoGrupoId || null,
-          tratamento_procedimento_id: params.tratamentoProcedimentoId || null,
-          etapa_id: params.etapaId || null,
-          orcamento_id: params.orcamentoId || null,
-          modalidade_ciencia: params.modalidadeCiencia || null,
-          historico_eventos: [{ tipo: 'criado_rascunho', dataHora: nowIso }],
-        })
+        .insert({ ...insertBase, ...v52ExtraCols })
         .select('*')
         .single();
-      if (error) throw error;
+      if (res.error && isErroColunaInexistente(res.error)) {
+        res = await (supabase as any)
+          .from('documentos_clinicos_central')
+          .insert(insertBase)
+          .select('*')
+          .single();
+      }
+      if (res.error) throw res.error;
       await invalidar();
-      return mapDocumento(data);
+      return mapDocumento(res.data);
     },
     [clinicaId, invalidar]
   );

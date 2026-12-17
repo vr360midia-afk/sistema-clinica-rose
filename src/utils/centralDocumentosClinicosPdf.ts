@@ -1,8 +1,10 @@
-import jsPDF from 'jspdf';
+import { jsPDF } from 'jspdf';
 import {
   LABELS_GRUPO_DOCUMENTO,
   LABELS_NIVEL_ASSINATURA,
   parsearLinhasDocumentoClinico,
+  sanitizarTextoFinalDocumento,
+  type ConfigVisualDocumento,
   type DocumentoClinicoCentral,
 } from '@/utils/centralDocumentosClinicosEngine';
 
@@ -32,6 +34,16 @@ const formatarDataHoraBR = (iso?: string | null): string => {
   }
 };
 
+function resolverConfigVisual(docData: Partial<DocumentoClinicoCentral>): ConfigVisualDocumento {
+  if (docData.configVisual) return docData.configVisual;
+  try {
+    const raw = (docData.variaveisPreenchidas as any)?.__visual_doc;
+    if (typeof raw === 'string') return JSON.parse(raw);
+    if (raw && typeof raw === 'object') return raw;
+  } catch {}
+  return {};
+}
+
 export async function gerarCentralDocumentoClinicoPdf(
   docData: Partial<DocumentoClinicoCentral> & {
     codigoDocumento: string;
@@ -44,6 +56,18 @@ export async function gerarCentralDocumentoClinicoPdf(
     blocoDeclaracao?: string;
   }
 ): Promise<CentralPdfResultado> {
+  const visual = resolverConfigVisual(docData);
+  const usarIdentidadeClinica = visual.usarIdentidadeClinica !== false;
+
+  const baseFontSize =
+    visual.tamanhoFonte === 'pequeno' ? 8.6 : visual.tamanhoFonte === 'grande' ? 10.8 : 9.5;
+  const lineStep =
+    visual.espacamentoLinhas === 'compacto'
+      ? baseFontSize * 0.44
+      : visual.espacamentoLinhas === 'amplo'
+        ? baseFontSize * 0.62
+        : baseFontSize * 0.51;
+
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageW = pdf.internal.pageSize.getWidth();
   const pageH = pdf.internal.pageSize.getHeight();
@@ -59,55 +83,76 @@ export async function gerarCentralDocumentoClinicoPdf(
     }
   };
 
-  // Cabeçalho boutique Dra. Rosângela
-  pdf.setFillColor(250, 246, 238);
-  pdf.setDrawColor(218, 198, 162);
-  pdf.roundedRect(marginX, y, contentW, 28, 3, 3, 'FD');
+  // Cabeçalho institucional (identidade visual da clínica) ou cabeçalho personalizado limpo
+  if (usarIdentidadeClinica) {
+    pdf.setFillColor(250, 246, 238);
+    pdf.setDrawColor(218, 198, 162);
+    pdf.roundedRect(marginX, y, contentW, 28, 3, 3, 'FD');
 
-  const clinicaNome = docData.clinicaSnapshot?.nomeClinica || 'Dra. Rosângela — Duracenski Odontologia';
-  pdf.setTextColor(35, 30, 24);
-  pdf.setFont('helvetica', 'bold');
-  pdf.setFontSize(12.5);
-  pdf.text(clinicaNome, marginX + 5, y + 9);
+    const clinicaNome = docData.clinicaSnapshot?.nomeClinica || 'Dra. Rosângela — Duracenski Odontologia';
+    pdf.setTextColor(35, 30, 24);
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(12.5);
+    pdf.text(clinicaNome, marginX + 5, y + 9);
 
-  pdf.setFont('helvetica', 'italic');
-  pdf.setFontSize(8.5);
-  pdf.setTextColor(140, 111, 62);
-  pdf.text('Lapidando sorrisos.', marginX + 5, y + 14.5);
+    pdf.setFont('helvetica', 'italic');
+    pdf.setFontSize(8.5);
+    pdf.setTextColor(140, 111, 62);
+    pdf.text(visual.cabecalhoPersonalizado?.trim() || 'Lapidando sorrisos.', marginX + 5, y + 14.5);
 
-  pdf.setFont('helvetica', 'normal');
-  pdf.setFontSize(7.8);
-  pdf.setTextColor(95, 85, 72);
-  const subLinha = [
-    docData.clinicaSnapshot?.cnpj ? `CNPJ ${docData.clinicaSnapshot.cnpj}` : '',
-    docData.clinicaSnapshot?.telefone || '',
-  ]
-    .filter(Boolean)
-    .join(' • ');
-  if (subLinha) pdf.text(subLinha, marginX + 5, y + 20.5);
-  if (docData.clinicaSnapshot?.endereco) {
-    pdf.text(docData.clinicaSnapshot.endereco.slice(0, 95), marginX + 5, y + 25);
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(7.8);
+    pdf.setTextColor(95, 85, 72);
+    const subLinha = [
+      docData.clinicaSnapshot?.cnpj ? `CNPJ ${docData.clinicaSnapshot.cnpj}` : '',
+      docData.clinicaSnapshot?.telefone || '',
+    ]
+      .filter(Boolean)
+      .join(' • ');
+    if (subLinha) pdf.text(subLinha, marginX + 5, y + 20.5);
+    if (docData.clinicaSnapshot?.endereco) {
+      pdf.text(docData.clinicaSnapshot.endereco.slice(0, 95), marginX + 5, y + 25);
+    }
+
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(8.5);
+    pdf.setTextColor(115, 90, 46);
+    pdf.text(`${docData.codigoDocumento} • v${docData.versao || 1}`, pageW - marginX - 5, y + 9, { align: 'right' });
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(7.5);
+    pdf.text(LABELS_GRUPO_DOCUMENTO[docData.grupo] || docData.grupo, pageW - marginX - 5, y + 14.5, {
+      align: 'right',
+    });
+
+    y += 34;
+  } else if (visual.cabecalhoPersonalizado?.trim()) {
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(8.5);
+    pdf.setTextColor(95, 85, 72);
+    pdf.text(visual.cabecalhoPersonalizado.trim(), pageW / 2, y + 4, { align: 'center', maxWidth: contentW });
+    pdf.setDrawColor(220, 210, 195);
+    pdf.line(marginX, y + 8, pageW - marginX, y + 8);
+    y += 14;
   }
 
-  pdf.setFont('helvetica', 'bold');
-  pdf.setFontSize(8.5);
-  pdf.setTextColor(115, 90, 46);
-  pdf.text(`${docData.codigoDocumento} • v${docData.versao || 1}`, pageW - marginX - 5, y + 9, { align: 'right' });
-  pdf.setFont('helvetica', 'normal');
-  pdf.setFontSize(7.5);
-  pdf.text(LABELS_GRUPO_DOCUMENTO[docData.grupo] || docData.grupo, pageW - marginX - 5, y + 14.5, {
-    align: 'right',
-  });
-
-  y += 34;
-
-  // Título do documento
+  // Título e subtítulo do documento
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(13);
   pdf.setTextColor(35, 30, 24);
   const tituloLines = pdf.splitTextToSize(docData.titulo, contentW);
   pdf.text(tituloLines, pageW / 2, y, { align: 'center' });
-  y += tituloLines.length * 5.8 + 3;
+  y += tituloLines.length * 5.8 + 1.5;
+
+  if (visual.subtitulo?.trim()) {
+    pdf.setFont('helvetica', 'italic');
+    pdf.setFontSize(9.5);
+    pdf.setTextColor(105, 92, 76);
+    const subLines = pdf.splitTextToSize(visual.subtitulo.trim(), contentW);
+    pdf.text(subLines, pageW / 2, y, { align: 'center' });
+    y += subLines.length * 4.5 + 2.5;
+  } else {
+    y += 2;
+  }
 
   // Identificação comum (Paciente, Profissional, CRO, Data do procedimento, Emissão)
   const dadosPacExtras = [
@@ -149,40 +194,164 @@ export async function gerarCentralDocumentoClinicoPdf(
 
   y += boxIdH + 6;
 
-  // Corpo integral renderizado (suporte fiel a títulos [Seção], listas • e **negrito**, zero {{...}} pendentes)
+  // Corpo integral sanitizado (ZERO variáveis técnicas, ZERO sugestões internas, ZERO HTML, ZERO seções vazias)
+  const textoLimpo = sanitizarTextoFinalDocumento(docData.textoRenderizado || '')
+    .replace(/\{\{\s*[a-zA-Z0-9_]+\s*\}\}/g, '')
+    .replace(/\[Preencher:\s*[^\]]+\]/g, '');
+
+  const imagensMap = new Map((visual.imagens || []).map((img) => [img.id, img]));
+  const alignPadrao = visual.alinhamentoPadrao || 'left';
+
   pdf.setFont('helvetica', 'normal');
-  pdf.setFontSize(9.5);
+  pdf.setFontSize(baseFontSize);
   pdf.setTextColor(38, 33, 28);
-  const blocos = parsearLinhasDocumentoClinico(docData.textoRenderizado || '');
+
+  const blocos = parsearLinhasDocumentoClinico(textoLimpo);
   for (const bloco of blocos) {
     if (bloco.tipo === 'vazia') {
       y += 2.5;
       continue;
     }
+
+    if (bloco.tipo === 'quebra_pagina') {
+      pdf.addPage();
+      y = 18;
+      continue;
+    }
+
+    if (bloco.tipo === 'imagem') {
+      const img = bloco.imagemId ? imagensMap.get(bloco.imagemId) : null;
+      if (img && img.dataUrl && img.dataUrl.startsWith('data:image/')) {
+        const wMm = Math.min(contentW, (contentW * Math.min(100, Math.max(25, img.larguraPercent || 65))) / 100);
+        const hMm = Math.min(68, wMm * 0.56);
+        ensureSpace(hMm + (img.legenda ? 8 : 4));
+        const alignImg = img.alinhamento || bloco.alinhamento || 'center';
+        const xImg =
+          alignImg === 'left' ? marginX : alignImg === 'right' ? pageW - marginX - wMm : marginX + (contentW - wMm) / 2;
+        try {
+          const fmt = img.dataUrl.includes('image/jpeg') || img.dataUrl.includes('image/jpg') ? 'JPEG' : 'PNG';
+          pdf.addImage(img.dataUrl, fmt, xImg, y, wMm, hMm, undefined, 'FAST');
+          y += hMm + 2;
+          if (img.legenda) {
+            pdf.setFont('helvetica', 'italic');
+            pdf.setFontSize(7.8);
+            pdf.setTextColor(110, 98, 84);
+            pdf.text(img.legenda, xImg + wMm / 2, y + 2, { align: 'center', maxWidth: wMm });
+            y += 5;
+            pdf.setFont('helvetica', 'normal');
+            pdf.setFontSize(baseFontSize);
+            pdf.setTextColor(38, 33, 28);
+          }
+        } catch {}
+      }
+      continue;
+    }
+
+    if (bloco.tipo === 'tabela' && bloco.linhasTabela && bloco.linhasTabela.length > 0) {
+      const colCount = Math.max(1, bloco.linhasTabela[0].length);
+      const colWidth = contentW / colCount;
+      for (let rIdx = 0; rIdx < bloco.linhasTabela.length; rIdx++) {
+        const row = bloco.linhasTabela[rIdx];
+        const isHeader = rIdx === 0;
+        const wrappedCells = Array.from({ length: colCount }, (_, cIdx) =>
+          pdf.splitTextToSize(String(row[cIdx] || ''), colWidth - 4)
+        );
+        const maxLines = Math.max(1, ...wrappedCells.map((wc) => wc.length));
+        const rowH = maxLines * 4.2 + 3.5;
+        ensureSpace(rowH + 2);
+
+        if (isHeader) {
+          pdf.setFillColor(243, 234, 216);
+        } else if (rIdx % 2 === 0) {
+          pdf.setFillColor(250, 246, 238);
+        } else {
+          pdf.setFillColor(255, 255, 255);
+        }
+        pdf.setDrawColor(218, 202, 174);
+        pdf.rect(marginX, y, contentW, rowH, 'FD');
+
+        pdf.setFont('helvetica', isHeader ? 'bold' : 'normal');
+        pdf.setFontSize(Math.max(8, baseFontSize - 0.8));
+        pdf.setTextColor(isHeader ? 75 : 42, isHeader ? 60 : 36, isHeader ? 42 : 30);
+
+        for (let cIdx = 0; cIdx < colCount; cIdx++) {
+          const cx = marginX + cIdx * colWidth;
+          if (cIdx > 0) pdf.line(cx, y, cx, y + rowH);
+          pdf.text(wrappedCells[cIdx], cx + 2, y + 4.2);
+        }
+        y += rowH;
+      }
+      pdf.setFont('helvetica', 'normal');
+      pdf.setFontSize(baseFontSize);
+      pdf.setTextColor(38, 33, 28);
+      y += 3;
+      continue;
+    }
+
     const textoPlano = bloco.segmentos.map((s) => s.texto).join('');
     const temNegritoTotal = bloco.segmentos.every((s) => s.negrito) && bloco.segmentos.length > 0;
+    const temItalicoTotal = bloco.segmentos.every((s) => s.italico) && bloco.segmentos.length > 0;
+    const alignBloco = bloco.alinhamento || alignPadrao;
 
     if (bloco.tipo === 'titulo') {
       ensureSpace(9);
       pdf.setFont('helvetica', 'bold');
-      pdf.setFontSize(10);
+      pdf.setFontSize(baseFontSize + 0.6);
       pdf.setTextColor(120, 92, 46);
-      pdf.text(textoPlano, marginX, y);
+      const xPos = alignBloco === 'center' ? pageW / 2 : alignBloco === 'right' ? pageW - marginX : marginX;
+      pdf.text(textoPlano, xPos, y, { align: alignBloco === 'justify' ? 'left' : alignBloco });
       y += 5.5;
       pdf.setFont('helvetica', 'normal');
-      pdf.setFontSize(9.5);
+      pdf.setFontSize(baseFontSize);
       pdf.setTextColor(38, 33, 28);
       continue;
     }
 
-    const prefixo = bloco.tipo === 'lista' ? '• ' : '';
-    const indent = bloco.tipo === 'lista' ? 3.5 : 0;
-    pdf.setFont('helvetica', temNegritoTotal ? 'bold' : 'normal');
+    if (bloco.tipo === 'subtitulo') {
+      ensureSpace(7);
+      pdf.setFont('helvetica', 'bold');
+      pdf.setFontSize(baseFontSize + 0.2);
+      pdf.setTextColor(78, 64, 48);
+      const xPos = alignBloco === 'center' ? pageW / 2 : alignBloco === 'right' ? pageW - marginX : marginX;
+      pdf.text(textoPlano, xPos, y, { align: alignBloco === 'justify' ? 'left' : alignBloco });
+      y += 5;
+      pdf.setFont('helvetica', 'normal');
+      pdf.setFontSize(baseFontSize);
+      pdf.setTextColor(38, 33, 28);
+      continue;
+    }
+
+    const prefixo =
+      bloco.tipo === 'lista'
+        ? '• '
+        : bloco.tipo === 'lista_numerada'
+          ? `${bloco.numero}. `
+          : bloco.tipo === 'checkbox'
+            ? bloco.marcado
+              ? '[X] '
+              : '[ ] '
+            : '';
+    const indent = bloco.tipo === 'lista' || bloco.tipo === 'lista_numerada' || bloco.tipo === 'checkbox' ? 3.5 : 0;
+    const fontStyle = temNegritoTotal ? 'bold' : temItalicoTotal ? 'italic' : 'normal';
+    pdf.setFont('helvetica', fontStyle);
     const lines = pdf.splitTextToSize(`${prefixo}${textoPlano}`, contentW - indent);
+    const xLine =
+      alignBloco === 'center'
+        ? pageW / 2
+        : alignBloco === 'right'
+          ? pageW - marginX
+          : marginX + indent;
+    const pdfAlign: 'left' | 'center' | 'right' | 'justify' =
+      indent > 0 && alignBloco === 'justify' ? 'left' : alignBloco;
+
     for (const line of lines) {
-      ensureSpace(5.5);
-      pdf.text(line, marginX + indent, y);
-      y += 4.8;
+      ensureSpace(lineStep + 1);
+      if (pdfAlign === 'justify') {
+        pdf.text(line, xLine, y, { align: 'justify', maxWidth: contentW - indent });
+      } else {
+        pdf.text(line, xLine, y, { align: pdfAlign });
+      }
+      y += lineStep;
     }
     pdf.setFont('helvetica', 'normal');
     y += 1.2;
@@ -225,7 +394,7 @@ export async function gerarCentralDocumentoClinicoPdf(
     y += recH + 6;
   }
 
-  // Assinaturas
+  // Assinaturas principais
   ensureSpace(46);
   const colW = docData.exigeAssinaturaPaciente === false ? contentW : (contentW - 8) / 2;
 
@@ -305,6 +474,41 @@ export async function gerarCentralDocumentoClinicoPdf(
 
   y += 42;
 
+  // Campos extras de assinatura configurados no Editor Visual (ex.: Testemunha, Responsável)
+  const extrasSig = (visual.assinaturasExtras || []).filter((s) => s.papel?.trim());
+  if (extrasSig.length > 0) {
+    for (let i = 0; i < extrasSig.length; i += 2) {
+      ensureSpace(32);
+      const pair = extrasSig.slice(i, i + 2);
+      const boxW = pair.length === 1 ? contentW : (contentW - 8) / 2;
+      pair.forEach((sigItem, idx) => {
+        const bx = marginX + idx * (boxW + 8);
+        pdf.setDrawColor(218, 204, 180);
+        pdf.setFillColor(255, 255, 255);
+        pdf.roundedRect(bx, y, boxW, 26, 2, 2, 'FD');
+        pdf.setDrawColor(165, 152, 136);
+        pdf.line(bx + 6, y + 14, bx + boxW - 6, y + 14);
+        pdf.setFont('helvetica', 'bold');
+        pdf.setFontSize(8.2);
+        pdf.setTextColor(35, 30, 24);
+        pdf.text(sigItem.nome?.trim() || sigItem.papel, bx + boxW / 2, y + 18.5, {
+          align: 'center',
+          maxWidth: boxW - 8,
+        });
+        pdf.setFont('helvetica', 'normal');
+        pdf.setFontSize(7.4);
+        pdf.setTextColor(95, 86, 75);
+        pdf.text(
+          sigItem.documento ? `${sigItem.papel} • ${sigItem.documento}` : sigItem.papel,
+          bx + boxW / 2,
+          y + 22.8,
+          { align: 'center', maxWidth: boxW - 8 }
+        );
+      });
+      y += 30;
+    }
+  }
+
   // Nota técnica transparente sobre nível da assinatura + guarda 20 anos (Lei 14.063/2020 & Lei 13.787/2018)
   const nivelLabel =
     LABELS_NIVEL_ASSINATURA[docData.nivelAssinaturaTecnico || 'simples_com_trilha_auditoria'];
@@ -325,7 +529,10 @@ export async function gerarCentralDocumentoClinicoPdf(
     pdf.setFontSize(7.2);
     pdf.setTextColor(120, 110, 98);
     const hashCurto = docData.hashIntegridade ? ` • SHA-256: ${docData.hashIntegridade.slice(0, 16)}...` : '';
-    pdf.text(`${docData.codigoDocumento} (v${docData.versao || 1})${hashCurto}`, marginX, pageH - 9);
+    const rodapeEsq = visual.rodapePersonalizado?.trim()
+      ? `${visual.rodapePersonalizado.trim()} • ${docData.codigoDocumento} (v${docData.versao || 1})`
+      : `${docData.codigoDocumento} (v${docData.versao || 1})${hashCurto}`;
+    pdf.text(rodapeEsq, marginX, pageH - 9);
     pdf.text(`Página ${p} de ${totalPages}`, pageW - marginX, pageH - 9, { align: 'right' });
   }
 
