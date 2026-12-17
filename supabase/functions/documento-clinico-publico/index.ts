@@ -333,7 +333,23 @@ serve(async (req) => {
         });
       }
 
-      if (!row.assinatura_profissional || !row.assinado_profissional_em) {
+      const cfgVisualRow =
+        row.config_visual && Object.keys(row.config_visual).length > 0
+          ? row.config_visual
+          : (() => {
+              try {
+                const raw = row.variaveis_preenchidas?.__visual_doc;
+                if (typeof raw === "string") return JSON.parse(raw);
+                if (raw && typeof raw === "object") return raw;
+              } catch {}
+              return null;
+            })();
+      const modoAssinaturaCfg = cfgVisualRow?.configAssinatura?.modo;
+      const exigeProfissionalCfg =
+        cfgVisualRow?.configAssinatura?.exigeAssinaturaProfissional !== false &&
+        modoAssinaturaCfg !== "somente_paciente";
+
+      if (exigeProfissionalCfg && (!row.assinatura_profissional || !row.assinado_profissional_em)) {
         return json(
           { ok: false, code: "MISSING_PROFESSIONAL_SIGNATURE", error: "Este documento aguarda assinatura da profissional responsável." },
           409
