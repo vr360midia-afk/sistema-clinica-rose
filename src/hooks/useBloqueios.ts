@@ -4,6 +4,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/context/AuthContext';
 import { toast } from 'sonner';
 import { broadcastTableChange } from '@/lib/queryClient';
+import { dataParaIsoMaceio } from '@/utils/dateMaceio';
 
 export interface BloqueioAgenda {
   id: string;
@@ -29,12 +30,19 @@ const rowToBloqueio = (row: any): BloqueioAgenda => ({
   observacoes: row.observacoes,
 });
 
-export const toISODate = (d: Date | string): string => {
-  if (typeof d === 'string') return d.slice(0, 10);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+export const toISODate = (d: Date | string | null | undefined): string => {
+  if (!d) return '';
+  if (typeof d === 'string') {
+    const m = d.trim().match(/^(\d{4}-\d{2}-\d{2})/);
+    if (m) return m[1];
+    const parsed = new Date(d);
+    if (Number.isNaN(parsed.getTime())) return '';
+    return dataParaIsoMaceio(parsed);
+  }
+  if (d instanceof Date && !Number.isNaN(d.getTime())) {
+    return dataParaIsoMaceio(d);
+  }
+  return '';
 };
 
 const toMin = (hhmm?: string | null) => {

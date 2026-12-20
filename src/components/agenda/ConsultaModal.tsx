@@ -38,6 +38,10 @@ import {
   calcularDuracaoMinutos,
   formatarDuracaoAmigavel,
   formatarIntervaloHorario,
+  isDataValida,
+  normalizarHoraHHmm,
+  resolverContextoDataHoraConsulta,
+  timeToMinutesSeguro,
 } from '@/utils/horarioConsulta';
 
 // Períodos completos: ocupam e bloqueiam a agenda no intervalo inteiro
@@ -92,16 +96,27 @@ const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPat
   }>({ open: false });
 
 
-  const horaInicialPadrao = (selectedTime || '09:00').substring(0, 5);
-  const duracaoPadrao = 60;
+  const [avisoContextoDataHora, setAvisoContextoDataHora] = React.useState<string | null>(null);
+
+  const contextoPadrao = React.useMemo(
+    () =>
+      resolverContextoDataHoraConsulta({
+        editingConsulta,
+        selectedDate,
+        selectedTime,
+      }),
+    // Apenas para defaultValues iniciais do useForm
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
 
   const form = useForm<ConsultaFormData>({
     resolver: zodResolver(consultaSchema),
     defaultValues: {
-      data: selectedDate || new Date(),
-      hora: horaInicialPadrao,
-      horaFim: calcularHoraFim(horaInicialPadrao, duracaoPadrao),
-      duracao: duracaoPadrao,
+      data: contextoPadrao.data as any,
+      hora: contextoPadrao.hora,
+      horaFim: contextoPadrao.horaFim,
+      duracao: contextoPadrao.duracao,
       status: 'agendado',
       procedimento: '',
       dentista: '',
@@ -130,14 +145,20 @@ const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPat
       prevOpenRef.current = true;
       prevEditingIdRef.current = currentEditingId;
 
+      const ctx = resolverContextoDataHoraConsulta({
+        editingConsulta,
+        selectedDate,
+        selectedTime,
+      });
+      const avisos = [ctx.avisoDataInvalida, ctx.avisoHoraInvalida].filter(Boolean);
+      setAvisoContextoDataHora(avisos.length > 0 ? avisos.join(' ') : null);
+
       if (editingConsulta) {
-        const horaIni = (editingConsulta.hora || editingConsulta.time || selectedTime || '09:00').substring(0, 5);
-        const dur = Number(editingConsulta.duracao) || (typeof editingConsulta.duration === 'string' ? parseInt(editingConsulta.duration, 10) : Number(editingConsulta.duration)) || 60;
         form.reset({
-          data: editingConsulta.data ? new Date(editingConsulta.data) : (selectedDate ? new Date(selectedDate) : new Date()),
-          hora: horaIni,
-          horaFim: calcularHoraFim(horaIni, dur),
-          duracao: dur,
+          data: ctx.data as any,
+          hora: ctx.hora,
+          horaFim: ctx.horaFim,
+          duracao: ctx.duracao,
           status: editingConsulta.status === 'remarcado' ? 'agendado' : (editingConsulta.status || 'agendado'),
           procedimento: editingConsulta.procedimento || editingConsulta.procedure || '',
           dentista: (editingConsulta.dentista || editingConsulta.dentist || '') === 'none' ? '' : (editingConsulta.dentista || editingConsulta.dentist || ''),
@@ -146,13 +167,11 @@ const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPat
           valor: editingConsulta.valor !== null && editingConsulta.valor !== undefined && !isNaN(Number(editingConsulta.valor)) ? Number(editingConsulta.valor) : undefined,
         });
       } else {
-        const horaIni = (selectedTime || '09:00').substring(0, 5);
-        const dur = 60;
         form.reset({
-          data: selectedDate ? new Date(selectedDate) : new Date(),
-          hora: horaIni,
-          horaFim: calcularHoraFim(horaIni, dur),
-          duracao: dur,
+          data: ctx.data as any,
+          hora: ctx.hora,
+          horaFim: ctx.horaFim,
+          duracao: ctx.duracao,
           status: 'agendado',
           procedimento: '',
           dentista: '',
@@ -288,25 +307,36 @@ const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPat
 
   const handleHoraInicioChange = (novoInicio: string) => {
     form.setValue('hora', novoInicio, { shouldValidate: true, shouldDirty: true });
+    const horaValida = normalizarHoraHHmm(novoInicio);
+    if (!horaValida) {
+      form.setValue('horaFim', '', { shouldDirty: true });
+      return;
+    }
     const durAtual = form.getValues('duracao') || 60;
-    const novoFim = calcularHoraFim(novoInicio, durAtual);
+    const novoFim = calcularHoraFim(horaValida, durAtual);
     form.setValue('horaFim', novoFim, { shouldValidate: true, shouldDirty: true });
+    if (avisoContextoDataHora) setAvisoContextoDataHora(null);
   };
 
   const handleHoraFimChange = (novoFim: string) => {
     form.setValue('horaFim', novoFim, { shouldValidate: true, shouldDirty: true });
-    const inicio = form.getValues('hora') || '09:00';
-    const novaDuracao = calcularDuracaoMinutos(inicio, novoFim);
-    form.setValue('duracao', novaDuracao, { shouldValidate: true, shouldDirty: true });
+    const inicioValido = normalizarHoraHHmm(form.getValues('hora'));
+    const fimValido = normalizarHoraHHmm(novoFim);
+    if (inicioValido && fimValido) {
+      const novaDuracao = calcularDuracaoMinutos(inicioValido, fimValido);
+      form.setValue('duracao', novaDuracao, { shouldValidate: true, shouldDirty: true });
+    }
     setPeriodoSelecionado(null);
   };
 
   const handleDuracaoChange = (novaDuracao: number) => {
-    const durClamped = Math.max(5, novaDuracao || 60);
+    const durClamped = Number.isFinite(novaDuracao) ? Math.max(5, Math.round(novaDuracao)) : 60;
     form.setValue('duracao', durClamped, { shouldValidate: true, shouldDirty: true });
-    const inicio = form.getValues('hora') || '09:00';
-    const novoFim = calcularHoraFim(inicio, durClamped);
-    form.setValue('horaFim', novoFim, { shouldValidate: true, shouldDirty: true });
+    const inicioValido = normalizarHoraHHmm(form.getValues('hora'));
+    if (inicioValido) {
+      const novoFim = calcularHoraFim(inicioValido, durClamped);
+      form.setValue('horaFim', novoFim, { shouldValidate: true, shouldDirty: true });
+    }
     setPeriodoSelecionado(null);
   };
 
@@ -335,13 +365,12 @@ const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPat
     }
   }, [pendingPatientId, pacientes, form]);
 
-  const toMinutes = (hora: string) => {
-    const [h, m] = (hora || '0:0').split(':').map(Number);
-    return (h || 0) * 60 + (m || 0);
-  };
+  const toMinutes = (hora: string) => timeToMinutesSeguro(hora) ?? 0;
 
   // Detecta sobreposição de horário para o mesmo dentista na mesma data
   const findConflito = (data: ConsultaFormData) => {
+    const dataIsoAlvo = toISODate(data.data);
+    if (!dataIsoAlvo) return undefined;
     const inicio = toMinutes(data.hora);
     const fim = inicio + (data.duracao || 60);
     return consultas.find((c) => {
@@ -353,7 +382,8 @@ const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPat
       if (c.pacienteId && data.pacienteId && c.pacienteId === data.pacienteId) return false;
       if (!c.dentista || !data.dentista) return false;
       if (c.dentista !== data.dentista) return false;
-      if (toISODate(c.data) !== toISODate(data.data)) return false;
+      const cIso = toISODate(c.data);
+      if (!cIso || cIso !== dataIsoAlvo) return false;
       const cInicio = toMinutes(c.hora);
       const cFim = cInicio + (c.duracao || 60);
       return inicio < cFim && cInicio < fim;
@@ -481,7 +511,7 @@ const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPat
     } catch (error: any) {
       console.error('Erro ao salvar consulta:', error);
       toast.error(
-        (editingAppointment ? 'Erro ao salvar remarcação: ' : 'Erro ao agendar consulta: ') +
+        (editingConsulta ? 'Erro ao salvar remarcação: ' : 'Erro ao agendar consulta: ') +
           (error?.message || 'Tente novamente')
       );
     } finally {
@@ -542,6 +572,15 @@ const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPat
               className="flex flex-col flex-1 min-h-0"
             >
               <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-5 py-3.5 space-y-3.5">
+                {avisoContextoDataHora && (
+                  <div
+                    data-testid="alerta-data-hora-invalida-consulta"
+                    className="rounded-lg border border-amber-500/50 bg-amber-50/90 dark:bg-amber-950/35 px-3 py-2 text-xs text-amber-900 dark:text-amber-200"
+                  >
+                    {avisoContextoDataHora}
+                  </div>
+                )}
+
                 {/* 1. Paciente */}
                 <FormField
                   control={form.control}
@@ -814,8 +853,10 @@ const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPat
                             isCalendarOpen && 'border-primary ring-1 ring-primary bg-primary/5 font-semibold text-primary'
                           )}
                         >
-                          <span className="truncate">
-                            {field.value ? format(field.value, "dd/MM/yyyy (EEEE)", { locale: ptBR }) : 'Selecione uma data'}
+                          <span className="truncate" data-testid="consulta-data-label">
+                            {isDataValida(field.value)
+                              ? format(field.value, 'dd/MM/yyyy (EEEE)', { locale: ptBR })
+                              : 'Selecione uma data válida'}
                           </span>
                           <CalendarIcon className="h-4 w-4 text-primary opacity-80 shrink-0 ml-1" />
                         </Button>
@@ -829,13 +870,14 @@ const ConsultaModal = ({ isOpen, onClose, selectedDate, selectedTime, initialPat
                   <div className="p-2.5 border rounded-xl bg-muted/20 border-primary/30 flex flex-col items-center justify-center w-full">
                     <Calendar
                       mode="single"
-                      selected={form.watch('data')}
+                      selected={isDataValida(form.watch('data')) ? form.watch('data') : undefined}
                       onSelect={(date) => {
-                        if (!date) return;
+                        if (!isDataValida(date)) return;
                         form.setValue('data', new Date(date.getFullYear(), date.getMonth(), date.getDate(), 9, 0, 0), {
                           shouldValidate: true,
                           shouldDirty: true,
                         });
+                        if (avisoContextoDataHora) setAvisoContextoDataHora(null);
                         setIsCalendarOpen(false);
                       }}
                       locale={ptBR}

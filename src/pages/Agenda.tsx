@@ -21,6 +21,12 @@ import PendentesModal from '@/components/agenda/PendentesModal';
 import { useAgendaViews } from '@/hooks/useAgendaViews';
 import { useBloqueios, BloqueioAgenda, encontrarBloqueio } from '@/hooks/useBloqueios';
 import { downloadICS, AgendaEvento } from '@/utils/calendarExport';
+import {
+  hojeDataCivilMaceio,
+  isDataValida,
+  normalizarHoraHHmm,
+  parseDataCivilMaceio,
+} from '@/utils/horarioConsulta';
 import { toast } from 'sonner';
 import { supabase } from '@/integrations/supabase/client';
 
@@ -32,20 +38,20 @@ const Agenda = () => {
 
   const initialDate = useMemo(() => {
     const dataParam = searchParams.get('data');
-    if (dataParam && /^\d{4}-\d{2}-\d{2}$/.test(dataParam)) {
-      const [y, m, d] = dataParam.split('-').map(Number);
-      return new Date(y, m - 1, d);
+    if (dataParam) {
+      const parsed = parseDataCivilMaceio(dataParam);
+      if (parsed) return parsed;
     }
-    return new Date();
+    return hojeDataCivilMaceio();
   }, [searchParams]);
 
   const [selectedDate, setSelectedDate] = useState<Date | undefined>(initialDate);
 
   useEffect(() => {
     const dataParam = searchParams.get('data');
-    if (dataParam && /^\d{4}-\d{2}-\d{2}$/.test(dataParam)) {
-      const [y, m, d] = dataParam.split('-').map(Number);
-      setSelectedDate(new Date(y, m - 1, d));
+    if (dataParam) {
+      const parsed = parseDataCivilMaceio(dataParam);
+      if (parsed) setSelectedDate(parsed);
     }
   }, [searchParams]);
   const [selectedAppointment, setSelectedAppointment] = useState<any>(null);
@@ -286,8 +292,15 @@ const Agenda = () => {
 
   const handleNewAppointment = (dateOverride?: Date, timeOverride?: string) => {
     setConsultaEmEdicao(null);
-    setConsultaFormDate(dateOverride || selectedDate);
-    setConsultaFormTime(timeOverride);
+    // Protege contra passagem acidental de SyntheticEvent (React onClick) ou datas inválidas
+    const safeDate = isDataValida(dateOverride)
+      ? dateOverride
+      : isDataValida(selectedDate)
+        ? selectedDate
+        : hojeDataCivilMaceio();
+    const safeTime = typeof timeOverride === 'string' ? normalizarHoraHHmm(timeOverride) || undefined : undefined;
+    setConsultaFormDate(safeDate);
+    setConsultaFormTime(safeTime);
     setIsConsultaModalOpen(true);
   };
 
@@ -325,9 +338,9 @@ const Agenda = () => {
       pacienteId: completa.pacienteId || original?.pacienteId || appointment.pacienteId || appointment.paciente_id || ''
     };
     setConsultaEmEdicao(finalConsulta);
-    const data = finalConsulta.data ? new Date(finalConsulta.data) : selectedDate;
-    setConsultaFormDate(data);
-    setConsultaFormTime(finalConsulta.hora || appointment.time);
+    const dataParsed = parseDataCivilMaceio(finalConsulta.data) || (isDataValida(selectedDate) ? selectedDate : undefined);
+    setConsultaFormDate(dataParsed);
+    setConsultaFormTime(normalizarHoraHHmm(finalConsulta.hora || appointment.time) || undefined);
     setIsConsultaModalOpen(true);
   };
 
@@ -437,6 +450,10 @@ const Agenda = () => {
     }
 
     try {
+      if (!isDataValida(start) || !isDataValida(end)) {
+        toast.error('Data ou horário inválido ao mover a consulta.');
+        return;
+      }
       const novaData = format(start, 'yyyy-MM-dd');
       const novaHora = format(start, 'HH:mm');
       const duracaoMinutos = Math.max(15, Math.round((end.getTime() - start.getTime()) / 60000));
@@ -482,12 +499,16 @@ const Agenda = () => {
         onEventDrop={handleEventDropOrResize}
         onEventResize={handleEventDropOrResize}
         onSelectSlot={(slotInfo) => {
-          const clickedDate = slotInfo.start instanceof Date ? slotInfo.start : new Date(slotInfo.start);
+          const clickedRaw = slotInfo.start instanceof Date ? slotInfo.start : new Date(slotInfo.start);
+          if (!isDataValida(clickedRaw)) {
+            handleNewAppointment(isDataValida(selectedDate) ? selectedDate : hojeDataCivilMaceio());
+            return;
+          }
           const hasExplicitHour =
-            view === 'day' || view === 'week' || clickedDate.getHours() > 0 || clickedDate.getMinutes() > 0;
-          const clickedTime = hasExplicitHour ? format(clickedDate, 'HH:mm') : undefined;
-          setSelectedDate(clickedDate);
-          handleNewAppointment(clickedDate, clickedTime);
+            view === 'day' || view === 'week' || clickedRaw.getHours() > 0 || clickedRaw.getMinutes() > 0;
+          const clickedTime = hasExplicitHour ? format(clickedRaw, 'HH:mm') : undefined;
+          setSelectedDate(clickedRaw);
+          handleNewAppointment(clickedRaw, clickedTime);
         }}
       />
     );
@@ -506,7 +527,7 @@ const Agenda = () => {
           <div className="flex sm:hidden items-center gap-2 w-full">
             <Button
               className="flex items-center gap-1.5 flex-1 justify-center min-h-[44px] font-semibold"
-              onClick={handleNewAppointment}
+              onClick={() => handleNewAppointment()}
             >
               <Plus className="h-4 w-4" />
               Nova Consulta
@@ -652,7 +673,7 @@ const Agenda = () => {
             </Button>
             <Button
               className="flex items-center gap-2 flex-1 sm:flex-none justify-center"
-              onClick={handleNewAppointment}
+              onClick={() => handleNewAppointment()}
             >
               <Plus className="h-4 w-4" />
               Nova Consulta
@@ -841,10 +862,8 @@ const Agenda = () => {
               procedimento: pendente.motivo,
               observacoes: `[Agendamento Online] Motivo: ${pendente.motivo}`
             });
-            const d = new Date(pendente.data);
-            d.setDate(d.getDate() + 1); // Correção de fuso se necessário
-            setConsultaFormDate(d);
-            setConsultaFormTime(pendente.hora);
+            setConsultaFormDate(parseDataCivilMaceio(pendente.data) || undefined);
+            setConsultaFormTime(normalizarHoraHHmm(pendente.hora) || undefined);
             
             setIsConsultaModalOpen(true);
           }}

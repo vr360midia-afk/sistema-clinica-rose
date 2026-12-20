@@ -1,5 +1,6 @@
 
 import { z } from 'zod';
+import { parseDataCivilMaceio } from '@/utils/horarioConsulta';
 
 // Schema para Paciente
 export const pacienteSchema = z.object({
@@ -34,8 +35,17 @@ export const pacienteSchema = z.object({
 export const consultaSchema = z.object({
   id: z.string().optional().nullable(),
   pacienteId: z.string().min(1, 'Paciente é obrigatório'),
-  data: z.preprocess((val) => (typeof val === 'string' ? new Date(val) : val), z.date({ error: 'Data é obrigatória' })),
-  hora: z.string().regex(/^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$/, 'Formato de hora inválido'),
+  data: z.preprocess(
+    (val) => {
+      if (val === null || val === undefined || val === '') return undefined;
+      const parsed = parseDataCivilMaceio(val);
+      return parsed ?? val;
+    },
+    z
+      .date({ error: 'Selecione uma data válida' })
+      .refine((d) => !Number.isNaN(d.getTime()), 'Data inválida')
+  ),
+  hora: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Formato de hora inválido (HH:mm)'),
   horaFim: z.string().optional().nullable(),
   duracao: z.number().min(5, 'Duração mínima de 5 minutos').default(60),
   procedimento: z.string().min(1, 'Procedimento é obrigatório'),

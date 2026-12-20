@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import { format, isSameDay } from 'date-fns';
 import { useDentalSystem } from '@/context/DentalSystemContext';
 import { calcularIdade } from '@/utils/idade';
+import { parseDataCivilMaceio } from '@/utils/horarioConsulta';
 
 type ViewType = 'day' | 'week' | 'month';
 
@@ -10,14 +11,18 @@ export const useAgendaViews = (selectedDate: Date) => {
   const { consultas, pacientes, updateConsulta, deleteConsulta } = useDentalSystem();
   const [view, setView] = useState<ViewType>('day');
 
-  // Transformar consultas para o formato esperado pelos componentes
-  // Converte string 'YYYY-MM-DD' para Date local (evita deslocamento de fuso)
+  // Converte string 'YYYY-MM-DD' para Date civil em America/Maceio (evita deslocamento de fuso)
   const parseLocalDate = (value: any): Date => {
-    if (value instanceof Date) return value;
-    const str = String(value || '');
-    const m = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
-    if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-    return new Date(str);
+    const parsed = parseDataCivilMaceio(value);
+    if (parsed) return parsed;
+    return value instanceof Date ? value : new Date(NaN);
+  };
+
+  const formatarUltimaVisitaSegura = (val?: string | null): string => {
+    if (!val || !String(val).trim()) return '';
+    const parsed = parseDataCivilMaceio(val);
+    if (parsed) return parsed.toLocaleDateString('pt-BR');
+    return String(val).trim();
   };
 
   const transformedConsultas = useMemo(() => {
@@ -41,7 +46,7 @@ export const useAgendaViews = (selectedDate: Date) => {
           phone: paciente.telefone || '',
           age: idade,
           insurance: paciente.convenio || '',
-          lastVisit: paciente.ultimaConsulta ? new Date(paciente.ultimaConsulta).toLocaleDateString('pt-BR') : '',
+          lastVisit: formatarUltimaVisitaSegura(paciente.ultimaConsulta),
           allergies: paciente.alergias || ''
         } : undefined
       };

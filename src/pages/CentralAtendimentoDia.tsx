@@ -53,6 +53,7 @@ import {
   StatusAtendimentoDia,
 } from '@/utils/centralAtendimentoEngine';
 import { formatMoney } from '@/utils/exportCsv';
+import { hojeDataCivilMaceio, parseDataCivilMaceio } from '@/utils/horarioConsulta';
 import { openWhatsApp } from '@/lib/whatsapp';
 import { getCacheMensagensWhatsapp, renderizarMensagemWhatsappCentral } from '@/utils/mensagensWhatsappCentral';
 
@@ -1259,7 +1260,7 @@ const CentralAtendimentoDia: React.FC = () => {
         <ConsultaModal
           isOpen={novaConsultaOpen}
           onClose={() => setNovaConsultaOpen(false)}
-          selectedDate={new Date(`${dataIso}T09:00:00`)}
+          selectedDate={parseDataCivilMaceio(dataIso) || hojeDataCivilMaceio()}
         />
       )}
     </Layout>
