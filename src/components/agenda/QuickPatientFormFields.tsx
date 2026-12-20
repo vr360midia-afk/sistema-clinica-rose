@@ -11,8 +11,12 @@ import { ChevronDown, ChevronUp, Loader2, MapPin, UserPlus } from 'lucide-react'
 import { QuickPatientFormData } from '@/hooks/useQuickPatientForm';
 import PatientPhotoCapture from '../pacientes/PatientPhotoCapture';
 import SelectOrigemLead from '../pacientes/SelectOrigemLead';
+import ImportarDadosWhatsappCard from '../pacientes/ImportarDadosWhatsappCard';
 import { formatarDataNascimento, parseDataNascimento, calcularIdade } from '@/utils/idade';
 import { consultarViaCep, formatarCepVisual } from '@/utils/viaCepService';
+import { useDentalSystem } from '@/context/DentalSystemContext';
+import { useOrigensLead } from '@/hooks/useOrigensLead';
+import { CampoCadastroImportavel } from '@/utils/cadastroInteligenteWhatsappEngine';
 import { toast } from 'sonner';
 
 interface QuickPatientFormFieldsProps {
@@ -20,9 +24,56 @@ interface QuickPatientFormFieldsProps {
 }
 
 const QuickPatientFormFields = ({ form }: QuickPatientFormFieldsProps) => {
+  const { pacientes } = useDentalSystem();
+  const { origensAtivas } = useOrigensLead();
   const [mostrarComplementares, setMostrarComplementares] = useState(false);
   const [cepBusca, setCepBusca] = useState('');
   const [buscandoCep, setBuscandoCep] = useState(false);
+
+  const watchedValues = form.watch();
+
+  const handleAplicarImportacaoWhatsapp = (
+    campos: Partial<Record<CampoCadastroImportavel, string>>,
+    meta: { abrirComplementares: boolean; cepIdentificado?: string }
+  ) => {
+    if (meta.cepIdentificado) setCepBusca(formatarCepVisual(meta.cepIdentificado));
+    if (campos.cep) setCepBusca(formatarCepVisual(campos.cep));
+
+    const mapSimples: Array<[CampoCadastroImportavel, keyof QuickPatientFormData]> = [
+      ['nome', 'nome'],
+      ['telefone', 'telefone'],
+      ['origemLead', 'origemLead'],
+      ['cpf', 'cpf'],
+      ['rg', 'rg'],
+      ['email', 'email'],
+      ['endereco', 'endereco'],
+      ['profissao', 'profissao'],
+      ['estadoCivil', 'estadoCivil'],
+      ['convenio', 'convenio'],
+      ['ultimaConsulta', 'ultimaConsulta'],
+      ['alergias', 'alergias'],
+      ['medicamentos', 'medicamentos'],
+      ['historicoMedico', 'historicoMedico'],
+      ['observacoes', 'observacoes'],
+    ];
+
+    for (const [srcKey, dstKey] of mapSimples) {
+      if (campos[srcKey] !== undefined) {
+        form.setValue(dstKey, campos[srcKey] as any, { shouldDirty: true });
+      }
+    }
+
+    if (campos.dataNascimento) {
+      const dt = parseDataNascimento(campos.dataNascimento);
+      if (dt) {
+        form.setValue('dataNascimento', dt, { shouldDirty: true });
+      }
+    }
+
+    if (meta.abrirComplementares) {
+      setMostrarComplementares(true);
+    }
+  };
 
   const handleBuscarCep = async () => {
     setBuscandoCep(true);
@@ -109,6 +160,35 @@ const QuickPatientFormFields = ({ form }: QuickPatientFormFieldsProps) => {
           </div>
         </CardContent>
       </Card>
+
+      {/* Importar dados do WhatsApp (100% local e determinístico) */}
+      <ImportarDadosWhatsappCard
+        compacto
+        valoresAtuais={{
+          nome: watchedValues.nome || '',
+          telefone: watchedValues.telefone || '',
+          origemLead: watchedValues.origemLead || '',
+          cpf: watchedValues.cpf || '',
+          rg: watchedValues.rg || '',
+          dataNascimento: watchedValues.dataNascimento
+            ? formatarDataNascimento(watchedValues.dataNascimento)
+            : '',
+          email: watchedValues.email || '',
+          cep: cepBusca,
+          endereco: watchedValues.endereco || '',
+          profissao: watchedValues.profissao || '',
+          estadoCivil: watchedValues.estadoCivil || '',
+          convenio: watchedValues.convenio || '',
+          ultimaConsulta: watchedValues.ultimaConsulta || '',
+          alergias: watchedValues.alergias || '',
+          medicamentos: watchedValues.medicamentos || '',
+          historicoMedico: watchedValues.historicoMedico || '',
+          observacoes: watchedValues.observacoes || '',
+        }}
+        origensDisponiveis={origensAtivas.map((o) => ({ id: o.id, label: o.label }))}
+        pacientesExistentes={pacientes || []}
+        onAplicarCampos={handleAplicarImportacaoWhatsapp}
+      />
 
       {/* Botão recolhível preservando 100% dos campos complementares para etapas posteriores */}
       <Button

@@ -197,10 +197,29 @@ const PatientPersonalInfo = ({ patient, onSchedule }: PatientPersonalInfoProps) 
             <CardTitle>Histórico Médico</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
+            {patient.ultimaConsulta && (
+              <div className="rounded-lg border border-sky-500/30 bg-sky-50/50 dark:bg-sky-950/25 p-3 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-medium text-foreground">
+                    Última visita ao dentista:
+                  </span>
+                  <Badge
+                    variant="outline"
+                    className="text-[10px] border-sky-500/40 text-sky-700 dark:text-sky-300"
+                  >
+                    Relatado pelo paciente — não confirmado pela profissional
+                  </Badge>
+                </div>
+                <p className="text-sm text-muted-foreground">{patient.ultimaConsulta}</p>
+              </div>
+            )}
+
             {patient.historicoMedico && (
               <div>
                 <span className="text-sm font-medium">Histórico: </span>
-                <p className="text-sm text-muted-foreground mt-1">{patient.historicoMedico}</p>
+                <p className="text-sm text-muted-foreground mt-1 whitespace-pre-line">
+                  {patient.historicoMedico}
+                </p>
               </div>
             )}
 

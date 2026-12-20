@@ -6,6 +6,12 @@ import { useDentalSystem } from '@/context/DentalSystemContext';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { calcularIdade } from '@/utils/idade';
+import {
+  formatarCpf,
+  integrarUltimaVisitaRelatadaNoHistorico,
+  normalizarTelefoneBr,
+  validarCpf,
+} from '@/utils/cadastroInteligenteWhatsappEngine';
 
 const quickPatientSchema = z.object({
   nome: z.string().min(1, 'Nome é obrigatório'),
@@ -58,28 +64,39 @@ export const useQuickPatientForm = (onPatientCreated: (patientId: string) => voi
 
   const onSubmit = async (data: QuickPatientFormData) => {
     try {
+      if (data.cpf?.trim() && !validarCpf(data.cpf).valido) {
+        toast.error('CPF inválido (verifique os dígitos verificadores).');
+        return;
+      }
+
       setIsLoading(true);
       
+      const ultimaConsultaLimpa = data.ultimaConsulta?.trim() || '';
+      const historicoMedicoComRelato = ultimaConsultaLimpa
+        ? integrarUltimaVisitaRelatadaNoHistorico(data.historicoMedico || '', ultimaConsultaLimpa)
+        : data.historicoMedico?.trim() || '';
+      const telNorm = normalizarTelefoneBr(data.telefone);
+
       // Preparar dados conforme a interface Paciente
       const pacienteData = {
         nome: data.nome.trim(),
         email: (data.email || '').trim().toLowerCase(),
-        telefone: data.telefone.trim(),
+        telefone: telNorm.valido ? telNorm.formatado : data.telefone.trim(),
         dataNascimento: data.dataNascimento,
         idade: calcularIdade(data.dataNascimento) || 0,
         convenio: data.convenio || 'particular',
         origemLead: (data.origemLead || '') as any,
         status: 'Ativo' as const,
         endereco: data.endereco?.trim() || '',
-        cpf: data.cpf?.trim() || '',
+        cpf: data.cpf?.trim() ? formatarCpf(data.cpf) : '',
         rg: data.rg?.trim() || '',
         profissao: data.profissao?.trim() || '',
         estadoCivil: data.estadoCivil || '',
         foto: data.foto || '',
-        historicoMedico: data.historicoMedico?.trim() || '',
+        historicoMedico: historicoMedicoComRelato,
         alergias: data.alergias?.trim() || '',
         medicamentos: data.medicamentos?.trim() || '',
-        ultimaConsulta: data.ultimaConsulta?.trim() || '',
+        ultimaConsulta: ultimaConsultaLimpa,
         observacoes: data.observacoes?.trim() || ''
       };
       
