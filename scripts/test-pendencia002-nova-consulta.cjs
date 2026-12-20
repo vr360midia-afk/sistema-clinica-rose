@@ -306,20 +306,22 @@ async function runE2ETests() {
     });
     await sleep(600);
     await page.evaluate(() => {
-      const inp = document.querySelector('input[placeholder*="Buscar"], [cmdk-input]');
+      const inp = document.querySelector(
+        '[data-testid="modal-nova-consulta"] input[placeholder*="Digite"], [data-testid="modal-nova-consulta"] input[placeholder*="Buscar"], [cmdk-input]'
+      );
       if (inp) {
         const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-        setter.call(inp, 'Helena Fictícia');
+        setter.call(inp, 'Helena');
         inp.dispatchEvent(new Event('input', { bubbles: true }));
       }
     });
     await sleep(600);
     await page.evaluate(() => {
-      const items = Array.from(document.querySelectorAll('[cmdk-item], [role="option"]'));
+      const items = Array.from(document.querySelectorAll('[role="option"], [cmdk-item]'));
       const helena = items.find((i) => /Helena Fict/i.test(i.textContent || '')) || items[0];
       if (helena) helena.click();
     });
-    await sleep(500);
+    await sleep(600);
 
     // Preenche procedimento, horário 16:00 e duração 45m (16:00 -> 16:45)
     await page.evaluate((proc) => {
@@ -348,7 +350,7 @@ async function runE2ETests() {
       const submit = modal.querySelector('button[type="submit"]');
       if (submit) submit.click();
     });
-    await sleep(2500);
+    await sleep(3000);
 
     // Verifica persistência real no Supabase Homolog + reabertura no UI
     const srvKey = getHomologServiceKey();
@@ -364,15 +366,15 @@ async function runE2ETests() {
 
     // Clica no evento recém-criado na agenda para reabrir detalhes -> remarcar -> cancelar
     const eventoClicado = await page.evaluate((tag) => {
-      const evs = Array.from(document.querySelectorAll('.rbc-event, [class*="event"]'));
+      const evs = Array.from(document.querySelectorAll('.rbc-event, .rbc-event-content'));
       const alvo = evs.find((e) => (e.textContent || '').includes(tag));
       if (alvo) {
-        alvo.click();
+        (alvo.closest('.rbc-event') || alvo).click();
         return true;
       }
       return false;
     }, procTag);
-    await sleep(1000);
+    await sleep(1200);
 
     const detalhesTexto = await page.evaluate(() => document.body.innerText);
     const reabriuSemErro =
@@ -380,15 +382,17 @@ async function runE2ETests() {
       detalhesTexto.includes(procTag) &&
       !/Invalid Date|Invalid time value/i.test(detalhesTexto);
 
-    // Clica em Remarcar / Editar e altera hora para 17:00 (1h)
+    // Clica em Remarcar (no dialog de detalhes) e altera hora para 17:00 (1h)
     await page.evaluate(() => {
-      const btn = Array.from(document.querySelectorAll('button')).find((b) =>
-        /Remarcar|Editar/i.test(b.textContent || '')
+      const dialogs = Array.from(document.querySelectorAll('[role="dialog"]'));
+      const dlg = dialogs[dialogs.length - 1] || document;
+      const btn = Array.from(dlg.querySelectorAll('button')).find((b) =>
+        /^Remarcar$|^Editar$/i.test(b.textContent?.trim() || '')
       );
       if (btn) btn.click();
     });
-    await page.waitForSelector('[data-testid="modal-nova-consulta"]', { timeout: 10000 });
-    await sleep(500);
+    await page.waitForSelector('[data-testid="modal-nova-consulta"]', { timeout: 12000 });
+    await sleep(600);
 
     await page.evaluate(() => {
       const modal = document.querySelector('[data-testid="modal-nova-consulta"]');
@@ -408,7 +412,7 @@ async function runE2ETests() {
       const submit = modal.querySelector('button[type="submit"]');
       if (submit) submit.click();
     });
-    await sleep(2200);
+    await sleep(2500);
 
     const afterEdit = createdConsultaId
       ? await (
@@ -420,18 +424,20 @@ async function runE2ETests() {
 
     // Reabre e cancela a consulta pelo modal de detalhes
     await page.evaluate((tag) => {
-      const evs = Array.from(document.querySelectorAll('.rbc-event, [class*="event"]'));
+      const evs = Array.from(document.querySelectorAll('.rbc-event, .rbc-event-content'));
       const alvo = evs.find((e) => (e.textContent || '').includes(tag));
-      if (alvo) alvo.click();
+      if (alvo) (alvo.closest('.rbc-event') || alvo).click();
     }, procTag);
-    await sleep(800);
+    await sleep(900);
     await page.evaluate(() => {
-      const btn = Array.from(document.querySelectorAll('button')).find((b) =>
-        /Cancelar Consulta|^Cancelar$/i.test(b.textContent?.trim() || '')
+      const dialogs = Array.from(document.querySelectorAll('[role="dialog"]'));
+      const dlg = dialogs[dialogs.length - 1] || document;
+      const btn = Array.from(dlg.querySelectorAll('button')).find((b) =>
+        /Cancelar/i.test(b.textContent?.trim() || '') && !/Fechar/i.test(b.textContent || '')
       );
       if (btn) btn.click();
     });
-    await sleep(1800);
+    await sleep(2000);
 
     const afterCancel = createdConsultaId
       ? await (
@@ -484,23 +490,17 @@ async function runE2ETests() {
       JSON.stringify(modalSlot)
     );
 
-    // 14. Abertura pela Ficha do Paciente (/pacientes)
-    await page.goto(`${PREVIEW_URL}/pacientes`, { waitUntil: 'networkidle2', timeout: 45000 });
-    await sleep(1800);
-    await page.evaluate(() => {
-      const cards = Array.from(document.querySelectorAll('tr, [role="row"], .cursor-pointer, button, div'));
-      const helena = cards.find((el) => /Helena Fictícia V450/i.test(el.textContent || '') && el.textContent.length < 220);
-      if (helena) helena.click();
-    });
-    await sleep(1500);
-    await page.evaluate(() => {
-      const btn = Array.from(document.querySelectorAll('button')).find(
-        (b) => /Agendar/i.test(b.getAttribute('title') || b.getAttribute('aria-label') || b.textContent || '') && b.offsetParent !== null
-      );
-      if (btn) btn.click();
-    });
+    // 14. Abertura pela Ficha do Paciente (/pacientes?id=...)
+    const helenaPacId = foundRows?.[0]?.paciente_id;
+    await page.goto(
+      helenaPacId ? `${PREVIEW_URL}/pacientes?id=${encodeURIComponent(helenaPacId)}` : `${PREVIEW_URL}/pacientes`,
+      { waitUntil: 'networkidle2', timeout: 45000 }
+    );
+    await page.waitForSelector('[data-testid="acao-rapida-agendar"]', { timeout: 20000 });
+    await sleep(600);
+    await page.click('[data-testid="acao-rapida-agendar"]');
     await page.waitForSelector('[data-testid="modal-nova-consulta"]', { timeout: 15000 });
-    await sleep(500);
+    await sleep(600);
     const fichaModal = await page.evaluate(() => {
       const m = document.querySelector('[data-testid="modal-nova-consulta"]');
       return {
@@ -521,7 +521,7 @@ async function runE2ETests() {
     await sleep(1800);
     await page.evaluate(() => {
       const btn = Array.from(document.querySelectorAll('button')).find(
-        (b) => /Nova Consulta|Agendar/i.test(b.textContent || '') && b.offsetParent !== null
+        (b) => /Novo agendamento|Nova Consulta|Agendar/i.test(b.textContent || '') && b.offsetParent !== null
       );
       if (btn) btn.click();
     });

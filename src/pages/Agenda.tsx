@@ -499,16 +499,16 @@ const Agenda = () => {
         onEventDrop={handleEventDropOrResize}
         onEventResize={handleEventDropOrResize}
         onSelectSlot={(slotInfo) => {
-          const clickedRaw = slotInfo.start instanceof Date ? slotInfo.start : new Date(slotInfo.start);
-          if (!isDataValida(clickedRaw)) {
+          const clickedDate = slotInfo.start instanceof Date ? slotInfo.start : new Date(slotInfo.start);
+          if (!isDataValida(clickedDate)) {
             handleNewAppointment(isDataValida(selectedDate) ? selectedDate : hojeDataCivilMaceio());
             return;
           }
           const hasExplicitHour =
-            view === 'day' || view === 'week' || clickedRaw.getHours() > 0 || clickedRaw.getMinutes() > 0;
-          const clickedTime = hasExplicitHour ? format(clickedRaw, 'HH:mm') : undefined;
-          setSelectedDate(clickedRaw);
-          handleNewAppointment(clickedRaw, clickedTime);
+            view === 'day' || view === 'week' || clickedDate.getHours() > 0 || clickedDate.getMinutes() > 0;
+          const clickedTime = hasExplicitHour ? format(clickedDate, 'HH:mm') : undefined;
+          setSelectedDate(clickedDate);
+          handleNewAppointment(clickedDate, clickedTime);
         }}
       />
     );
