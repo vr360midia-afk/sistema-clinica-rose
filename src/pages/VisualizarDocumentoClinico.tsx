@@ -548,6 +548,30 @@ const VisualizarDocumentoClinico: React.FC = () => {
             </div>
           )}
 
+          {/* Testemunhas / Co-signatários configurados no documento */}
+          {Array.isArray(doc.configVisual?.configAssinatura?.testemunhas) &&
+            doc.configVisual.configAssinatura.testemunhas.length > 0 && (
+              <div
+                className="rounded-2xl bg-[#FAF6EE] border border-[#EADFCB] p-3.5 space-y-1.5"
+                data-testid="publico-testemunhas-lista"
+              >
+                <p className="text-[11px] uppercase tracking-wider text-[#7D6A52] font-semibold">
+                  Testemunhas / Co-signatários vinculados
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {doc.configVisual.configAssinatura.testemunhas.map((t: any, idx: number) => (
+                    <span
+                      key={t.id || idx}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-white border border-[#DFCCA8] px-2.5 py-1 text-xs text-[#2F261C]"
+                    >
+                      <span className="font-medium">{t.nome}</span>
+                      {t.cpf && <span className="text-[#7D6A52]">• CPF {t.cpf}</span>}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
           {!concluido && !bloqueado && doc.exigeAssinaturaPaciente !== false && (
             <div className="space-y-4 pt-2 border-t border-[#EADFCB]">
               {/* Identificação automática — ZERO redigitação para o paciente! */}

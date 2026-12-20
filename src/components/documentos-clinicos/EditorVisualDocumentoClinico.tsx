@@ -330,12 +330,21 @@ const EditorVisualDocumentoClinico: React.FC<EditorVisualDocumentoClinicoProps> 
     const lista = camposAutomaticosDisponiveis || CAMPOS_AUTO_PADRAO;
     const item = lista.find((c) => c.chave === chave);
     if (!item) return;
+    const el = telaCheia ? textareaFullRef.current : textareaRef.current;
+    const endPos = el ? el.selectionEnd : texto.length;
+    const startPos = el ? el.selectionStart : texto.length;
+    const charAntes = startPos > 0 ? texto[startPos - 1] : '';
+    const charDepois = endPos < texto.length ? texto[endPos] : '';
+    const prefixo = charAntes && !/\s/.test(charAntes) ? ' ' : '';
+    const sufixo = charDepois === '[' ? '\n\n' : charDepois && !/\s|[.,;:!?\])]/.test(charDepois) ? ' ' : '';
+
     if (modoTemplate) {
-      inserirNoCursor(() => `{{${item.chave}}}`);
+      inserirNoCursor(() => `${prefixo}{{${item.chave}}}${sufixo}`);
       toast.info(`Campo automático "${item.rotulo}" inserido no modelo.`);
     } else {
       const val = item.valorAtual?.trim();
-      inserirNoCursor(() => (val ? val : `${item.rotulo}: ____________________`));
+      const bloco = val ? val : `${item.rotulo}: ____________________`;
+      inserirNoCursor(() => `${prefixo}${bloco}${sufixo}`);
     }
   };
 

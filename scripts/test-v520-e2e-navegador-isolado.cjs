@@ -501,7 +501,7 @@ async function clickButtonByText(page, regex) {
       ).json();
       if (auth.access_token) {
         await fetch(
-          `${env.VITE_SUPABASE_URL}/rest/v1/biblioteca_modelos_clinicos?titulo=eq.${encodeURIComponent(savedCustomModelTitle)}`,
+          `${env.VITE_SUPABASE_URL}/rest/v1/biblioteca_modelos_clinicos?titulo=ilike.${encodeURIComponent(`*${savedCustomModelTitle}*`)}`,
           {
             method: 'DELETE',
             headers: {

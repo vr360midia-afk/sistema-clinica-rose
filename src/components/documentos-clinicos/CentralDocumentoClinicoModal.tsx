@@ -263,6 +263,7 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
   const [origensCampos, setOrigensCampos] = useState<Record<string, OrigemDadoCampo>>({});
   const [camposEditadosManualmente, setCamposEditadosManualmente] = useState<Set<string>>(() => new Set());
   const [opcoesMultiplas, setOpcoesMultiplas] = useState<Record<string, OpcaoContextualCampo[]>>({});
+  const [alertasIndividualizacaoTcle, setAlertasIndividualizacaoTcle] = useState<string[]>([]);
   const [configVisual, setConfigVisual] = useState<ConfigVisualDocumento>({
     usarIdentidadeClinica: true,
     tamanhoFonte: 'normal',
@@ -419,6 +420,7 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
     setValoresVariaveis(res.valoresHidratados);
     setOrigensCampos(res.origensPorCampo);
     setOpcoesMultiplas(res.opcoesMultiplasPorCampo);
+    setAlertasIndividualizacaoTcle(res.alertasIndividualizacaoTcle || []);
     return res;
   };
 
@@ -463,6 +465,7 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
       setOrigensCampos(documentoInicial.origemPreenchimento || {});
       setCamposEditadosManualmente(new Set());
       setOpcoesMultiplas({});
+      setAlertasIndividualizacaoTcle([]);
       setConfigVisual(
         documentoInicial.configVisual || {
           usarIdentidadeClinica: true,
@@ -518,6 +521,7 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
       setOrigensCampos(origInit);
       setCamposEditadosManualmente(new Set());
       setOpcoesMultiplas({});
+      setAlertasIndividualizacaoTcle([]);
       setConfigVisual({
         usarIdentidadeClinica: true,
         tamanhoFonte: 'normal',
@@ -2416,6 +2420,26 @@ const CentralDocumentoClinicoModal: React.FC<CentralDocumentoClinicoModalProps> 
                         : `${qtdObrigatoriosPendentes} campo(s) obrigatório(s) pendente(s)`}
                     </Badge>
                   </div>
+
+                  {grupoPrincipal === 'consentimento_previo' &&
+                    alertasIndividualizacaoTcle.length > 0 &&
+                    (!String(valoresVariaveis.diagnostico || '').trim() ||
+                      !String(valoresVariaveis.regiao_tratada || valoresVariaveis.elementos_dentarios || '').trim()) && (
+                      <div
+                        className="rounded-lg border border-amber-500/35 bg-amber-50/40 dark:bg-amber-950/20 px-3 py-2 text-[11px] text-amber-900 dark:text-amber-200 space-y-1"
+                        data-testid="alerta-individualizacao-tcle"
+                      >
+                        <p className="font-semibold flex items-center gap-1.5">
+                          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                          Individualização clínica recomendada neste TCLE
+                        </p>
+                        <ul className="list-disc pl-4 space-y-0.5 text-[11px]">
+                          {alertasIndividualizacaoTcle.map((msg, idx) => (
+                            <li key={idx}>{msg}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
 
                   {/* Data ÚNICA do procedimento + Data de retorno opcional */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
