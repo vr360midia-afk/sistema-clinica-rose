@@ -24,6 +24,7 @@ import {
   type StatusRevisaoJuridica,
 } from '@/utils/centralDocumentosClinicosEngine';
 import { gerarCentralDocumentoClinicoPdf } from '@/utils/centralDocumentosClinicosPdf';
+import { hojeIsoMaceio } from '@/utils/dateMaceio';
 
 const isErroColunaInexistente = (err: any): boolean => {
   const msg = String(err?.message || '').toLowerCase();
@@ -630,6 +631,7 @@ export function useCentralDocumentosClinicos(pacienteId?: string, enabled = true
         titulo: params.titulo,
         modelos_utilizados: params.modelosUtilizados,
         status: params.status || (params.revisaoClinicaConfirmada ? 'assinatura_profissional_pendente' : 'rascunho'),
+        data_emissao: hojeIsoMaceio(),
         data_procedimento: params.dataProcedimento || null,
         data_retorno: params.dataRetorno || null,
         profissional_nome: params.profissionalNome,
